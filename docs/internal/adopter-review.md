@@ -76,3 +76,6 @@ Each fix is listed here as it is merged, with its commit.
 - S1, C1, C2: an `authenticate` that throws is tried again; a refused token after the welcome
   asks for a new one, keeping everything; one person per client; `setToken` keeps a function;
   `onError`.
+- S2: `host()` needs its cache; a failing store is retried and reported; unloading retries;
+  `close()` stops taking connections and goes on past a failing document; `listen()` rejects
+  on a port in use.

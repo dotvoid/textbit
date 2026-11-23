@@ -408,7 +408,7 @@ hand over its value:
 ```ts
 import * as Y from '@y/y'
 import { fieldToValue } from '@dotvoid/textbit/headless'
-import { host, type HostStore } from '@dotvoid/y-quorum'
+import { host, sqlite, type HostStore } from '@dotvoid/y-quorum'
 
 const articles: HostStore = {
   async load(_namespace, id) {
@@ -425,7 +425,7 @@ const articles: HostStore = {
   }
 }
 
-const storage = host(articles)
+const storage = host(articles, { cache: sqlite('cache.sqlite') })
 ```
 
 The document starts its history in y-quorum: what slate-yjs kept of who typed what does not come

@@ -394,7 +394,7 @@ describe('a host that keeps JSON', () => {
       store: async (_namespace, _id, document) => {
         stored.push(document.content)
       }
-    }))
+    }, { cache: memory() }))
     const alice = await enter('alice')
     const a = await alice.open(1, 'news', 'plan-9')
     expect(textOf(titleOf(a.doc))).toBe('From the host')

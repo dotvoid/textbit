@@ -380,7 +380,7 @@ describe('comments', () => {
       store: async (_namespace, id, document) => {
         kept.set(id, document)
       }
-    }))
+    }, { cache: memory() }))
 
     const alice = await open('alice', 'h-1')
     expect(alice.comments.threads).toEqual([thread])

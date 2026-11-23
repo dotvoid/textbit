@@ -44,6 +44,7 @@ import {
 } from '@dotvoid/y-quorum-client/model'
 import { StaleLease, type Actor, type LogEntry, type ServerOptions, type ServerType, type Storage, type StoredDocument } from './types'
 import { differsFromFork } from './suggestionActs'
+import { reportError } from './errors'
 import { judgeComments } from './judgeComments'
 import { GENESIS, seal, signedHead, type HistoryActor, type HistoryKind } from './history'
 import { REPAIRER, Repairs, checkWrite, repair } from './repairs'
@@ -53,6 +54,11 @@ const REPAIRED = { yQuorum: 'repair' }
 /** How often one text field may be repaired within a window before it is left alone */
 const REPAIRS_PER_WINDOW = 20
 const REPAIR_WINDOW = 60_000
+
+/** The longest wait before giving a host's store the document again after it failed */
+const SETTLE_RETRY_CAP = 60_000
+/** How often unloading tries the storage again before giving up */
+const UNLOAD_RETRIES = 3
 
 /** How long writes of one actor are folded into one history entry at most */
 const BATCH_MS = 10_000
@@ -194,6 +200,7 @@ export class DocumentOwner {
   private projecting: ReturnType<typeof setTimeout> | undefined
   /** For a storage that keeps JSON: when it is next given the document */
   private settling: ReturnType<typeof setTimeout> | undefined
+  private settleFailures = 0
   private saves: Array<{ opening: Opening, call: number, vector: Map<number, number>, actor: Actor, label?: string }> = []
 
   constructor(
@@ -1014,13 +1021,30 @@ export class DocumentOwner {
     if (!this.storage.settled) {
       return
     }
+    this.settleFailures = 0
+    this.settleIn(this.options.settleAfter ?? 2000)
+  }
+
+  // Given again after a failure, waiting longer each time, until it is taken
+  private settleIn(delay: number) {
     clearTimeout(this.settling)
     this.settling = setTimeout(() => {
       this.settling = undefined
       void this.serial(() => this.storage.settled?.(
         this.namespace, this.id, this.json(), this.type.name, this.comments()
-      )).catch(() => undefined)
-    }, this.options.settleAfter ?? 2000)
+      )).then(() => {
+        this.settleFailures = 0
+      }, (error: unknown) => {
+        if (this.lost || error instanceof StaleLease) {
+          return
+        }
+        reportError(this.options, error, { during: 'settle', namespace: this.namespace, id: this.id })
+        this.settleFailures += 1
+        if (!this.settling) {
+          this.settleIn(Math.min(SETTLE_RETRY_CAP, (this.options.settleAfter ?? 2000) * 2 ** this.settleFailures))
+        }
+      })
+    }, delay)
     this.settling.unref?.()
   }
 
@@ -1685,7 +1709,19 @@ export class DocumentOwner {
       await this.repairNow()
       await this.flushHistory()
       await this.checkpoint()
-      await this.storage.unloaded?.(this.namespace, this.id, Y.encodeStateAsUpdate(this.doc), this.json(), this.type.name, this.comments())
+      // A host's store that fails for a moment is tried again before giving up
+      const state = Y.encodeStateAsUpdate(this.doc)
+      for (let attempt = 0; ; attempt++) {
+        try {
+          await this.storage.unloaded?.(this.namespace, this.id, state, this.json(), this.type.name, this.comments())
+          break
+        } catch (error) {
+          if (attempt >= UNLOAD_RETRIES || error instanceof StaleLease) {
+            throw error
+          }
+          await new Promise((resolve) => setTimeout(resolve, 100 * 4 ** attempt))
+        }
+      }
       this.awareness.destroy()
     })
   }
