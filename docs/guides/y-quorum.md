@@ -78,7 +78,12 @@ await server.listen(1234)
   `'person'`, `'agent'` or `'service'`, with an `id` and a `name`; anything else you add, such
   as a colour, travels with it), the namespaces they may enter (or `'*'`), and whether agents
   may work through this connection (`agents`, `true` by default for people). Nothing refuses
-  the connection.
+  the connection. A throw is not a refusal: the token could not be checked, say the identity
+  provider did not answer, and the client is told to try again (`unavailable`, close code
+  1013). The error goes to `onError`.
+- **`onError(error, { during, namespace, id })`** hears the errors the server deals with and
+  goes on after: a token that could not be checked, a frame that failed, a document that failed
+  to unload. Without it they go to `console.error`.
 - **`authorize({ principal, namespace, id, type })`** gives the principal's roles on one
   document, such as `['editor']`. Nothing, or `null`, means they may not see it: the client is
   told it does not exist. Without `authorize`, everyone is an editor everywhere they may enter.
@@ -302,7 +307,7 @@ Each document is held by one owner, which handles its writes one at a time, in o
 
 Reason codes are fixed strings in a fixed place, never message text: `not-allowed`,
 `not-found`, `gone`, `over-limit`, `invalid`, `conflict`, `client-id-taken`, `unavailable`,
-`unauthenticated` and `stale-protocol`.
+`unauthenticated`, `stale-protocol` and `principal-changed`.
 
 ### Repairs
 

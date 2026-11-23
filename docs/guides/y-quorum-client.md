@@ -30,19 +30,30 @@ const { principal, namespaces, limits } = await client.ready
 ```
 
 - **`ready`** resolves when the server has welcomed the client: who it takes the client to be,
-  the namespaces it may enter and the limits of the connection. It rejects when the token is
-  refused.
-- **`status`** is `connecting`, `connected`, `disconnected` or `closed`. A lost connection is
-  tried again by itself, after a short wait that grows to ten seconds. The client pings the
-  server and gives up on a connection that has been silent for a minute, rather than wait for
-  the browser to notice.
-- **`closed`** is for good: after `client.close()`, or when the server refuses the token, finds
-  the client's protocol too old (the page should reload), or sees another principal's token on
-  the connection. Everything open is closed, with the reason.
-- **Tokens.** `token` is a string or a function, asked at every connection. To renew a token
-  on an open connection, without reconnecting, call `client.setToken(token)`. It must be for
-  the same principal. The server asks for roles again: open documents may get new
-  capabilities, or be closed when they may no longer be read.
+  the namespaces it may enter and the limits of the connection. It rejects when the first
+  token is refused. A token the server could not check, its identity provider not answering,
+  is not refused: the client tries again and `ready` waits.
+- **`status`** is `connecting`, `connected`, `disconnected`, `unauthenticated` or `closed`. A
+  lost connection is tried again by itself, after a short wait that grows to ten seconds. The
+  client pings the server and gives up on a connection that has been silent for a minute,
+  rather than wait for the browser to notice.
+- **`unauthenticated`:** the token was refused after the client had been welcomed, e.g. it ran
+  out while the laptop slept. With a token function the client asks it again, told that the
+  last token was refused (`{ refused: true }`), and retries more slowly, up to a minute apart.
+  Open documents and unsent changes are kept, and sent once a token is taken.
+- **`closed`** is for good: after `client.close()`, when the server refuses a fixed token, or
+  finds the client's protocol too old (the page should reload). Everything open is closed,
+  with the reason, and changes never stored are handed back first as `rejected`.
+- **One person per client.** The client is pinned to the principal of its first welcome. When
+  a reconnect is welcomed as someone else, say another person signed in in another tab, the
+  client closes with `principal-changed` (also as a `refused` event). Nothing open, unsent or
+  asked for goes out as the new person, nor is handed back: make a new client for them.
+- **Tokens.** `token` is a string or a function, asked at every connection; prefer a function.
+  To renew a token on an open connection, without reconnecting, call `client.setToken(token)`.
+  It must be for the same principal. A function given to `setToken` replaces the one asked; a
+  string is sent now, and a function given before is still asked when reconnecting. The server
+  asks for roles again: open documents may get new capabilities, or be closed when they may no
+  longer be read.
 - **`rpc(name, args)`** calls a function the host gave the server, and resolves with what it
   returns. A call on its way when the connection is lost is rejected with `unavailable`: it may
   or may not have been carried out, and only the app can tell whether to try again.

@@ -18,6 +18,7 @@ export type {
   PolicyContext,
   QuorumServer,
   ServerOptions,
+  ErrorContext,
   ServerType,
   Storage,
   StoredDocument,
