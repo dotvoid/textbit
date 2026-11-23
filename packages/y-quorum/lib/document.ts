@@ -812,7 +812,7 @@ export class DocumentOwner {
     }
     this.checkpointTimer = setTimeout(() => {
       this.checkpointTimer = undefined
-      void this.serial(() => this.checkpoint()).catch(() => undefined)
+      void this.serial(() => this.checkpoint()).catch((error: unknown) => this.failed(error, 'checkpoint'))
     }, 1000)
   }
 
@@ -988,8 +988,14 @@ export class DocumentOwner {
     if (layer === 'content') {
       this.afterChange()
     }
+    // The write is stored: a checkpoint failing is reported and tried at the next one
     if (++this.sinceCheckpoint >= (this.options.checkpointEvery ?? 200)) {
-      await this.checkpoint()
+      await this.checkpoint().catch((error: unknown) => {
+        if (error instanceof StaleLease) {
+          throw error
+        }
+        this.failed(error, 'checkpoint')
+      })
     }
     if (layer === 'content' || layer === 'comments') {
       this.settleSoon()
@@ -1001,12 +1007,19 @@ export class DocumentOwner {
     return this.seq
   }
 
+  // Reported, unless the document was passed to another node: then nothing here is to be done
+  private failed(error: unknown, during: string) {
+    if (!(error instanceof StaleLease)) {
+      reportError(this.options, error, { during, namespace: this.namespace, id: this.id })
+    }
+  }
+
   /** What people's writes broke is repaired a moment later, once what is arriving with it has */
   private repairSoon() {
     clearTimeout(this.repairing)
     this.repairing = setTimeout(() => {
       this.repairing = undefined
-      void this.serial(() => this.repairNow()).catch(() => undefined)
+      void this.serial(() => this.repairNow()).catch((error: unknown) => this.failed(error, 'repair'))
     }, this.options.repairAfter ?? 100)
     this.repairing.unref?.()
   }
@@ -1129,7 +1142,6 @@ export class DocumentOwner {
   }
 
   async checkpoint(): Promise<void> {
-    this.sinceCheckpoint = 0
     const states: Partial<Record<Layer, Uint8Array>> = {}
     for (const [layer, doc] of this.layers) {
       states[layer] = Y.encodeStateAsUpdate(doc)
@@ -1140,6 +1152,7 @@ export class DocumentOwner {
         ? { attributions: this.encodedAttributions((bytes) => bytes), reviewed: Y.encodeIdSet(this.reviewed) }
         : {})
     }, this.seq, this.epoch))
+    this.sinceCheckpoint = 0
     await this.signHead()
   }
 

@@ -82,8 +82,9 @@ await server.listen(1234)
   provider did not answer, and the client is told to try again (`unavailable`, close code
   1013). The error goes to `onError`.
 - **`onError(error, { during, namespace, id })`** hears the errors the server deals with and
-  goes on after: a token that could not be checked, a frame that failed, a document that failed
-  to unload. Without it they go to `console.error`.
+  goes on after: a token that could not be checked, a frame that failed, a checkpoint, repair
+  or lease renewal that failed, a document that failed to unload. Without it they go to
+  `console.error`.
 - **`authorize({ principal, namespace, id, type })`** gives the principal's roles on one
   document, such as `['editor']`. Nothing, or `null`, means they may not see it: the client is
   told it does not exist. Without `authorize`, everyone is an editor everywhere they may enter.
