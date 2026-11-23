@@ -6,6 +6,7 @@ import { TextbitRoot } from '../lib/components/TextbitRoot'
 import { TextbitEditable } from '../lib/components/TextbitEditable/TextbitEditable'
 import { TextbitEditor } from '../lib/main'
 import { basicEditorContent } from './_fixtures'
+import type * as Y from '@y/y'
 
 describe('TextbitEditor', () => {
   // // Mock structuredClone for the test environment
@@ -52,5 +53,19 @@ describe('TextbitEditor', () => {
     // Expect all children to have unique IDs
     const ids = Array.from(new Set(Object.values(editor.children).map((child) => child.id)))
     expect(ids).toHaveLength(basicEditorContent.length + 1)
+  })
+})
+
+describe('a Y.XmlText of Y.js 13, as textbit 2 took', () => {
+  test('is refused with a message that says what to give instead', () => {
+    const fromYjs13 = { doc: {}, _start: null, length: 0 } as unknown as Y.Node
+    // React reports the error too
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    expect(() => render(
+      <TextbitRoot value={fromYjs13} onChange={() => { return }}>
+        <TextbitEditable />
+      </TextbitRoot>
+    )).toThrow(/not a Y\.XmlText from Y\.js 13/)
+    quiet.mockRestore()
   })
 })

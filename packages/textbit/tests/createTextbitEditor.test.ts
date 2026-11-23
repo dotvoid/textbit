@@ -65,3 +65,17 @@ describe('a shared editor released', () => {
     expect(awareness.getLocalState()?.selection).toBe('before')
   })
 })
+
+describe('a value from textbit 2', () => {
+  // A Y.XmlText of Y.js 13, as a 2.x app gave the editor: not a Y.js 14 node
+  const fromYjs13 = { doc: {}, _start: null, length: 0 } as unknown as Y.Node
+
+  test('is refused, saying what to give instead', () => {
+    expect(() => createTextbitEditor({ shared: fromYjs13 })).toThrow(/Y\.js 14 field.*Y\.XmlText from Y\.js 13/)
+    expect(() => createTextbitEditor({ value: fromYjs13 as unknown as Descendant[] })).toThrow(TypeError)
+  })
+
+  test('nor is a document passed where a field belongs', () => {
+    expect(() => createTextbitEditor({ shared: [] as unknown as Y.Node })).toThrow(TypeError)
+  })
+})

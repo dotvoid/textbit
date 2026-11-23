@@ -4,7 +4,7 @@ import type * as Y from '@y/y'
 import type { Awareness } from '@y/protocols/awareness'
 import { bindField, reserveBinding } from '../yjs/binding'
 import { withSharedCursor, type TBCursorOptions } from '../yjs/cursors'
-import type { TBRenderer } from '../yjs/model'
+import { assertValue, type TBRenderer } from '../yjs/model'
 import type { PluginDefinition } from '../types'
 import type { PluginRegistryComponent } from '../contexts/PluginRegistry/lib/types'
 import { createRegistry } from '../contexts/PluginRegistry/lib/createRegistry'
@@ -68,6 +68,8 @@ export interface TextbitEditorOptions {
  * included, to read, change or check a document with the same plugins.
  */
 export function createTextbitEditor(options: TextbitEditorOptions = {}): Editor {
+  assertValue(options.value, 'value')
+  assertValue(options.shared, 'shared', true)
   const { components, plugins } = createRegistry(editorPlugins(options.plugins))
 
   const editor = withTextbit(options.editor ?? createEditor(), { ...options, plugins, components })

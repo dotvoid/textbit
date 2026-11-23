@@ -13,7 +13,7 @@ import { calculateStats } from '../utils/calculateStats'
 import { debounce as debounceCall } from '../utils/debounce'
 import { bindField } from '../yjs/binding'
 import { withSharedCursor, type TBCursorOptions } from '../yjs/cursors'
-import { fieldToValue, type TBRenderer } from '../yjs/model'
+import { assertValue, fieldToValue, type TBRenderer } from '../yjs/model'
 import { TEXT_TYPE } from '../utils/textType'
 import { AgentPresenceProvider } from '../contexts/AgentPresenceProvider'
 import { AgentChangesProvider } from '../contexts/AgentChangesProvider'
@@ -120,6 +120,7 @@ export function SlateContainer(props: SlateContainerProps) {
 
   // Initialize the editor with the provided value.
   const initialValue = useMemo(() => {
+    assertValue(value, 'The value')
     if (value instanceof Y.Node) {
       return fieldToValue(value, renderer)
     } else if (typeof value === 'string') {

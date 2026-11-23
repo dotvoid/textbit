@@ -260,6 +260,25 @@ function childrenOf(rendered: delta.DeltaAny, renderer?: TBRenderer): Descendant
 }
 
 /**
+ * Refuses a value that is neither a document as an array nor a Y.js 14 field.
+ * A 2.x app's `Y.XmlText`, from Y.js 13, would otherwise be read as a document
+ * and fail far from here; so would a `Y.Node` of another copy of `@y/y`.
+ */
+export function assertValue(value: unknown, name: string, fieldOnly = false): void {
+  if (value === undefined || value instanceof Y.Node) {
+    return
+  }
+  if (!fieldOnly && (Array.isArray(value) || typeof value === 'string')) {
+    return
+  }
+  throw new TypeError(
+    `textbit: ${name} is not a document or a Y.js 14 field. A shared document is a Y.Node from ` +
+    '@y/y, such as ydoc.get(\'content\'): not a Y.XmlText from Y.js 13, as in textbit 2, ' +
+    'nor a Y.Node from another copy of @y/y. See "Upgrading from 2.x".'
+  )
+}
+
+/**
  * A text field's blocks, as a value for an editor or for storing as JSON.
  *
  * @param renderer Reads through a Y.js 14 renderer, such as the suggestions

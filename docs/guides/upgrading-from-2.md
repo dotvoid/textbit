@@ -203,6 +203,9 @@ they are. The console names each field to move: `componentEntry`, `events` and a
 | `SelectionStats` | `TBSelectionStats` |
 | `PendingDrop` | `TBPendingDrop` |
 
+`TBLabels` has fields for the new features. `labels` on `Textbit.Root` takes some of them as
+before; an object typed as a whole `TBLabels` must name the new ones too.
+
 Every type now carries the `TB` prefix, keeping them apart from Slate's `Element`, `Text` and
 `Editor`. Values keep plain names. The props of the components and what the hooks give are
 exported too, such as `TBRootProps`, `TBEditableProps` and `TBPluginRegistry`.
@@ -235,7 +238,8 @@ slate-yjs, and carried by any Y.js 13 provider such as Hocuspocus or `y-websocke
 a text field in a Y.js 14 document, bound by textbit itself.
 
 - **The value is a text field:** a `Y.Node` holding the field's blocks, such as
-  `ydoc.get('content')`, in place of `ydoc.get('content', Y.XmlText)`.
+  `ydoc.get('content')`, in place of `ydoc.get('content', Y.XmlText)`. Given a Y.js 13 type,
+  or a `Y.Node` from a second copy of `@y/y`, the editor throws a `TypeError` saying so.
 - **Import from `@y/y`** in place of `yjs`, and the awareness from `@y/protocols/awareness` in
   place of `y-protocols/awareness`.
 - **The provider must speak Y.js 14.** Hocuspocus and other providers built on Y.js 13 cannot
@@ -322,7 +326,8 @@ export function SharedEditor({ documentId, user }: { documentId: string, user: U
 ```
 
 The props are otherwise the same: `onChange` is called with the document as an array after
-anyone's change, `cursor` takes the same fields (`data` is now optional), and a read-only editor
+anyone's change, `cursor` takes the same fields (`data` is now optional) and is sent while the
+editable has focus, where slate-yjs sent it on every change of the selection, and a read-only editor
 follows others without showing their cursors. `renderer` is new, for showing a field through a
 Y.js 14 renderer, such as the suggestions of a fork.
 
@@ -435,29 +440,6 @@ there twice. That is for the document's owner, the server, to repair once for ev
 with the plugins you give it. Write through a textbit editor everywhere, never straight into
 the Y.js types, and give every editor of a document, and the server, the same plugins.
 
-## Suggestions, from an early 3.0 build
-
-Builds of 3.0 before 20 November 2026 kept suggestions in a map in the content's Y.Doc,
-`textbitSuggestions`, decided block by block. They are now a fork of the shared text, the way
-Y.js 14 does it, see [Suggestions](./suggestions.md). Suggestions stored in the map are not
-carried over: decide them before upgrading.
-
-| Before | After |
-|---|---|
-| The editor read the map from the content's Y.Doc | An editor bound to the fork's field, through a diff renderer: `value={fork.get('body')} renderer={renderer}` |
-| `suggestionStore`, `suggestionFor`, `SUGGESTIONS_MAP` | Edit the fork: what is typed there is suggested |
-| `useSuggestions()`: `suggestions`, `shown`, `accept(id, blockId?)`, `reject(id, blockId?)` | `useSuggestions()`: `enabled`, `changes`, `accept(change)`, `reject(change)`, `acceptAll()`, `rejectAll()` |
-| `acceptSuggestedBlock`, `rejectSuggestedBlock`, `acceptSuggestion`, `rejectSuggestion` | `suggestedChanges(editor)`, `acceptChange(editor, change)`, `rejectChange(editor, change)` |
-| `TBSuggestion`, `TBSuggestedBlock`, `TBSuggestionStore`, `TBReviewResult`, `TBShownSuggestion` | `TBSuggestedChange`, `TBSuggestions` |
-| An agent with `review: 'suggest'` | Also `suggestIn`: an editor on the fork's field |
-
-```ts
-const forkEditor = createTextbitEditor({ plugins, shared: fork.get('content') })
-const agent = createDocumentAgent(editor, { plugins, review: 'suggest', suggestIn: forkEditor })
-```
-
-Accepting or rejecting is no longer in the person's undo. Moves can be suggested.
-
 ## Packaging
 
 - **The UMD build is gone.** The package is ES modules and CommonJS. The files are
@@ -485,6 +467,15 @@ Accepting or rejecting is no longer in the person's undo. Moves can be suggested
   and columns do. Where one is offered, the menu opens whatever the `contextMenu` mode, plugin
   actions before your items, and without a `ContextMenu.Root` of yours the editor shows its own.
 - **`useSelectionBounds()`** no longer has `leafEntry` and `blockEntry`, which were never set.
+- **A menu item honours `enabled`.** An action whose `visibility` says it is not enabled
+  shows in `Menu` as disabled and does nothing when chosen; 2.x ran it anyway.
+- **`debounce={0}` means no delay.** 2.x took 0 for the default, 1250 ms.
+- **A part of another element standing alone at the top level,** such as a list item outside
+  its list, becomes a paragraph, keeping its text. 2.x left it as it was, so a document holding
+  one changes when it is first edited.
+- **Lists:** the list action turns only paragraphs into a list, where 2.x also changed the text
+  in quotes and tables; a list left without items is removed.
+- **Tables:** deleting the last row or column is offered but disabled.
 - **The editor no longer needs a browser** to load: `lang` and the imports work on a server.
 
 Everything else behaves as in 2.x: Tab leaves the editor, an action's handler returns `true` to
