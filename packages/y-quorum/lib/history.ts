@@ -99,7 +99,8 @@ export function toJSONLine(entry: HistoryEntry): string {
 
 /** What checking an export found */
 export type Verification =
-  | { ok: true, entries: number, head: string }
+  /** `signedThrough`: the last entry a checked signature vouches for, 0 for none */
+  | { ok: true, entries: number, head: string, signedThrough: number }
   | { ok: false, entries: number, seq: number, reason: string }
 
 /**
@@ -107,10 +108,16 @@ export type Verification =
  * against its hash, every entry against the one before, and that together
  * they cover the log without a gap. Entries whose payload was removed are
  * checked by the hash they kept.
+ *
+ * Given `keys`, every signature is checked. A chain without signatures, or
+ * with some taken out, still holds together, so `requireSigned` fails unless
+ * the history ends in a signature: then nothing in it can be rewritten
+ * without the key. What it cannot show is a history cut short at an earlier
+ * signature; for that, keep the head somewhere the store's owner cannot reach.
  */
 export function verifyHistory(
   lines: string | string[],
-  options: { keys?: Record<string, KeyObject | string> } = {}
+  options: { keys?: Record<string, KeyObject | string>, requireSigned?: boolean } = {}
 ): Verification {
   const all = (Array.isArray(lines) ? lines : lines.split('\n')).filter((line) => line.trim())
   let prev = GENESIS
@@ -118,6 +125,10 @@ export function verifyHistory(
   // The log positions covered so far: writes are folded in order, none left out
   let covered = 0
   let prevSeq = 0
+  let signedThrough = 0
+  if (options.requireSigned && !options.keys) {
+    return { ok: false, entries: 0, seq: 0, reason: 'There are no keys to check the signatures with' }
+  }
   for (const line of all) {
     const { payload, hash, ...rest } = JSON.parse(line) as Omit<HistoryEntry, 'payload'> & { payload?: string }
     const fail = (reason: string): Verification => ({ ok: false, entries: checked, seq: rest.seq, reason })
@@ -145,6 +156,7 @@ export function verifyHistory(
       if (key && (payload === undefined || !verify(null, signedHead(rest.doc, prevSeq, prev), key, Buffer.from(payload, 'base64')))) {
         return fail('Its signature does not hold')
       }
+      signedThrough = key ? prevSeq : signedThrough
     }
     // Reviews, records and signatures take no log positions; everything else folds the next ones
     const aside = rest.kind === 'review' || rest.kind === 'record' || rest.kind === 'signature'
@@ -156,5 +168,13 @@ export function verifyHistory(
     prevSeq = rest.seq
     checked++
   }
-  return { ok: true, entries: checked, head: prev }
+  if (options.requireSigned && checked && signedThrough !== checked - 1) {
+    return {
+      ok: false,
+      entries: checked,
+      seq: signedThrough + 1,
+      reason: signedThrough ? `Nothing signs the entries after ${signedThrough}` : 'Nothing is signed'
+    }
+  }
+  return { ok: true, entries: checked, head: prev, signedThrough }
 }

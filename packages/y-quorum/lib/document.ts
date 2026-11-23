@@ -1475,8 +1475,12 @@ export class DocumentOwner {
   }
 
   /** Seals the open history entry now, in turn with the document's other work */
-  flushHistoryNow(): Promise<void> {
-    return this.serial(() => this.flushHistory())
+  /** Seals the open entry into the chain and, with a signer, signs the head */
+  sealHistory(): Promise<void> {
+    return this.serial(async () => {
+      await this.flushHistory()
+      await this.signHead()
+    })
   }
 
   /** Seals the open history entry into the chain and stores it */

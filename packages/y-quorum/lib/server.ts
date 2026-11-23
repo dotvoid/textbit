@@ -867,7 +867,7 @@ export function createServer(options: ServerOptions): QuorumServer {
       // Loading folds what a stopped process left in the log; what is being
       // folded now goes into the chain first
       const owner = await localOwner(namespace, id)
-      await owner?.flushHistoryNow()
+      await owner?.sealHistory()
       if (owner) {
         changed(owner)
       }

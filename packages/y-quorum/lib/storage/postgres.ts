@@ -373,8 +373,10 @@ export function postgres(db: PostgresClient, options: PostgresOptions = {}): Sto
 
     prune: async (namespace, id, { before, upTo }) => {
       await query(`DELETE FROM ${t('log')} WHERE namespace = $1 AND id = $2 AND at < $3 AND seq <= $4`, [namespace, id, before, upTo])
+      // A signature is what proves the rest: it is never let go
       await query(
-        `UPDATE ${t('history')} SET payload = NULL WHERE namespace = $1 AND id = $2 AND (entry->>'until')::bigint < $3`,
+        `UPDATE ${t('history')} SET payload = NULL WHERE namespace = $1 AND id = $2
+          AND (entry->>'until')::bigint < $3 AND entry->>'kind' <> 'signature'`,
         [namespace, id, before]
       )
     },

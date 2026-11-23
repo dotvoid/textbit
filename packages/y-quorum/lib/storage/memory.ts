@@ -82,7 +82,8 @@ export function memory(): Storage {
       const kept = get(namespace, id)
       kept.entries = kept.entries.filter((entry) => entry.at >= before || entry.seq > upTo)
       for (const entry of kept.history) {
-        if (entry.until < before) {
+        // A signature is what proves the rest: it is never let go
+        if (entry.until < before && entry.kind !== 'signature') {
           delete entry.payload
         }
       }
