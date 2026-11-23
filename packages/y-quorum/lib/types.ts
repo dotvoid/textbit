@@ -202,8 +202,22 @@ export class StaleLease extends Error {
   }
 }
 
+/** Where an error reported to `onError` happened */
+export interface ErrorContext {
+  /** What the server was doing, e.g. `authenticate`, `settle`, `renew-lease` */
+  during: string
+  namespace?: string
+  id?: string
+}
+
 /** What `createServer` takes */
 export interface ServerOptions {
+  /**
+   * Errors the server deals with itself and goes on: a token that could not be
+   * checked, a host's store that failed, a lease that could not be renewed.
+   * Default: `console.error`.
+   */
+  onError?(error: unknown, context: ErrorContext): void
   types: ServerType[]
   storage: Storage
   /** Who a token belongs to; nothing to refuse it */

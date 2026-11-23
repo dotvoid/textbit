@@ -27,7 +27,7 @@ import {
   type CommentThread
 } from '@dotvoid/y-quorum-client/model'
 import { DocumentOwner, type Opening, type Peer } from './document'
-import type { Actor, Authenticated, Lease, QuorumServer, ServerOptions, ServerType, StoredDocument } from './types'
+import type { Actor, Authenticated, ErrorContext, Lease, QuorumServer, ServerOptions, ServerType, StoredDocument } from './types'
 import type { HostStore } from './storage/host'
 import { toJSONLine } from './history'
 import { nodeToken, openRelay, readNodeToken, type Relay } from './cluster'
@@ -49,6 +49,8 @@ interface Connection extends Peer {
   fromNode?: boolean
   /** Another node speaking for itself: the only one whose NODE_MESSAGE counts */
   link?: boolean
+  /** Its HELLO is being checked: what comes meanwhile is not answered */
+  greeting?: boolean
 }
 
 export function createServer(options: ServerOptions): QuorumServer {
@@ -61,6 +63,7 @@ export function createServer(options: ServerOptions): QuorumServer {
   const connections = new Set<Connection>()
   const presenceTimers = new Map<string, ReturnType<typeof setTimeout>>()
   const keyOf = (namespace: string, id: string) => `${namespace}\u0000${id}`
+  const report = (error: unknown, context: ErrorContext) => reportError(options, error, context)
   let sockets: WebSocketServer | undefined
   let http: HttpServer | undefined
   // More than one node: documents held by lease, renewed while they are here
@@ -211,7 +214,7 @@ export function createServer(options: ServerOptions): QuorumServer {
   // Stores a document as it goes; whoever loads it again waits for that
   function unloadOwner(key: string, owner: DocumentOwner): Promise<void> {
     const done = owner.unload().then(() => letGo(owner), (error: unknown) => {
-      console.error('y-quorum: a document failed to unload', error)
+      report(error, { during: 'unload', namespace: owner.namespace, id: owner.id })
     })
     unloads.set(key, done)
     void done.then(() => {
@@ -387,7 +390,7 @@ export function createServer(options: ServerOptions): QuorumServer {
         return
       }
       void receive(connection, bytes).catch((error: unknown) => {
-        console.error('y-quorum: a frame failed', error)
+        report(error, { during: 'frame' })
       })
     })
     socket.on('close', () => {
@@ -420,7 +423,10 @@ export function createServer(options: ServerOptions): QuorumServer {
       return
     }
     if (!connection.auth) {
-      refuse(connection, 'unauthenticated', 'Say HELLO first', CloseCode.UNAUTHENTICATED)
+      // A ping sent while the token is checked is not a frame before HELLO
+      if (!connection.greeting) {
+        refuse(connection, 'unauthenticated', 'Say HELLO first', CloseCode.UNAUTHENTICATED)
+      }
       return
     }
     // A document held by another node: its frames go there as they are, but
@@ -534,14 +540,25 @@ export function createServer(options: ServerOptions): QuorumServer {
       return
     }
     // Once only: a fresh token comes as TOKEN, and is for the same principal
-    if (connection.auth) {
+    if (connection.auth || connection.greeting) {
       refuse(connection, 'unauthenticated', 'Already said HELLO; renew with TOKEN',
         CloseCode.PRINCIPAL_CHANGED)
       return
     }
     // Another node speaking for a client is who it says, by the secret they share
     const fromNode = readNodeToken(options.nodeSecret, header.token)
-    const auth = fromNode?.auth ?? await options.authenticate(header.token, connection.request)
+    let auth: Authenticated | null
+    connection.greeting = true
+    try {
+      auth = fromNode?.auth ?? await options.authenticate(header.token, connection.request)
+    } catch (error) {
+      // Not refused, only not checked: the client tries again
+      report(error, { during: 'authenticate' })
+      refuse(connection, 'unavailable', 'The token could not be checked; try again', CloseCode.TRY_AGAIN)
+      return
+    } finally {
+      connection.greeting = false
+    }
     if (!auth) {
       refuse(connection, 'unauthenticated', 'The token was refused', CloseCode.UNAUTHENTICATED)
       return
@@ -563,7 +580,15 @@ export function createServer(options: ServerOptions): QuorumServer {
       refuse(connection, 'unauthenticated', 'The token was refused', CloseCode.UNAUTHENTICATED)
       return
     }
-    const auth = node?.auth ?? await options.authenticate(token, connection.request)
+    let auth: Authenticated | null
+    try {
+      auth = node?.auth ?? await options.authenticate(token, connection.request)
+    } catch (error) {
+      // Not checked: the connection goes on as it was, and the client may renew again
+      report(error, { during: 'authenticate' })
+      refuse(connection, 'unavailable', 'The token could not be checked; try again')
+      return
+    }
     const same = auth && auth.principal.id === connection.principal.id &&
       auth.principal.kind === connection.principal.kind
     if (!auth || !same) {
@@ -878,3 +903,16 @@ export function createServer(options: ServerOptions): QuorumServer {
 }
 
 export type { Principal }
+
+/** An error the server goes on after, to the host's `onError` */
+export function reportError(options: Pick<ServerOptions, 'onError'>, error: unknown, context: ErrorContext): void {
+  try {
+    if (options.onError) {
+      options.onError(error, context)
+    } else {
+      console.error(`y-quorum: ${context.during} failed${context.id ? ` for ${context.namespace}/${context.id}` : ''}`, error)
+    }
+  } catch {
+    // The host's handler failing is not the server's to report
+  }
+}

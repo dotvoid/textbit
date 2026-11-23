@@ -16,6 +16,7 @@ import {
 } from '@y/protocols/awareness'
 import {
   PROTOCOL_VERSION,
+  CloseCode,
   ToClient,
   ToServer,
   decodeFrame,
@@ -37,12 +38,30 @@ import {
 import { CommentsOfHandle, type Comments } from './commentsHandle'
 import { LiveAttributionsRenderer, contentOf, type ChangesOf, type Unreviewed } from './attributions'
 
-export type Status = 'connecting' | 'connected' | 'disconnected' | 'closed'
+/**
+ * `unauthenticated`: the token was refused once the client had been welcomed,
+ * e.g. it ran out while the device slept. The client asks its token function
+ * for a new one and tries again, slowly, keeping its documents and changes.
+ */
+export type Status = 'connecting' | 'connected' | 'disconnected' | 'unauthenticated' | 'closed'
 export type Welcome = Headers[typeof ToClient.WELCOME]
+
+/** What a token function is told */
+export interface TokenContext {
+  /** The last token was refused: a cached one will not do */
+  refused: boolean
+}
+
+/** A token, or a function the client asks for one each time it connects */
+export type Token = string | ((context: TokenContext) => string | Promise<string>)
 
 export interface ClientOptions {
   url: string
-  token: string | (() => string | Promise<string>)
+  /**
+   * Prefer a function: a fixed string that runs out cannot be renewed, and the
+   * client then closes, handing unsent changes back as `rejected`
+   */
+  token: Token
   /** A WebSocket implementation; the global one by default */
   WebSocket?: typeof WebSocket
   /** Milliseconds a released document stays open, in case it is opened again */
@@ -118,7 +137,12 @@ export interface Client {
   watch(namespace: string, id: string, paths: string[]): Promise<WatchHandle>
   presence(namespace: string, listener: (entries: PresenceEntry[]) => void): () => void
   rpc(name: string, args?: unknown): Promise<unknown>
-  setToken(token: string): void
+  /**
+   * A fresh token for this connection, for the same principal. A function
+   * replaces the one the client asks; a string is used now, and a token
+   * function given before is still asked on reconnecting.
+   */
+  setToken(token: Token): void
   close(): void
 }
 
@@ -225,6 +249,9 @@ const PING_INTERVAL = 25_000
 const SILENCE_TIMEOUT = 60_000
 const BACKOFF_START = 200
 const BACKOFF_CAP = 10_000
+// A refused token: slower, as a new one may take a person signing in again
+const REFUSED_START = 2_000
+const REFUSED_CAP = 60_000
 const SOCKET_OPEN = 1
 
 type Fn<A> = (arg: A) => void
@@ -374,9 +401,13 @@ class QuorumClient implements Client {
   private readonly events = new Emitter<ClientEvents>()
   private readonly options: ClientOptions
   private readonly grace: number
-  private token: ClientOptions['token']
+  private token: Token
   private ws: WebSocket | undefined
   private welcomed = false
+  /** Whom the client is for, `kind:id`, from its first WELCOME on */
+  private pinned: string | undefined
+  /** The last token was refused */
+  private refused = false
   private limits: Limits | undefined
   private attempts = 0
   private reconnectTimer: ReturnType<typeof setTimeout> | undefined
@@ -497,9 +528,14 @@ class QuorumClient implements Client {
     })
   }
 
-  setToken(token: string): void {
-    this.token = token
-    this.send(encodeFrame(ToServer.TOKEN, { token }))
+  setToken(token: Token): void {
+    if (typeof token === 'function' || typeof this.token !== 'function') {
+      this.token = token
+    }
+    void (async () => {
+      const value = typeof token === 'function' ? await token({ refused: false }) : token
+      this.send(encodeFrame(ToServer.TOKEN, { token: value }))
+    })().catch(() => undefined)
   }
 
   close(): void {
@@ -632,7 +668,7 @@ class QuorumClient implements Client {
   private async hello(ws: WebSocket): Promise<void> {
     let token: string
     try {
-      token = typeof this.token === 'function' ? await this.token() : this.token
+      token = typeof this.token === 'function' ? await this.token({ refused: this.refused }) : this.token
     } catch {
       // No token now: try again later, as for any other failed connection
       ws.close()
@@ -688,6 +724,15 @@ class QuorumClient implements Client {
     if (this.status === 'closed') {
       return
     }
+    if (code === CloseCode.UNAUTHENTICATED && this.pinned !== undefined && typeof this.token === 'function') {
+      // Welcomed before, so the token ran out or was revoked: a new one is
+      // asked for, slowly, and nothing open or unsent is let go meanwhile
+      this.refused = true
+      this.setStatus('unauthenticated')
+      const delay = Math.min(REFUSED_CAP, REFUSED_START * 2 ** this.attempts++)
+      this.reconnectTimer = setTimeout(() => this.connect(), delay / 2 + Math.random() * delay / 2)
+      return
+    }
     if (code >= 4400 && code <= 4499) {
       const reason = `y-quorum: closed by the server (${code})`
       this.shutdown({ code: reasonOfClose(code), reason })
@@ -709,6 +754,11 @@ class QuorumClient implements Client {
       clearTimeout(state.graceTimer)
       if (this.welcomed && state.kind === 'doc') {
         this.removeLocalAwareness(state)
+      }
+      // What was never stored goes back to the app, but never to another
+      // person's: with the principal changed it is only let go
+      if (state.kind === 'doc' && state.local.length && refusal.code !== 'principal-changed') {
+        emitAll(state.handles, 'rejected', { ...refusal, updates: state.local.map(({ update }) => update) })
       }
       this.drop(state, refusal)
     }
@@ -769,8 +819,11 @@ class QuorumClient implements Client {
       this.welcome(frame.header)
     } else if (isFrame(frame, ToClient.REFUSED)) {
       this.events.emit('refused', frame.header)
-      this.settleReady?.reject(new QuorumError(frame.header.code, frame.header.reason))
-      this.settleReady = undefined
+      // Not checked is not refused: the client tries again, and `ready` waits
+      if (frame.header.code !== 'unavailable') {
+        this.settleReady?.reject(new QuorumError(frame.header.code, frame.header.reason))
+        this.settleReady = undefined
+      }
     } else if (isFrame(frame, ToClient.RESULT)) {
       const { call, ok, value, code, reason } = frame.header
       const entry = this.calls.get(call)
@@ -795,6 +848,23 @@ class QuorumClient implements Client {
   }
 
   private welcome(welcome: Welcome): void {
+    const who = `${welcome.principal.kind}:${welcome.principal.id}`
+    if (this.pinned !== undefined && who !== this.pinned) {
+      // Someone else signed in meanwhile: nothing open, unsent or asked for
+      // goes out as theirs. A client is one person's; make another for them.
+      const refusal: Refusal = {
+        code: 'principal-changed',
+        reason: 'y-quorum: the token is for someone else now; make a new client for them'
+      }
+      const ws = this.ws
+      this.ws = undefined
+      this.events.emit('refused', refusal)
+      this.shutdown(refusal)
+      ws?.close(1000)
+      return
+    }
+    this.pinned = who
+    this.refused = false
     this.welcomed = true
     this.attempts = 0
     this.principal = welcome.principal

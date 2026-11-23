@@ -73,3 +73,6 @@ Also before 3.0:
 Each fix is listed here as it is merged, with its commit.
 
 - T1: a 2.x element's properties all move when one changes; `migrateField()`.
+- S1, C1, C2: an `authenticate` that throws is tried again; a refused token after the welcome
+  asks for a new one, keeping everything; one person per client; `setToken` keeps a function;
+  `onError`.

@@ -115,6 +115,7 @@ export type ReasonCode =
   | 'conflict'
   | 'client-id-taken'
   | 'unavailable'
+  | 'principal-changed'
 
 /** What a person or program is, as the server decided at authentication */
 export interface Principal {
@@ -324,8 +325,13 @@ export function isFrame<T extends FrameType>(frame: Frame, type: T): frame is Fr
   return frame.type === type
 }
 
-/** WebSocket close codes: 4400-4499 tell a client not to reconnect */
+/**
+ * WebSocket close codes. 4400-4499 tell a client not to reconnect, but for a
+ * refused token once it has been welcomed: it asks for a new token and tries again
+ */
 export const CloseCode = {
+  /** The token could not be checked now, e.g. the identity provider did not answer: try again */
+  TRY_AGAIN: 1013,
   /** The token was refused */
   UNAUTHENTICATED: 4401,
   /** The client's protocol is too old: reload */
