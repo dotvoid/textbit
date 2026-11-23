@@ -262,17 +262,27 @@ export function createServer(options: ServerOptions): QuorumServer {
         if (lease.holder === node!.id && !(await options.storage.load(owner.namespace, owner.id))) {
           owner.closeAll('gone', 'The document was deleted')
           void options.storage.releaseLease?.(owner.namespace, owner.id, node!.id)
+            ?.catch((error: unknown) => leaseFailed(owner, error, 'release-lease'))
         }
         owner.giveUp()
         return
       }
       owner.epoch = lease.epoch
     }
-    void renew().catch(() => owner.giveUp())
+    void renew().catch((error: unknown) => {
+      leaseFailed(owner, error, 'take-lease')
+      owner.giveUp()
+    })
     clearInterval(renewals.get(key))
-    const timer = setInterval(() => void renew().catch(() => undefined), Math.max(50, ttl / 3))
+    // One renewal failing is not yet the lease lost: the next may get through
+    const timer = setInterval(() => void renew().catch((error: unknown) =>
+      leaseFailed(owner, error, 'renew-lease')), Math.max(50, ttl / 3))
     timer.unref?.()
     renewals.set(key, timer)
+  }
+
+  function leaseFailed(owner: DocumentOwner, error: unknown, during: string) {
+    report(error, { during, namespace: owner.namespace, id: owner.id })
   }
 
   function letGo(owner: DocumentOwner) {
@@ -281,6 +291,7 @@ export function createServer(options: ServerOptions): QuorumServer {
     renewals.delete(key)
     if (node && !owner.isLost) {
       void options.storage.releaseLease?.(owner.namespace, owner.id, node.id)
+        ?.catch((error: unknown) => leaseFailed(owner, error, 'release-lease'))
     }
   }
 
@@ -863,6 +874,11 @@ export function createServer(options: ServerOptions): QuorumServer {
         return
       }
       sockets!.handleUpgrade(request, socket, head, (ws) => {
+        // Closing began while the handshake went on
+        if (closing) {
+          ws.close(1012, 'The server is shutting down')
+          return
+        }
         ws.on('pong', () => {
           for (const connection of connections) {
             if (connection.socket === ws) {
@@ -974,7 +990,8 @@ export function createServer(options: ServerOptions): QuorumServer {
       return record
     },
     send: (namespace, id, message) => {
-      void sendMessage(namespace, id, message).catch(() => undefined)
+      void sendMessage(namespace, id, message).catch((error: unknown) =>
+        report(error, { during: 'send', namespace, id }))
     },
     people: async (namespace, id) => {
       const owner = await localOwner(namespace, id)
