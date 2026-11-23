@@ -1,8 +1,8 @@
 import type { DocumentRecord, Layer, Person, VersionInfo } from '@dotvoid/y-quorum-client/protocol'
 import {
-  StaleLease, type Actor, type Checkpoint, type Lease, type LogEntry, type Storage
+  StaleLease, type Checkpoint, type Lease, type LogEntry, type Storage
 } from '../types'
-import type { HistoryEntry } from '../history'
+import type { ActorKeys, HistoryEntry } from '../history'
 
 /**
  * What the adapter needs of a Postgres client: node-postgres's `Pool` and
@@ -53,7 +53,7 @@ export function postgres(db: PostgresClient, options: PostgresOptions = {}): Sto
         type text NOT NULL, incarnation text NOT NULL, created_at bigint NOT NULL,
         checkpoint_seq bigint NOT NULL,
         PRIMARY KEY (namespace, id))`,
-      // A checkpoint by part: a layer's state, `attributions:<layer>`, `reviewed` or `people`
+      // A checkpoint by part: a layer's state, `attributions:<layer>` or `reviewed`
       `CREATE TABLE IF NOT EXISTS ${t('checkpoint_parts')} (
         namespace text NOT NULL, id text NOT NULL, part text NOT NULL, state bytea NOT NULL,
         PRIMARY KEY (namespace, id, part))`,
@@ -143,9 +143,6 @@ export function postgres(db: PostgresClient, options: PostgresOptions = {}): Sto
     if (checkpoint.reviewed) {
       parts.push(['reviewed', checkpoint.reviewed])
     }
-    if (checkpoint.people) {
-      parts.push(['people', new TextEncoder().encode(JSON.stringify(checkpoint.people))])
-    }
     return parts
   }
 
@@ -153,7 +150,7 @@ export function postgres(db: PostgresClient, options: PostgresOptions = {}): Sto
     seq: num(row.seq),
     at: num(row.at),
     layer: str(row.layer) as Layer,
-    actor: json<Actor>(row.actor),
+    actor: json<ActorKeys>(row.actor),
     update: bytes(row.body)
   })
 
@@ -185,8 +182,6 @@ export function postgres(db: PostgresClient, options: PostgresOptions = {}): Sto
         const state = bytes(row.state)
         if (part === 'reviewed') {
           checkpoint.reviewed = state
-        } else if (part === 'people') {
-          checkpoint.people = JSON.parse(new TextDecoder().decode(state)) as Record<string, Person>
         } else if (part.startsWith('attributions:')) {
           const layer = part.slice('attributions:'.length) as Layer
           checkpoint.attributions = { ...checkpoint.attributions, [layer]: state }
@@ -442,6 +437,10 @@ export function postgres(db: PostgresClient, options: PostgresOptions = {}): Sto
     people: async (namespace, id) => {
       const rows = await query(`SELECT key, person::text AS person FROM ${t('people')} WHERE namespace = $1 AND id = $2`, [namespace, id])
       return Object.fromEntries(rows.map((row) => [String(row.key), json<Person>(row.person)]))
+    },
+
+    erasePerson: async (key) => {
+      await query(`DELETE FROM ${t('people')} WHERE key = $1`, [key])
     },
 
     clientHolder: async (namespace, id, client) => {

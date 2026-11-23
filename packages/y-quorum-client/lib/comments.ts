@@ -9,6 +9,10 @@
 // resolved; its children are its comments, the first one opening it. A
 // comment's attributes are its author, its text and whether it was edited or
 // deleted. A deleted comment stays, emptied, so a thread never loses its shape.
+//
+// Authors are kept by key, e.g. `person:alice`, never by name: names are in
+// the server's register, which a person can be erased from. Reading threads
+// takes the names to show.
 import * as Y from '@y/y'
 import type {
   TBComment,
@@ -22,6 +26,9 @@ export const COMMENTS = 'comments'
 
 /** Who wrote a comment, as the server knows them */
 export type CommentAuthor = TBCommentAuthor
+
+/** The name for a key such as `person:alice`; nothing for someone the register lacks */
+export type NameOf = (key: string) => string | undefined
 
 /**
  * Where a thread is: the text field, as a path in the document, and in it as
@@ -44,10 +51,10 @@ export const THREAD_KEYS = ['id', 'author', 'onBehalfOf', 'at', 'anchor', 'resol
 export const COMMENT_KEYS = ['id', 'author', 'onBehalfOf', 'at', 'body', 'edited', 'deleted'] as const
 
 /** The threads, oldest first */
-export function readThreads(root: Y.Node): CommentThread[] {
+export function readThreads(root: Y.Node, nameOf: NameOf = () => undefined): CommentThread[] {
   const threads: CommentThread[] = []
   for (const [, value] of root.attrEntries()) {
-    const thread = value instanceof Y.Node ? readThread(value) : undefined
+    const thread = value instanceof Y.Node ? readThread(value, nameOf) : undefined
     if (thread) {
       threads.push(thread)
     }
@@ -56,9 +63,9 @@ export function readThreads(root: Y.Node): CommentThread[] {
 }
 
 /** A thread node as a thread; nothing when it is not one */
-export function readThread(node: Y.Node): CommentThread | undefined {
+export function readThread(node: Y.Node, nameOf: NameOf = () => undefined): CommentThread | undefined {
   const id = node.getAttr('id')
-  const author = asAuthor(node.getAttr('author'))
+  const author = asAuthor(node.getAttr('author'), nameOf)
   const anchor = node.getAttr('anchor') as CommentAnchor | undefined
   const at = node.getAttr('at')
   if (typeof id !== 'string' || !author || !isAnchor(anchor) || typeof at !== 'number') {
@@ -67,14 +74,14 @@ export function readThread(node: Y.Node): CommentThread | undefined {
   const comments: Comment[] = []
   for (let i = 0; i < node.length; i++) {
     const child = node.get(i)
-    const comment = child instanceof Y.Node ? readComment(child) : undefined
+    const comment = child instanceof Y.Node ? readComment(child, nameOf) : undefined
     if (comment) {
       comments.push(comment)
     }
   }
-  const onBehalfOf = asAuthor(node.getAttr('onBehalfOf'))
+  const onBehalfOf = asAuthor(node.getAttr('onBehalfOf'), nameOf)
   const resolved = node.getAttr('resolved') as { by?: unknown, at?: unknown } | undefined
-  const by = asAuthor(resolved?.by)
+  const by = asAuthor(resolved?.by, nameOf)
   return {
     id,
     author,
@@ -86,15 +93,15 @@ export function readThread(node: Y.Node): CommentThread | undefined {
   }
 }
 
-function readComment(node: Y.Node): Comment | undefined {
+function readComment(node: Y.Node, nameOf: NameOf): Comment | undefined {
   const id = node.getAttr('id')
-  const author = asAuthor(node.getAttr('author'))
+  const author = asAuthor(node.getAttr('author'), nameOf)
   const at = node.getAttr('at')
   const body = node.getAttr('body')
   if (typeof id !== 'string' || !author || typeof at !== 'number' || typeof body !== 'string') {
     return undefined
   }
-  const onBehalfOf = asAuthor(node.getAttr('onBehalfOf'))
+  const onBehalfOf = asAuthor(node.getAttr('onBehalfOf'), nameOf)
   const edited = node.getAttr('edited')
   const deleted = node.getAttr('deleted')
   return {
@@ -108,11 +115,11 @@ function readComment(node: Y.Node): Comment | undefined {
   }
 }
 
-/** What opening a thread takes */
+/** What opening a thread takes; authors by key, e.g. `person:alice` */
 export interface NewThread {
   id: string
-  author: CommentAuthor
-  onBehalfOf?: CommentAuthor
+  author: string
+  onBehalfOf?: string
   at: number
   anchor: CommentAnchor
   /** The first comment */
@@ -130,7 +137,9 @@ export function addThread(root: Y.Node, thread: NewThread): void {
       at: thread.at,
       anchor: thread.anchor
     })
-    appendComment(node, { ...thread.comment, author: thread.author, onBehalfOf: thread.onBehalfOf, at: thread.at })
+    appendComment(node, {
+      ...thread.comment, author: thread.author, onBehalfOf: thread.onBehalfOf, at: thread.at
+    })
   })
 }
 
@@ -138,7 +147,7 @@ export function addThread(root: Y.Node, thread: NewThread): void {
 export function addReply(
   root: Y.Node,
   threadId: string,
-  reply: { id: string, author: CommentAuthor, onBehalfOf?: CommentAuthor, at: number, body: string }
+  reply: { id: string, author: string, onBehalfOf?: string, at: number, body: string }
 ): void {
   const thread = threadNode(root, threadId)
   transact(root, () => appendComment(thread, reply))
@@ -162,26 +171,43 @@ export function deleteComment(root: Y.Node, threadId: string, commentId: string,
   })
 }
 
-/** Resolves a thread, or opens it again with `null` */
-export function setResolved(root: Y.Node, threadId: string, resolved: { by: CommentAuthor, at: number } | null): void {
+/** Resolves a thread, by someone's key, or opens it again with `null` */
+export function setResolved(
+  root: Y.Node,
+  threadId: string,
+  resolved: { by: string, at: number } | null
+): void {
   const node = threadNode(root, threadId)
   transact(root, () => {
     if (resolved) {
-      node.setAttr('resolved', { by: { ...resolved.by }, at: resolved.at })
+      node.setAttr('resolved', { by: resolved.by, at: resolved.at })
     } else {
       node.deleteAttr('resolved')
     }
   })
 }
 
-/** Fills an empty comments root from threads kept as JSON */
+/**
+ * Fills an empty comments root from threads kept as JSON. Their authors go in
+ * by key: names are the register's.
+ */
 export function seedComments(root: Y.Node, threads: CommentThread[]): void {
+  const keyOf = (author: CommentAuthor | undefined) => author && `${author.kind}:${author.id}`
   transact(root, () => {
     for (const thread of threads) {
       const node = placeThread(root, thread.id)
-      setAttrs(node, Object.fromEntries(THREAD_KEYS.map((key) => [key, thread[key]])))
+      setAttrs(node, {
+        id: thread.id,
+        author: keyOf(thread.author),
+        onBehalfOf: keyOf(thread.onBehalfOf),
+        at: thread.at,
+        anchor: thread.anchor,
+        resolved: thread.resolved && { by: keyOf(thread.resolved.by), at: thread.resolved.at }
+      })
       for (const comment of thread.comments) {
-        appendComment(node, comment)
+        appendComment(node, {
+          ...comment, author: keyOf(comment.author)!, onBehalfOf: keyOf(comment.onBehalfOf)
+        })
       }
     }
   })
@@ -196,7 +222,7 @@ function placeThread(root: Y.Node, id: string): Y.Node {
 
 function appendComment(
   thread: Y.Node,
-  comment: Omit<Comment, 'onBehalfOf'> & { onBehalfOf?: CommentAuthor | undefined }
+  comment: Omit<Comment, 'author' | 'onBehalfOf'> & { author: string, onBehalfOf?: string | undefined }
 ): void {
   thread.push([new Y.Node('comment')])
   const node = thread.get(thread.length - 1)
@@ -241,14 +267,19 @@ function transact(root: Y.Node, change: () => void) {
   }
 }
 
-/** An author, from what is stored; nothing when it is not one */
-export function asAuthor(value: unknown): CommentAuthor | undefined {
-  if (typeof value !== 'object' || value === null) {
+/**
+ * An author, from the key stored, named as `nameOf` has them, or by their id
+ * when it has nothing; nothing when it is not a key
+ */
+export function asAuthor(value: unknown, nameOf: NameOf = () => undefined): CommentAuthor | undefined {
+  if (typeof value !== 'string') {
     return undefined
   }
-  const { kind, id, name } = value as Record<string, unknown>
-  if ((kind === 'person' || kind === 'agent' || kind === 'service') && typeof id === 'string' && typeof name === 'string') {
-    return { kind, id, name }
+  const colon = value.indexOf(':')
+  const kind = value.slice(0, colon)
+  const id = value.slice(colon + 1)
+  if (colon > 0 && id && (kind === 'person' || kind === 'agent' || kind === 'service')) {
+    return { kind, id, name: nameOf(value) ?? id }
   }
   return undefined
 }

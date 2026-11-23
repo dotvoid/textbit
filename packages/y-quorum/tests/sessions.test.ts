@@ -141,6 +141,6 @@ describe('someone else signed in on reconnecting', () => {
     // Neither sent as Bob's nor handed to Bob's app
     expect(rejected).toEqual([])
     expect((await second.server.read('news', 'b-1'))?.json.body).toMatchObject([{ children: [{ text: 'Calm.' }] }])
-    expect((await storage.log('news', 'b-1')).map((entry) => entry.actor.principal.id)).toEqual([])
+    expect((await storage.log('news', 'b-1')).map((entry) => entry.actor.by)).toEqual([])
   })
 })

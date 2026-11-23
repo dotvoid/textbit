@@ -1,9 +1,11 @@
 import type * as Y from '@y/y'
 import type { IncomingMessage } from 'node:http'
-import type { Capabilities, DocumentRecord, Layer, Limits, Person, Principal, ReasonCode, VersionInfo } from '@dotvoid/y-quorum-client/protocol'
+import type {
+  Capabilities, DocumentRecord, Layer, Limits, Person, Presence, Principal, ReasonCode, VersionInfo
+} from '@dotvoid/y-quorum-client/protocol'
 import type { CommentThread, Path, TypeDefinition, Unreviewed } from '@dotvoid/y-quorum-client/model'
 import type { TBPluginDefinition } from '@dotvoid/textbit/headless'
-import type { HistoryEntry } from './history'
+import type { ActorKeys, HistoryEntry } from './history'
 
 /** Who made a change: the principal, and whom it acted for */
 export interface Actor {
@@ -56,7 +58,8 @@ export interface LogEntry {
   seq: number
   at: number
   layer: Layer
-  actor: Actor
+  /** Who made it, by key: names are in the register */
+  actor: ActorKeys
   update: Uint8Array
 }
 
@@ -73,8 +76,6 @@ export interface Checkpoint {
   states: Partial<Record<Layer, Uint8Array>>
   /** For a type with history: who wrote what in each layer, Y.js ContentMaps encoded */
   attributions?: Partial<Record<Layer, Uint8Array>>
-  /** The people the attributions name, by their key */
-  people?: Record<string, Person>
   /** The content people have reviewed, a Y.js IdSet encoded */
   reviewed?: Uint8Array
 }
@@ -132,12 +133,14 @@ export interface Storage {
    */
   prune?(namespace: string, id: string, limits: { before: number, upTo: number }): Promise<void>
   /**
-   * The register of people a document's history names: their key, e.g.
-   * `person:alice`, and who they are. Kept apart from the chain, which holds
-   * keys only, so names can be looked after as the host decides.
+   * The register: names for the keys a document's log, records, versions,
+   * comments and history use, e.g. `person:alice`. The only place names are
+   * stored, so a person can be erased.
    */
-  addPeople?(namespace: string, id: string, people: Record<string, Person>): Promise<void>
-  people?(namespace: string, id: string): Promise<Record<string, Person>>
+  addPeople(namespace: string, id: string, people: Record<string, Person>): Promise<void>
+  people(namespace: string, id: string): Promise<Record<string, Person>>
+  /** Removes someone from every document's register */
+  erasePerson(key: string): Promise<void>
   /** Who holds a client id, without claiming it: so ids are claimed only by writes that are taken */
   clientHolder?(namespace: string, id: string, client: number): Promise<string | undefined>
   /**
@@ -287,6 +290,11 @@ export interface ServerOptions {
   }): void | Promise<void>
   limits?: Partial<Limits>
   /**
+   * What others see of someone in presence and awareness, beside their kind
+   * and id. Default: their name. Return `{}` to show keys only.
+   */
+  presence?(principal: Principal): Omit<Presence, 'kind' | 'id'>
+  /**
    * More than one node: this node, as the others reach it. With a storage that
    * keeps leases, each document is held by one node at a time, and the others
    * pass its frames on to it. Every node needs the same `nodeSecret`.
@@ -370,8 +378,14 @@ export interface QuorumServer {
    * versions and the time after `before`.
    */
   prune(namespace: string, id: string, before: number): Promise<void>
-  /** The people a document's history names, by their key */
+  /** The register: names for the keys a document's stored entries use */
   people(namespace: string, id: string): Promise<Record<string, Person>>
+  /**
+   * Erases someone's name from every document's register, e.g. `person:alice`.
+   * What they did stays, named by key only; clients see the key from their
+   * next opening.
+   */
+  erasePerson(key: string): Promise<void>
   /** Deletes a document, or a namespace, everywhere it is kept */
   delete(namespace: string, id?: string): Promise<void>
   close(): Promise<void>

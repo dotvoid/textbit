@@ -115,7 +115,7 @@ export const VersionsPanel = ({ handle, plugins }: { handle: DocumentHandle, plu
           <li key={version.id}>
             <span>
               <strong>{version.label ?? 'Version'}</strong>
-              {` by ${version.by.name}, ${new Date(version.at).toLocaleTimeString()}`}
+              {` by ${handle.people[version.by]?.name ?? version.by}, ${new Date(version.at).toLocaleTimeString()}`}
             </span>
             <button
               type='button'

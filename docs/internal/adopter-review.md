@@ -15,7 +15,7 @@ and everything whose shape would change later, lands before 3.0. Pure additions 
 - **`host()` needs its cache given.** `sqlite(path)` for one node, `postgres` for several,
   `memory()` only when chosen. Storing the host's JSON is retried and its failures reported.
   `close()` goes on past a document that fails.
-- **Stored entries name people by key.** Log entries, records and versions hold `kind:id`.
+- **Stored entries name people by key.** Log entries, records, versions and comments hold `kind:id`.
   Names live only in the register, `server.erasePerson(key)` empties a person's entry, and
   presence sends only the fields the host chooses. Whether history stays attributable after
   erasure is each host's call.
@@ -86,3 +86,7 @@ Each fix is listed here as it is merged, with its commit.
   `rpc` handlers get `server.as(auth)`.
 - S4, S5, S6: key repairs never delete; only what writes broke is repaired; unseen new items
   from writers are stored. A type `version` with a `migrate` hook is an addition, for 3.x.
+- M5: everything stored names people by key: log, records, versions, comments, history. Names
+  only in the register, for every type, sent as `people` with the document and a `PEOPLE`
+  frame as it grows; `server.erasePerson(key)` and `Storage.erasePerson`; the `presence`
+  option, default the name, for presence entries and awareness alike.

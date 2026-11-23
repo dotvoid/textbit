@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite'
 import type { DocumentRecord, Layer, Person, VersionInfo } from '@dotvoid/y-quorum-client/protocol'
-import { StaleLease, type Actor, type Checkpoint, type Lease, type LogEntry, type Storage } from '../types'
-import type { HistoryEntry } from '../history'
+import { StaleLease, type Checkpoint, type Lease, type LogEntry, type Storage } from '../types'
+import type { ActorKeys, HistoryEntry } from '../history'
 
 /**
  * Storage in one SQLite file, through Node's built-in `node:sqlite`: the
@@ -60,7 +60,7 @@ export function sqlite(file: string): Storage {
   const loadRecords = db.prepare('SELECT seq, kind, at, actor, on_behalf_of, data FROM records WHERE namespace = ? AND id = ? ORDER BY seq')
   const insertDocument = db.prepare('INSERT INTO documents VALUES (?, ?, ?, ?, ?, ?, 0)')
   // The content's state is in documents; the rest of a checkpoint beside it,
-  // by key: another layer's state, `attributions:<layer>`, or `people`
+  // by key: another layer's state, `attributions:<layer>`, or `reviewed`
   const loadLayers = db.prepare('SELECT layer, state FROM layer_checkpoints WHERE namespace = ? AND id = ?')
   const putLayer = db.prepare('INSERT OR REPLACE INTO layer_checkpoints VALUES (?, ?, ?, ?)')
   const insertEntry = db.prepare('INSERT INTO log VALUES (?, ?, ?, ?, ?, ?, ?)')
@@ -128,9 +128,6 @@ export function sqlite(file: string): Storage {
     if (checkpoint.reviewed) {
       putLayer.run(namespace, id, 'reviewed', checkpoint.reviewed)
     }
-    if (checkpoint.people) {
-      putLayer.run(namespace, id, 'people', new TextEncoder().encode(JSON.stringify(checkpoint.people)))
-    }
   }
 
   return {
@@ -147,7 +144,7 @@ export function sqlite(file: string): Storage {
         seq: entry.seq,
         at: entry.at,
         layer: entry.layer as Layer,
-        actor: JSON.parse(entry.actor) as Actor,
+        actor: JSON.parse(entry.actor) as ActorKeys,
         update: new Uint8Array(entry.update_)
       }))
       const checkpoint: Checkpoint = { states: { content: new Uint8Array(row.checkpoint) } }
@@ -155,8 +152,6 @@ export function sqlite(file: string): Storage {
         const bytes = new Uint8Array(part.state)
         if (part.layer === 'reviewed') {
           checkpoint.reviewed = bytes
-        } else if (part.layer === 'people') {
-          checkpoint.people = JSON.parse(new TextDecoder().decode(bytes)) as Record<string, Person>
         } else if (part.layer.startsWith('attributions:')) {
           checkpoint.attributions = { ...checkpoint.attributions, [part.layer.slice('attributions:'.length)]: bytes }
         } else {
@@ -214,7 +209,7 @@ export function sqlite(file: string): Storage {
           seq: entry.seq,
           at: entry.at,
           layer: entry.layer as Layer,
-          actor: JSON.parse(entry.actor) as Actor,
+          actor: JSON.parse(entry.actor) as ActorKeys,
           update: new Uint8Array(entry.update_)
         })),
     appendHistory: async (namespace, id, entries, epoch) => {
@@ -285,6 +280,9 @@ export function sqlite(file: string): Storage {
       (db.prepare('SELECT key, person FROM people WHERE namespace = ? AND id = ?').all(namespace, id) as Array<{ key: string, person: string }>)
         .map((row) => [row.key, JSON.parse(row.person) as Person])
     ),
+    erasePerson: async (key) => {
+      db.prepare('DELETE FROM people WHERE key = ?').run(key)
+    },
     clientHolder: async (namespace, id, client) =>
       (findClaim.get(namespace, id, client) as { principal: string } | undefined)?.principal,
     claimClient: async (namespace, id, client, principal) => {

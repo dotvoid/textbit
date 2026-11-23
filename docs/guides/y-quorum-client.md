@@ -146,8 +146,9 @@ A person with a document open is `reading` it until the app says otherwise:
 Watching does not count as presence.
 
 Inside a document, `handle.awareness` carries cursors and selections, as with any Y.js
-provider. The server stamps each state with the principal it belongs to, so nobody appears as
-someone else.
+provider. The server stamps each state with who it belongs to, so nobody appears as someone
+else: their kind, id and what the server's `presence` option shows, by default their name.
+Presence entries carry the same.
 
 ## Many documents and many views
 
@@ -248,7 +249,7 @@ if (notes instanceof Y.Node) {
 
 ```ts
 handle.appendRecord('status.changed', { from: 'draft', to: 'ready' })
-showLog(handle.records) // [{ seq, kind, at, actor, onBehalfOf, data }]
+showLog(handle.records) // [{ seq, kind, at, actor: 'person:alice', onBehalfOf, data }]
 handle.on('records', (added) => showLog(added))
 handle.on('message', (message) => console.log('from the host', message))
 ```
@@ -275,7 +276,9 @@ stop()
 ```
 
 `create(anchor, body)`, `reply`, `edit`, `remove` and `resolve` write in the name of whoever is
-logged in; the server holds them to their rights. `handle.comments.field(path)` is the comments
+logged in; the server holds them to their rights. Comments keep their authors by key; a
+thread's `author`, and a comment's, is named from `handle.people`, or by id for someone the
+server's register no longer has. `handle.comments.field(path)` is the comments
 of one text field, for its editor: give it to `Textbit.Root` as `comments`, and the editor
 anchors new threads in the selection and highlights what is commented on. See
 [Comments](./the-editor.md#comments).
@@ -372,8 +375,9 @@ handle.on('attributions', ({ layer }) => console.log('attributed', layer))
 renderer.destroy()
 ```
 
-`handle.people` names the keys the attributions use, for showing who; `handle.attributions()`
-is the raw Y.js content map of a layer.
+`handle.people` names the keys that records, versions, comments and attributions use, for
+showing who, and `people` tells of names added; `handle.attributions()` is the raw Y.js
+content map of a layer.
 
 **Review evidence.** What agents wrote and no person has reviewed is listed by
 `handle.unreviewed()`, by agent, person and run. A person who may edit marks it reviewed with
@@ -393,7 +397,7 @@ For a type with history:
 
 ```ts
 const log = await handle.save('Sent for review')
-const latest = handle.versions[handle.versions.length - 1] // { id, seq, at, by, label, kind }
+const latest = handle.versions[handle.versions.length - 1] // { id, seq, at, by: 'person:alice', label, kind }
 handle.on('versions', (made) => console.log(made.map((version) => version.label)))
 
 // The content at a version, or at any log position, read only

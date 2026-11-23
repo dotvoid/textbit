@@ -177,12 +177,13 @@ export function s3(inner: Storage, bucket: S3Bucket, options: S3Options = {}): S
     ...passed('lease'),
     ...passed('leaseOf'),
     ...passed('releaseLease'),
-    ...passed('addPeople'),
-    ...passed('people'),
     ...passed('prune'),
     ...passed('settled'),
     ...passed('unloaded'),
     ...passed('close'),
+    addPeople: (namespace, id, people) => inner.addPeople(namespace, id, people),
+    people: (namespace, id) => inner.people(namespace, id),
+    erasePerson: (key) => inner.erasePerson(key),
     load: (namespace, id) => load(namespace, id),
     create: async (namespace, id, meta, checkpoint) => {
       await inner.create(namespace, id, meta, await store(namespace, id, checkpoint, 0))

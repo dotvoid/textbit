@@ -14,6 +14,8 @@ import {
   isFrame,
   type Headers,
   type Limits,
+  type Person,
+  type Presence,
   type Principal,
   type PresenceEntry,
   type ReasonCode
@@ -24,6 +26,7 @@ import {
   attributionsOf,
   createContent,
   seedComments,
+  type CommentAuthor,
   type CommentThread
 } from '@dotvoid/y-quorum-client/model'
 import { DocumentOwner, type Opening, type Peer } from './document'
@@ -32,6 +35,7 @@ import type {
   TransactResult
 } from './types'
 import { reportError } from './errors'
+import { presenceOf as shownOf } from './presence'
 import type { HostStore } from './storage/host'
 import { toJSONLine } from './history'
 import { nodeToken, openRelay, readNodeToken, type Relay } from './cluster'
@@ -173,11 +177,8 @@ export function createServer(options: ServerOptions): QuorumServer {
     const history = type.history
       ? (() => {
           const ids = Y.createContentIdsFromDoc(doc, false)
-          const person = { kind: by.kind, id: by.id, name: by.name }
-          return {
-            attributions: { content: Y.encodeContentMap(attributionsOf(ids.inserts, ids.deletes, { by: person, at: createdAt })) },
-            people: { [actorKey(person)]: person }
-          }
+          const change = { by: actorKey(by), at: createdAt }
+          return { attributions: { content: Y.encodeContentMap(attributionsOf(ids.inserts, ids.deletes, change)) } }
         })()
       : {}
     await options.storage.create(namespace, id, { type: typeName, incarnation: randomUUID(), createdAt }, {
@@ -189,12 +190,17 @@ export function createServer(options: ServerOptions): QuorumServer {
       },
       ...history
     })
+    // Names only in the register: whoever made it, and the comments' authors
+    const people: Record<string, Person> = {}
+    for (const who of [by, ...authorsOf(type.comments ? comments : [])]) {
+      people[actorKey(who)] = { kind: who.kind, id: who.id, name: who.name }
+    }
+    await options.storage.addPeople(namespace, id, people)
     // With history, the first version is the document as it was made: going
     // back through time starts there
     if (type.history) {
       await options.storage.addVersion(namespace, id, {
-        id: randomUUID(), seq: 0, at: createdAt, kind: 'created', label: 'Created',
-        by: { kind: by.kind, id: by.id, name: by.name }
+        id: randomUUID(), seq: 0, at: createdAt, kind: 'created', label: 'Created', by: actorKey(by)
       }, Y.encodeStateAsUpdate(doc))
     }
   }
@@ -333,12 +339,14 @@ export function createServer(options: ServerOptions): QuorumServer {
 
   // ---- Presence in namespaces ---------------------------------------------
 
+  const presenceOf = (principal: Principal): Presence => shownOf(principal, options)
+
   function presenceIn(namespace: string): PresenceEntry[] {
     const entries: PresenceEntry[] = []
     for (const connection of connections) {
       for (const { owner, opening } of connection.openings.values()) {
         if (owner.namespace === namespace && opening.mode === 'open') {
-          entries.push({ principal: connection.principal, namespace, id: owner.id, mode: opening.presence.mode, visible: opening.presence.visible })
+          entries.push({ principal: presenceOf(connection.principal), namespace, id: owner.id, mode: opening.presence.mode, visible: opening.presence.visible })
         }
       }
     }
@@ -907,6 +915,12 @@ export function createServer(options: ServerOptions): QuorumServer {
       changed(owner)
       return owner.register()
     },
+    erasePerson: async (key) => {
+      await options.storage.erasePerson(key)
+      for (const pending of owners.values()) {
+        void pending.then((owner) => owner?.forget(key), () => undefined)
+      }
+    },
     prune: async (namespace, id, before) => {
       const owner = await localOwner(namespace, id)
       if (!owner) {
@@ -962,3 +976,14 @@ export function createServer(options: ServerOptions): QuorumServer {
 }
 
 export type { Principal }
+
+/** Everyone a set of comment threads names */
+function authorsOf(threads: CommentThread[]): CommentAuthor[] {
+  return threads.flatMap((thread) => [
+    thread.author,
+    ...(thread.onBehalfOf ? [thread.onBehalfOf] : []),
+    ...(thread.resolved ? [thread.resolved.by] : []),
+    ...thread.comments.flatMap((comment) =>
+      [comment.author, ...(comment.onBehalfOf ? [comment.onBehalfOf] : [])])
+  ])
+}

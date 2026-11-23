@@ -11,7 +11,7 @@ import {
   addItem, defineType, id, itemsOf, list, object, oneOf, string, text, type ListField
 } from '@dotvoid/y-quorum-client/model'
 import {
-  createServer, memory, REPAIRER, type QuorumServer, type ServerType, type Storage
+  createServer, memory, type QuorumServer, type ServerType, type Storage
 } from '../lib'
 import { RawClient } from './_raw'
 
@@ -113,8 +113,8 @@ describe('repairs', () => {
     expect(ids(bodyOf(alice.doc))).toEqual(['c', 'a', 'b'])
 
     const log = await storage.log('news', 'p-1')
-    expect(log.map((entry) => entry.actor.principal.id)).toEqual(['alice', 'bob', 'y-quorum'])
-    expect(log[2].actor.principal).toEqual(REPAIRER)
+    expect(log.map((entry) => entry.actor.by)).toEqual(['person:alice', 'person:bob', 'service:y-quorum'])
+    expect(log[2].actor.by).toBe('service:y-quorum')
     await server.exportHistory('news', 'p-1')
     const history = await storage.history('news', 'p-1')
     expect(history.find((entry) => entry.kind === 'repair')?.actor.by).toBe('service:y-quorum')
@@ -195,7 +195,7 @@ describe('repairs', () => {
     await alice.client.next(ToClient.ACK)
     await new Promise((resolve) => setTimeout(resolve, 60))
     const log = await storage.log('news', 'p-1')
-    expect(log.map((entry) => entry.actor.principal.id)).toEqual(['alice'])
+    expect(log.map((entry) => entry.actor.by)).toEqual(['person:alice'])
   })
 })
 
@@ -210,7 +210,7 @@ describe('typing into a block someone deleted meanwhile', () => {
     edit(alice, 1, (editor) => Transforms.insertText(editor, ' more', { at: { path: [0, 0], offset: 3 } }))
     await alice.client.next(ToClient.ACK)
     const log = await storage.log('news', 'p-1')
-    expect(log.map((entry) => entry.actor.principal.id)).toEqual(['bob', 'alice'])
+    expect(log.map((entry) => entry.actor.by)).toEqual(['person:bob', 'person:alice'])
   })
 })
 
@@ -239,7 +239,7 @@ describe('a type changed under stored documents', () => {
     await alice.client.next(ToClient.ACK)
     await new Promise((resolve) => setTimeout(resolve, 80))
     expect((await server.read('news', 'p-1'))?.json.status).toBe('archived')
-    expect((await storage.log('news', 'p-1')).map((entry) => entry.actor.principal.id)).toEqual(['alice'])
+    expect((await storage.log('news', 'p-1')).map((entry) => entry.actor.by)).toEqual(['person:alice'])
   })
 })
 
@@ -255,7 +255,7 @@ describe('a person deleting', () => {
     await alice.client.next(ToClient.ACK)
     await new Promise((resolve) => setTimeout(resolve, 80))
     const log = await storage.log('news', 'p-1')
-    expect(log.map((entry) => entry.actor.principal.id)).toEqual(['alice', 'alice'])
+    expect(log.map((entry) => entry.actor.by)).toEqual(['person:alice', 'person:alice'])
   })
 })
 

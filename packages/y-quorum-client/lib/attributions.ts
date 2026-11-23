@@ -7,18 +7,18 @@
 // `insertAt` and `deleteAt` say when, and `insert:onBehalfOf`, `insert:run`
 // (and their `delete:` twins) pass through as they are.
 import * as Y from '@y/y'
-import type { Person } from './protocol'
 
 /** The key attributions name someone by: their kind and id, so a person and an agent never collide */
 export function actorKey(who: { kind: string, id: string }): string {
   return `${who.kind}:${who.id}`
 }
 
-/** Who made a change, and when */
+/** Who made a change, by key, and when */
 export interface Attributed {
-  by: Person
+  /** e.g. `person:alice` */
+  by: string
   /** The person an agent or service acted for */
-  onBehalfOf?: Person
+  onBehalfOf?: string
   /** The agent's run */
   run?: string
   /** Milliseconds */
@@ -28,9 +28,9 @@ export interface Attributed {
 /** The attributions of one change: what it inserted and deleted, by whom and when */
 export function attributionsOf(inserts: Y.IdSet, deletes: Y.IdSet, change: Attributed): Y.ContentMap {
   const attributes = (verb: 'insert' | 'delete') => [
-    Y.createContentAttribute(verb, actorKey(change.by)),
+    Y.createContentAttribute(verb, change.by),
     Y.createContentAttribute(`${verb}At`, change.at),
-    ...(change.onBehalfOf ? [Y.createContentAttribute(`${verb}:onBehalfOf`, actorKey(change.onBehalfOf))] : []),
+    ...(change.onBehalfOf ? [Y.createContentAttribute(`${verb}:onBehalfOf`, change.onBehalfOf)] : []),
     ...(change.run ? [Y.createContentAttribute(`${verb}:run`, change.run)] : [])
   ]
   return Y.createContentMapFromContentIds(Y.createContentIds(inserts, deletes), attributes('insert'), attributes('delete'))

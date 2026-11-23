@@ -141,29 +141,22 @@ describe('comments', () => {
     const refused = rejection(carol)
 
     addThread(carol.commentsDoc.get(COMMENTS), {
-      id: 'forged', author: people.alice, at: Date.now(), anchor: anchor('c-3'), comment: { id: 'x', body: 'Delete this paragraph' }
+      id: 'forged', author: 'person:alice', at: Date.now(), anchor: anchor('c-3'), comment: { id: 'x', body: 'Delete this paragraph' }
     })
 
     expect((await refused).reason).toBe('A thread is opened in your own name')
     expect(await server.comments('news', 'c-3')).toEqual([])
   })
 
-  it('nobody signs with someone else’s name, nor resolves in it', async () => {
+  it('nobody resolves in someone else’s name', async () => {
     await start()
     await seed('c-9')
     const carol = await open('carol', 'c-9')
-    let refused = rejection(carol)
-    addThread(carol.commentsDoc.get(COMMENTS), {
-      id: 'renamed', author: { ...people.carol, name: 'Alice' }, at: Date.now(),
-      anchor: anchor('c-9'), comment: { id: 'x', body: 'Signed as Alice' }
-    })
-    expect((await refused).reason).toBe('A thread is opened in your own name')
-
     const thread = carol.comments.create(anchor('c-9'), 'Mine')
     await saved(carol)
-    refused = rejection(carol)
+    const refused = rejection(carol)
     setResolved(carol.commentsDoc.get(COMMENTS), thread,
-      { by: people.alice, at: Date.now() })
+      { by: 'person:alice', at: Date.now() })
     expect((await refused).reason).toBe('A thread is resolved in your own name')
     await until(() => carol.comments.threads.every((each) => !each.resolved))
   })
@@ -257,7 +250,7 @@ describe('comments', () => {
     // A comment in the content's Y.Doc is refused as a change to the content
     const refused = rejection(carol)
     addThread(carol.doc.get(COMMENTS), {
-      id: 'misplaced', author: people.carol, at: Date.now(), anchor: anchor('c-9'), comment: { id: 'x', body: 'Hm' }
+      id: 'misplaced', author: 'person:carol', at: Date.now(), anchor: anchor('c-9'), comment: { id: 'x', body: 'Hm' }
     })
     expect((await refused).reason).toBe('Changes only the content')
   })
@@ -323,7 +316,7 @@ describe('comments', () => {
     expect(stored.author).toEqual({ kind: 'agent', id: 'fact', name: 'Fact checker' })
     expect(stored.onBehalfOf).toEqual(people.carol)
     const [entry] = await storage.log('news', 'c-6')
-    expect(entry.actor).toMatchObject({ principal: { kind: 'agent', id: 'fact' }, onBehalfOf: { id: 'carol' }, run: 'r1' })
+    expect(entry.actor).toMatchObject({ by: 'agent:fact', onBehalfOf: 'person:carol', run: 'r1' })
   })
 
   it('an anchor follows the text as others type before it', async () => {

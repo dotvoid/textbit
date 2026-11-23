@@ -81,7 +81,7 @@ function judgeThread(
   }
 
   if (!before) {
-    if (!isActor(after.author, after.onBehalfOf, actor, true)) {
+    if (!isActor(after.author, after.onBehalfOf, actor)) {
       return 'A thread is opened in your own name'
     }
     if (!after.comments.length || after.resolved) {
@@ -97,7 +97,7 @@ function judgeThread(
     return 'Only who opened a thread, or an editor, may resolve it'
   }
   if (after.resolved && !same(before.resolved, after.resolved) &&
-    !named(after.resolved.by, actor.principal)) {
+    !is(after.resolved.by, actor.principal)) {
     return 'A thread is resolved in your own name'
   }
 
@@ -148,7 +148,7 @@ function judgeComment(before: Comment, after: Comment, actor: Actor, rights: Com
 function newComments(comments: Comment[], actor: Actor): string | undefined {
   const ids = new Set<string>()
   for (const comment of comments) {
-    if (!isActor(comment.author, comment.onBehalfOf, actor, true)) {
+    if (!isActor(comment.author, comment.onBehalfOf, actor)) {
       return 'A comment is written in your own name'
     }
     if (comment.deleted !== undefined || comment.edited !== undefined) {
@@ -206,29 +206,21 @@ function threadOf(node: Y.Node, root: Y.Node): string | undefined {
 }
 
 /**
- * Whether an author is the one acting: the principal, for whom it acts. By who
- * they are, so a renamed person keeps their comments; by name too for what is
- * written now, so nobody signs as someone else.
+ * Whether an author is the one acting: the principal, for whom it acts. By
+ * key: comments keep no names, so a renamed person keeps their comments.
  */
-function isActor(
-  author: CommentAuthor,
-  onBehalfOf: CommentAuthor | undefined,
-  actor: Actor,
-  byName = false
-): boolean {
-  const as = (who: CommentAuthor, principal: Actor['principal']) =>
-    byName ? named(who, principal) : who.kind === principal.kind && who.id === principal.id
-  if (!as(author, actor.principal)) {
+function isActor(author: CommentAuthor, onBehalfOf: CommentAuthor | undefined, actor: Actor): boolean {
+  if (!is(author, actor.principal)) {
     return false
   }
   if (actor.onBehalfOf) {
-    return onBehalfOf !== undefined && as(onBehalfOf, actor.onBehalfOf)
+    return onBehalfOf !== undefined && is(onBehalfOf, actor.onBehalfOf)
   }
   return onBehalfOf === undefined
 }
 
-function named(who: CommentAuthor, principal: Actor['principal']): boolean {
-  return who.kind === principal.kind && who.id === principal.id && who.name === principal.name
+function is(who: CommentAuthor, principal: Actor['principal']): boolean {
+  return who.kind === principal.kind && who.id === principal.id
 }
 
 function threadFixed(thread: CommentThread) {

@@ -85,7 +85,7 @@ describe('more than one node', () => {
     paragraphOf(alice).insert(0, 'Alice. ')
     await until(() => textOf(bob) === 'Alice. Bob. Calm.')
     await until(() => !bob.hasUnsavedChanges && !alice.hasUnsavedChanges)
-    expect((await storage.log('news', 'c-1')).map((entry) => entry.actor.principal.id)).toEqual(['bob', 'alice'])
+    expect((await storage.log('news', 'c-1')).map((entry) => entry.actor.by)).toEqual(['person:bob', 'person:alice'])
   })
 
   it('moves a document to another node when its node shuts down, nothing lost', async () => {
@@ -153,7 +153,7 @@ describe('more than one node', () => {
     const first = await storage.lease!('news', 'c-4', { id: 'a', address: 'a' }, 1)
     await new Promise((resolve) => setTimeout(resolve, 5))
     await storage.lease!('news', 'c-4', { id: 'b', address: 'b' }, 1000)
-    const entry = { seq: 1, at: 0, layer: 'content' as const, actor: { principal: people.alice }, update: new Uint8Array() }
+    const entry = { seq: 1, at: 0, layer: 'content' as const, actor: { by: 'person:alice' }, update: new Uint8Array() }
     await expect(storage.append('news', 'c-4', [entry], first.epoch)).rejects.toBeInstanceOf(StaleLease)
   })
 
@@ -195,7 +195,7 @@ describe('more than one node', () => {
     expect(await storage.load('news', 'c-5')).toBeUndefined()
     // The old lease no longer writes: a deleted document stays deleted
     const entry = {
-      seq: 1, at: 0, layer: 'content' as const, actor: { principal: people.alice },
+      seq: 1, at: 0, layer: 'content' as const, actor: { by: 'person:alice' },
       update: Y.encodeStateAsUpdate(doc)
     }
     await expect(storage.append('news', 'c-5', [entry], held!.epoch))

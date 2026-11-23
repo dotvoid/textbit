@@ -100,7 +100,9 @@ export const ToClient = {
   /** Who wrote what in a change just stored; payload: a Y.js ContentMap */
   ATTRIBUTIONS: 117,
   /** Versions just made */
-  VERSIONS: 118
+  VERSIONS: 118,
+  /** Names for keys a document's records, versions, comments and attributions use */
+  PEOPLE: 119
 } as const
 
 /** Why something was refused, in a fixed place: `header.code` */
@@ -140,8 +142,8 @@ export interface VersionInfo {
   seq: number
   /** When it was made */
   at: number
-  /** Who made it */
-  by: Person
+  /** Who made it, by key, e.g. `person:alice`: the name is in the document's people */
+  by: string
   label?: string
   /** Made with the document, saved by someone, or made by the server before a restore */
   kind: 'created' | 'saved' | 'before-restore'
@@ -183,8 +185,19 @@ export interface Capabilities {
  * Presence in a namespace: who has which document open, doing what. Watching a
  * document is not presence: a list of documents is not having them open.
  */
+/**
+ * Someone as others see them in presence and awareness: their kind and id,
+ * and the fields the server's `presence` option gives, by default their name
+ */
+export interface Presence {
+  kind: 'person' | 'agent' | 'service'
+  id: string
+  name?: string
+  [field: string]: unknown
+}
+
 export interface PresenceEntry {
-  principal: Principal
+  principal: Presence
   namespace: string
   id: string
   mode: 'reading' | 'editing'
@@ -197,8 +210,9 @@ export interface DocumentRecord {
   seq: number
   kind: string
   at: number
-  actor: Principal
-  onBehalfOf?: Principal
+  /** Who made it, by key, e.g. `person:alice`: the name is in the document's people */
+  actor: string
+  onBehalfOf?: string
   data: unknown
 }
 
@@ -267,7 +281,7 @@ export interface Headers {
     layers?: Partial<Record<Layer, { stateVector: string, missing: string }>>
     /** For a type with history: who wrote what in each layer, Y.js ContentMaps, base64 */
     attributions?: Partial<Record<Layer, string>>
-    /** The people the attributions name, by their key */
+    /** Names for the keys the document uses, e.g. `person:alice` */
     people?: Record<string, Person>
     /** For a type with history: its versions, oldest first */
     versions?: VersionInfo[]
@@ -285,8 +299,9 @@ export interface Headers {
   [ToClient.RESULT]: { call: number, ok: boolean, value?: unknown, code?: ReasonCode, reason?: string }
   [ToClient.PONG]: Record<string, never>
   [ToClient.SAVED]: { ref: number, call: number, log: number }
-  [ToClient.ATTRIBUTIONS]: { ref: number, layer: Layer, people: Record<string, Person> }
+  [ToClient.ATTRIBUTIONS]: { ref: number, layer: Layer }
   [ToClient.VERSIONS]: { ref: number, versions: VersionInfo[] }
+  [ToClient.PEOPLE]: { ref: number, people: Record<string, Person> }
 }
 
 export type FrameType = keyof Headers
