@@ -53,7 +53,8 @@ const server = createServer({
   // What the editors render: repairs and checks of the body go by them
   plugins: { demo: plugins },
   rpc: {
-    history: async (_args, { server: quorum }) => latestHistory(quorum)
+    // The lab's own document, for anyone in it: the whole server, not the caller's view
+    history: async () => latestHistory(server)
   }
 })
 

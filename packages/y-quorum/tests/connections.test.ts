@@ -194,7 +194,7 @@ describe('the server', () => {
     alice.send(ToServer.UPDATE, { ref: 1, layer: 'content', seq: 2 }, update)
     await alice.next(ToClient.ACK, (header) => header.seq === 2)
     expect(await storage.log('news', 'm-1')).toHaveLength(1)
-    expect((await server.read('news', 'm-1'))?.status).toBe('embargo')
+    expect((await server.read('news', 'm-1'))?.json.status).toBe('embargo')
   })
 
   it('writes nothing more of a deleted document', async () => {

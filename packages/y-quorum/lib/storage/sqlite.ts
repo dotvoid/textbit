@@ -97,6 +97,14 @@ export function sqlite(file: string): Storage {
     }
   }
 
+  function putRecord(namespace: string, id: string, record: DocumentRecord) {
+    insertRecord.run(
+      namespace, id, record.seq, record.kind, record.at, JSON.stringify(record.actor),
+      record.onBehalfOf ? JSON.stringify(record.onBehalfOf) : null,
+      JSON.stringify(record.data ?? null)
+    )
+  }
+
   function whileThere(namespace: string, id: string, epoch: number | undefined, work: () => void) {
     transaction(() => {
       fence(namespace, id, epoch)
@@ -183,11 +191,14 @@ export function sqlite(file: string): Storage {
         putParts(namespace, id, checkpoint)
       })
     },
-    append: async (namespace, id, entries, epoch) => {
+    append: async (namespace, id, entries, epoch, records = []) => {
       transaction(() => {
         fence(namespace, id, epoch)
         for (const entry of entries) {
           insertEntry.run(namespace, id, entry.seq, entry.at, entry.layer, JSON.stringify(entry.actor), entry.update)
+        }
+        for (const record of records) {
+          putRecord(namespace, id, record)
         }
       })
     },
@@ -229,13 +240,7 @@ export function sqlite(file: string): Storage {
       return row ? new Uint8Array(row.state) : undefined
     },
     appendRecord: async (namespace, id, record, epoch) => {
-      whileThere(namespace, id, epoch, () => {
-        insertRecord.run(
-          namespace, id, record.seq, record.kind, record.at, JSON.stringify(record.actor),
-          record.onBehalfOf ? JSON.stringify(record.onBehalfOf) : null,
-          JSON.stringify(record.data ?? null)
-        )
-      })
+      whileThere(namespace, id, epoch, () => putRecord(namespace, id, record))
     },
     lease: async (namespace, id, node, ttl) => {
       let lease: Lease | undefined

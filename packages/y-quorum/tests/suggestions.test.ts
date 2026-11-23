@@ -270,7 +270,7 @@ describe('suggestion acts that are not what was suggested', () => {
     const refused = new Promise<Rejection>((resolve) => sam.on('rejected', resolve))
     Y.applyUpdate(sam.doc, Y.encodeStateAsUpdate(forged, before), 'forger')
     expect((await refused).reason).toMatch(/^Not a suggestion as it was made/)
-    expect(await server.read('news', 'f-1')).toMatchObject({ body: [{ children: [{ text: 'Write 600 words.' }] }] })
+    expect((await server.read('news', 'f-1'))?.json).toMatchObject({ body: [{ children: [{ text: 'Write 600 words.' }] }] })
   })
 
   it('refuses an “accept” that writes other text under the suggester’s ids', async () => {
@@ -288,7 +288,7 @@ describe('suggestion acts that are not what was suggested', () => {
     const refused = new Promise<Rejection>((resolve) => alice.on('rejected', resolve))
     Y.applyUpdate(alice.doc, Y.encodeStateAsUpdate(forged, before), 'forger')
     expect((await refused).reason).toMatch(/^Not a suggestion as it was made/)
-    expect(await server.read('news', 'f-2')).toMatchObject({ body: [{ children: [{ text: 'Write 600 words.' }] }] })
+    expect((await server.read('news', 'f-2'))?.json).toMatchObject({ body: [{ children: [{ text: 'Write 600 words.' }] }] })
   })
 
   it('rejecting a suggested value for a plain field keeps the field as it was', async () => {
@@ -306,7 +306,7 @@ describe('suggestion acts that are not what was suggested', () => {
     review.renderer.rejectAllChanges()
     await saved(alice)
     expect(rejection).toBeUndefined()
-    expect(await server.read('news', 'f-3')).toMatchObject({ slug: 'winter' })
+    expect((await server.read('news', 'f-3'))?.json).toMatchObject({ slug: 'winter' })
   })
 
   it('accepting a suggested value for a plain field sets it', async () => {
@@ -319,7 +319,7 @@ describe('suggestion acts that are not what was suggested', () => {
     await until(() => alice.suggestionsDoc.get('content').getAttr('slug') === 'summer')
     review.renderer.acceptAllChanges()
     await saved(alice)
-    expect(await server.read('news', 'f-4')).toMatchObject({ slug: 'summer' })
+    expect((await server.read('news', 'f-4'))?.json).toMatchObject({ slug: 'summer' })
   })
 
   it('refuses a “rejection” of a suggested value that would still replace the field', async () => {
@@ -351,7 +351,7 @@ describe('suggestion acts that are not what was suggested', () => {
     // rejection but an accept, which a suggester may not make; were it pure,
     // the content check would refuse it. Either way, refused and kept.
     expect((await refused).reason).toMatch(/^(A rejection may not change the content|Only an editor accepts a suggestion)$/)
-    expect(await server.read('news', 'f-5')).toMatchObject({ slug: 'winter' })
+    expect((await server.read('news', 'f-5'))?.json).toMatchObject({ slug: 'winter' })
   })
 })
 

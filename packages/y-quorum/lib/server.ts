@@ -27,7 +27,10 @@ import {
   type CommentThread
 } from '@dotvoid/y-quorum-client/model'
 import { DocumentOwner, type Opening, type Peer } from './document'
-import type { Actor, Authenticated, ErrorContext, Lease, QuorumServer, ServerOptions, ServerType, StoredDocument } from './types'
+import type {
+  Actor, Authenticated, ErrorContext, Lease, QuorumServer, ScopedServer, ServerOptions, ServerType, StoredDocument,
+  TransactResult
+} from './types'
 import { reportError } from './errors'
 import type { HostStore } from './storage/host'
 import { toJSONLine } from './history'
@@ -724,6 +727,42 @@ export function createServer(options: ServerOptions): QuorumServer {
     connection.send(encodeFrame(ToClient.PRESENCE, { namespace: header.namespace, entries: presenceIn(header.namespace) }))
   }
 
+  // The roles of whoever a change is for; nothing when `authorize` turns them away
+  async function rolesOf(owner: DocumentOwner, actor: Actor): Promise<string[] | null> {
+    if (!options.authorize) {
+      return ['editor']
+    }
+    const principal = actor.onBehalfOf ?? actor.principal
+    return (await options.authorize({ principal, namespace: owner.namespace, id: owner.id, type: owner.type.name })) ?? null
+  }
+
+  // The server as one caller: their namespaces, and what `authorize` gives them
+  function scoped(auth: Authenticated): ScopedServer {
+    const actor = { principal: auth.principal }
+    const outside = (namespace: string, id: string): TransactResult =>
+      ({ ok: false, code: 'not-found', reason: `No document ${namespace}/${id}` })
+    return {
+      principal: auth.principal,
+      transact: async (namespace, id, change, transactOptions) => mayEnter(auth, namespace)
+        ? server.transact(namespace, id, actor, change, transactOptions)
+        : outside(namespace, id),
+      read: async (namespace, id) => {
+        const owner = mayEnter(auth, namespace) ? await localOwner(namespace, id) : undefined
+        const roles = owner && await rolesOf(owner, actor)
+        if (!owner || !roles || !owner.capabilitiesFor(actor, roles).read) {
+          return undefined
+        }
+        return server.read(namespace, id)
+      },
+      appendRecord: async (namespace, id, kind, data) => {
+        if (!mayEnter(auth, namespace)) {
+          throw new Error(`y-quorum: no document ${namespace}/${id}`)
+        }
+        return server.appendRecord(namespace, id, actor, kind, data)
+      }
+    }
+  }
+
   async function call(connection: Connection, header: Headers[typeof ToServer.RPC]) {
     const handler = options.rpc?.[header.name]
     if (!handler) {
@@ -731,7 +770,8 @@ export function createServer(options: ServerOptions): QuorumServer {
       return
     }
     try {
-      const value = await handler(header.args, { principal: connection.principal, server })
+      const auth = connection.auth!
+      const value = await handler(header.args, { principal: connection.principal, auth, server: scoped(auth) })
       connection.send(encodeFrame(ToClient.RESULT, { call: header.call, ok: true, value }))
     } catch (error) {
       connection.send(encodeFrame(ToClient.RESULT, { call: header.call, ok: false, code: 'invalid', reason: error instanceof Error ? error.message : String(error) }))
@@ -794,27 +834,27 @@ export function createServer(options: ServerOptions): QuorumServer {
       })
     }),
     create: (namespace, id, type, initial, actor) => create(namespace, id, type, initial, [], actor),
-    transact: async (namespace, id, actor, change) => {
+    transact: async (namespace, id, actor, change, transactOptions) => {
       const owner = await localOwner(namespace, id)
-      if (!owner) {
-        throw new Error(`y-quorum: no document ${namespace}/${id}`)
+      const roles = owner && await rolesOf(owner, actor)
+      if (!owner || !roles) {
+        // Turned away by `authorize` reads as no such document, as for clients
+        return { ok: false, code: 'not-found', reason: `No document ${namespace}/${id}` }
       }
-      const roles = options.authorize
-        ? await options.authorize({ principal: actor.onBehalfOf ?? actor.principal, namespace, id, type: owner.type.name })
-        : ['editor']
-      const accepted = await owner.transact(actor, roles ?? [], change)
+      const result = await owner.transact(actor, roles, change, transactOptions)
       changed(owner)
-      return accepted
+      return result
     },
     read: async (namespace, id) => {
       const owner = await localOwner(namespace, id)
       if (!owner) {
         return undefined
       }
-      const json = owner.json()
+      const read = { json: owner.json(), seq: owner.position, incarnation: owner.incarnation }
       changed(owner)
-      return json
+      return read
     },
+    as: (auth) => scoped(auth),
     exportHistory: async (namespace, id) => {
       // Loading folds what a stopped process left in the log; what is being
       // folded now goes into the chain first
@@ -848,11 +888,11 @@ export function createServer(options: ServerOptions): QuorumServer {
       if (!owner) {
         throw new Error(`y-quorum: no document ${namespace}/${id}`)
       }
-      const principal = actor.onBehalfOf ?? actor.principal
-      const roles = options.authorize
-        ? await options.authorize({ principal, namespace, id, type: owner.type.name })
-        : ['editor']
-      const record = await owner.recordFrom(actor, roles ?? [], kind, data)
+      const roles = await rolesOf(owner, actor)
+      if (!roles) {
+        throw new Error(`y-quorum: no document ${namespace}/${id}`)
+      }
+      const record = await owner.recordFrom(actor, roles, kind, data)
       changed(owner)
       return record
     },

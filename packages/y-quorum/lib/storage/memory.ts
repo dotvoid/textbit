@@ -52,9 +52,10 @@ export function memory(): Storage {
       }
       documents.set(key, { meta, checkpoint: { ...checkpoint, seq: 0 }, entries: [], records: [], versions: [], history: [], claims: new Map(), people: {} })
     },
-    append: async (namespace, id, entries, epoch) => {
+    append: async (namespace, id, entries, epoch, records = []) => {
       fence(namespace, id, epoch)
       get(namespace, id).entries.push(...entries)
+      get(namespace, id).records.push(...records)
     },
     lease: async (namespace, id, node, ttl) => {
       const key = keyOf(namespace, id)

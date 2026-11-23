@@ -324,7 +324,7 @@ describe('a server on postgres', () => {
     servers.splice(servers.indexOf(server), 1)
 
     const { server: second } = await start()
-    expect(await second.read('news', 'p-1')).toMatchObject({
+    expect((await second.read('news', 'p-1'))?.json).toMatchObject({
       body: [{ children: [{ text: 'Cold. The harbour in winter.' }] }]
     })
   })

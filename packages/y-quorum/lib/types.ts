@@ -1,6 +1,6 @@
 import type * as Y from '@y/y'
 import type { IncomingMessage } from 'node:http'
-import type { Capabilities, DocumentRecord, Layer, Limits, Person, Principal, VersionInfo } from '@dotvoid/y-quorum-client/protocol'
+import type { Capabilities, DocumentRecord, Layer, Limits, Person, Principal, ReasonCode, VersionInfo } from '@dotvoid/y-quorum-client/protocol'
 import type { CommentThread, Path, TypeDefinition, Unreviewed } from '@dotvoid/y-quorum-client/model'
 import type { TBPluginDefinition } from '@dotvoid/textbit/headless'
 import type { HistoryEntry } from './history'
@@ -105,8 +105,10 @@ export interface Storage {
    * Adds writes to the log. With more than one node, `epoch` is the lease the
    * writing node holds: a store that keeps leases refuses a write from an older
    * one with a `StaleLease`, so a node that lost a document cannot write it.
+   * `records` belong with the writes, e.g. the record of a status change: kept
+   * with them or not at all.
    */
-  append(namespace: string, id: string, entries: LogEntry[], epoch?: number): Promise<void>
+  append(namespace: string, id: string, entries: LogEntry[], epoch?: number, records?: DocumentRecord[]): Promise<void>
   /** Keeps the whole of a document at a log position; fenced by `epoch` as `append` is */
   checkpoint(namespace: string, id: string, checkpoint: Checkpoint, seq: number, epoch?: number): Promise<void>
   /** Keeps a record; fenced by `epoch` as `append` is */
@@ -202,6 +204,44 @@ export class StaleLease extends Error {
   }
 }
 
+/** A document as `read` gives it */
+export interface DocumentRead {
+  json: Record<string, unknown>
+  /** The log position the JSON is at, e.g. for a published copy to name */
+  seq: number
+  incarnation: string
+}
+
+/** The server as one caller, see `QuorumServer.as` */
+export interface ScopedServer {
+  readonly principal: Principal
+  /** As the caller; refused with `not-found` outside their namespaces or roles */
+  transact(namespace: string, id: string, change: (content: Y.Node) => void, options?: TransactOptions): Promise<TransactResult>
+  /** Nothing when the caller may not read it */
+  read(namespace: string, id: string): Promise<DocumentRead | undefined>
+  /** As the caller; throws when they may not */
+  appendRecord(namespace: string, id: string, kind: string, data: unknown): Promise<DocumentRecord>
+}
+
+/** What `transact` takes besides the change */
+export interface TransactOptions {
+  /**
+   * Records that belong with the change, e.g. the record of a status change:
+   * judged by what the actor may do before it, and stored with it or not at all
+   */
+  records?: Array<{ kind: string, data: unknown }>
+  /**
+   * Only when the document is still at this log position, e.g. the one an
+   * approver saw: otherwise refused with `conflict`
+   */
+  ifSeq?: number
+}
+
+/** What `transact` did: the log position it reached, or why it was refused */
+export type TransactResult =
+  | { ok: true, seq: number, records: DocumentRecord[] }
+  | { ok: false, code: ReasonCode, reason: string }
+
 /** Where an error reported to `onError` happened */
 export interface ErrorContext {
   /** What the server was doing, e.g. `authenticate`, `settle`, `renew-lease` */
@@ -229,7 +269,11 @@ export interface ServerOptions {
    */
   authorize?(context: { principal: Principal, namespace: string, id: string, type: string }): Promise<string[] | null> | string[] | null
   /** Typed functions clients call */
-  rpc?: Record<string, (args: unknown, context: { principal: Principal, server: QuorumServer }) => unknown>
+  /**
+   * Typed functions clients call. `server` works as the caller, within the
+   * namespaces they may enter and the roles `authorize` gives them.
+   */
+  rpc?: Record<string, (args: unknown, context: { principal: Principal, auth: Authenticated, server: ScopedServer }) => unknown>
   /** Called when a client saves: the content at a log position the client named */
   onSave?(event: {
     namespace: string
@@ -292,11 +336,17 @@ export interface QuorumServer {
   /**
    * Changes a document from code in this process, as an actor, through the
    * same rules as everyone else. The change is made on a copy and sent
-   * through the write pipeline; resolves to whether it was accepted.
+   * through the write pipeline. Refused, with `not-found`, when `authorize`
+   * gives the actor nothing on the document.
    */
-  transact(namespace: string, id: string, actor: Actor, change: (content: Y.Node) => void): Promise<boolean>
-  /** A document's content as JSON */
-  read(namespace: string, id: string): Promise<Record<string, unknown> | undefined>
+  transact(namespace: string, id: string, actor: Actor, change: (content: Y.Node) => void, options?: TransactOptions): Promise<TransactResult>
+  /** A document's content as JSON, at a log position of an incarnation */
+  read(namespace: string, id: string): Promise<DocumentRead | undefined>
+  /**
+   * The server as one caller: within the namespaces they may enter, and with
+   * the roles `authorize` gives them. What `rpc` handlers get as `server`.
+   */
+  as(auth: Authenticated): ScopedServer
   /** A document's comment threads, oldest first */
   comments(namespace: string, id: string): Promise<CommentThread[] | undefined>
   /** What agents wrote that is still in a document and no person has reviewed: for a publishing gate */

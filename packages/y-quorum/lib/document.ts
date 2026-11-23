@@ -42,7 +42,7 @@ import {
   type CommentThread,
   type Path
 } from '@dotvoid/y-quorum-client/model'
-import { StaleLease, type Actor, type LogEntry, type ServerOptions, type ServerType, type Storage, type StoredDocument } from './types'
+import { StaleLease, type Actor, type LogEntry, type ServerOptions, type ServerType, type Storage, type StoredDocument, type TransactOptions, type TransactResult } from './types'
 import { differsFromFork } from './suggestionActs'
 import { reportError } from './errors'
 import { judgeComments } from './judgeComments'
@@ -194,6 +194,11 @@ export class DocumentOwner {
   /** The content people have reviewed */
   private reviewed: Y.IdSet
   private seq: number
+
+  /** The log position the document is at */
+  get position(): number {
+    return this.seq
+  }
   private recordSeq: number
   private sinceCheckpoint = 0
   private queue: Promise<unknown> = Promise.resolve()
@@ -535,26 +540,51 @@ export class DocumentOwner {
     }
   }
 
-  /** Changes the document from this process, as an actor, through the same rules */
-  transact(actor: Actor, roles: string[], change: (content: Y.Node) => void): Promise<boolean> {
-    return this.serial(async () => {
+  /**
+   * Changes the document from this process, as an actor, through the same
+   * rules. Records given with it are judged by what the actor may do before
+   * the change, and stored with it or not at all. With `ifSeq`, only when the
+   * document is still at that log position.
+   */
+  transact(actor: Actor, roles: string[], change: (content: Y.Node) => void, options: TransactOptions = {}): Promise<TransactResult> {
+    return this.serial(async (): Promise<TransactResult> => {
+      if (options.ifSeq !== undefined && options.ifSeq !== this.seq) {
+        return { ok: false, code: 'conflict', reason: `The document has changed since ${options.ifSeq}; it is at ${this.seq}` }
+      }
+      const capabilities = this.capabilitiesFor(actor, roles)
+      for (const { kind } of options.records ?? []) {
+        if (!this.mayRecord(capabilities, kind)) {
+          return { ok: false, code: 'not-allowed', reason: `Not allowed to record ${kind}` }
+        }
+      }
       const copy = this.copy()
       if (!(await this.writeAs(actor, copy))) {
-        return false
+        return { ok: false, code: 'client-id-taken', reason: 'The client id is held by someone else' }
       }
       const before = Y.encodeStateVector(copy)
       copy.transact(() => change(copy.get(CONTENT)))
       const update = Y.encodeStateAsUpdate(copy, before)
       const judgement = await this.judge(actor.principal.id, actor, roles, 'content', update)
-      if (judgement === 'pending' || 'code' in judgement) {
-        return false
+      if (judgement === 'pending') {
+        return { ok: false, code: 'invalid', reason: 'The change depends on what is not here' }
       }
+      if ('code' in judgement) {
+        return { ok: false, code: judgement.code, reason: judgement.reason }
+      }
+      const records = (options.records ?? []).map(({ kind, data }, index) => this.newRecord(actor, kind, data, index))
       if (judgement.layer === null) {
-        return true
+        // Nothing changed: the records alone
+        for (const record of records) {
+          await this.storeRecord(record)
+        }
+      } else {
+        await this.commit(actor, judgement.layer, update, undefined, 'edit', undefined, false, records)
+        await this.retryHeld()
       }
-      await this.commit(actor, judgement.layer, update)
-      await this.retryHeld()
-      return true
+      for (const record of records) {
+        await this.recorded(record, actor)
+      }
+      return { ok: true, seq: this.seq, records }
     })
   }
 
@@ -853,11 +883,15 @@ export class DocumentOwner {
     from?: Opening,
     kind: HistoryKind = 'edit',
     refs?: Record<string, string>,
-    echoed = false
+    echoed = false,
+    records: DocumentRecord[] = []
   ): Promise<number> {
     const entry: LogEntry = { seq: this.seq + 1, at: Date.now(), layer, actor, update }
     try {
-      await this.storage.append(this.namespace, this.id, [entry], this.epoch)
+      await this.storage.append(this.namespace, this.id, [entry], this.epoch, records.length ? records : undefined)
+      if (records.length) {
+        this.recordSeq = records[records.length - 1].seq
+      }
     } catch (error) {
       if (error instanceof StaleLease) {
         this.giveUp()
@@ -1248,18 +1282,34 @@ export class DocumentOwner {
   }
 
   async appendRecord(actor: Actor, kind: string, data: unknown, connection?: string): Promise<DocumentRecord> {
-    const record: DocumentRecord = {
-      seq: ++this.recordSeq,
+    const record = this.newRecord(actor, kind, data)
+    await this.storeRecord(record)
+    await this.recorded(record, actor, connection)
+    return record
+  }
+
+  // The next record, numbered after those stored; the number is taken once it is
+  private newRecord(actor: Actor, kind: string, data: unknown, index = 0): DocumentRecord {
+    return {
+      seq: this.recordSeq + 1 + index,
       kind,
       at: Date.now(),
       actor: actor.principal,
       ...(actor.onBehalfOf ? { onBehalfOf: actor.onBehalfOf } : {}),
       data
     }
+  }
+
+  private async storeRecord(record: DocumentRecord) {
     await this.fenced(this.storage.appendRecord(this.namespace, this.id, record, this.epoch))
+    this.recordSeq = record.seq
+  }
+
+  // Stored: in the history, and to everyone with the document open
+  private async recorded(record: DocumentRecord, actor: Actor, connection?: string) {
     if (this.type.history) {
       // A record is part of the history too: in the chain, beside the writes
-      await this.sealAside('record', actor, connection, { record: String(record.seq), kind },
+      await this.sealAside('record', actor, connection, { record: String(record.seq), kind: record.kind },
         // In the chain by key, as everyone in it: names are in the register
         new TextEncoder().encode(JSON.stringify({
           ...record,
@@ -1273,7 +1323,6 @@ export class DocumentOwner {
         this.sendTo(opening, ToClient.RECORDS, { ref: opening.ref, records: [record] })
       }
     }
-    return record
   }
 
   /**

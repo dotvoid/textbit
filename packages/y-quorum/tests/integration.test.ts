@@ -242,7 +242,7 @@ describe('restarts', () => {
       Transforms.insertText(editor, 'Offline. ', { at: { path: [0, 0], offset: 0 } })
       await start(sqlite(join(folder, 'db.sqlite')), port)
       await until(() => !alice.hasUnsavedChanges, 15000)
-      const json = await server.read('news', 'r-1')
+      const json = (await server.read('news', 'r-1'))?.json
       expect(json).toMatchObject({ body: [{ children: [{ text: 'Offline. The harbour in winter.' }] }] })
     } finally {
       rmSync(folder, { recursive: true, force: true })

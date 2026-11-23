@@ -481,12 +481,13 @@ const server = createServer({
   storage: memory(),
   authenticate,
   rpc: {
-    // A client calls it with client.rpc('publish', { namespace, id })
-    publish: async (args, { principal, server }) => {
-      const { namespace, id } = args as { namespace: string, id: string }
-      return server.transact(namespace, id, { principal }, (content) => {
+    // A client calls it with client.rpc('publish', { namespace, id, seq }), seq being
+    // the log position of what the person approved. `server` works as the caller.
+    publish: async (args, { server }) => {
+      const { namespace, id, seq } = args as { namespace: string, id: string, seq: number }
+      return server.transact(namespace, id, (content) => {
         content.setAttr('status', 'published')
-      })
+      }, { records: [{ kind: 'status.changed', data: { to: 'published' } }], ifSeq: seq })
     }
   },
   onSave: async ({ namespace, id, json, version }) => {
@@ -699,7 +700,7 @@ import { addItem, type Actor, type ListField } from '@dotvoid/y-quorum'
 
 const importer: Actor = { principal: { kind: 'service', id: 'importer', name: 'Importer' } }
 
-const accepted = await server.transact('team-1', 'plan-1', importer, (content) => {
+const result = await server.transact('team-1', 'plan-1', importer, (content) => {
   content.setAttr('status', 'ready')
   const tasks = content.getAttr('tasks')
   if (tasks instanceof Y.Node) {
@@ -711,8 +712,9 @@ const accepted = await server.transact('team-1', 'plan-1', importer, (content) =
 | Method | Does |
 |---|---|
 | `create(namespace, id, type, initial?, actor?)` | Creates a document, filled from JSON |
-| `transact(namespace, id, actor, change)` | Makes `change` on a copy of the content and sends it through the write pipeline, with the roles `authorize` gives the actor (or whom it acts for), and refused when it adds a problem (see [Repairs](#repairs)). Resolves to whether it was accepted. |
-| `read(namespace, id)` | The content as JSON, or nothing when there is no such document |
+| `transact(namespace, id, actor, change, options?)` | Makes `change` on a copy of the content and sends it through the write pipeline, with the roles `authorize` gives the actor (or whom it acts for), and refused when it adds a problem (see [Repairs](#repairs)). Resolves to `{ ok: true, seq, records }` or `{ ok: false, code, reason }`. |
+| `read(namespace, id)` | `{ json, seq, incarnation }`: the content as JSON at a log position, or nothing when there is no such document |
+| `as(auth)` | The server as one caller, what `rpc` handlers get: `transact`, `read` and `appendRecord` within their namespaces and roles |
 | `comments(namespace, id)` | The comment threads, oldest first |
 | `appendRecord(namespace, id, actor, kind, data)` | Appends a record, see [Records](#records) |
 | `send(namespace, id, message)` | Sends a message of yours to every client that has the document open, such as "saved by the publishing system" |
@@ -728,10 +730,22 @@ connect with the client from Node, with a token for a `service` principal, and b
 textbit editor to the field (see the client guide): its changes are then repaired by textbit's
 rules before they are sent.
 
+`transact` is refused, with `not-found`, when `authorize` gives the actor nothing on the
+document: code acts for someone, and that someone must be let in. Two options make workflow
+safe:
+
+- **`records`** that belong with the change, such as the record of a status change, are
+  judged by what the actor may do before the change and stored with it in one append. Both
+  are kept or neither is.
+- **`ifSeq`** makes the change only when the document is still at that log position, say the
+  one an approver saw (`read` and `saved` give it). Otherwise it is refused with `conflict`.
+
 Typed functions clients call go in `rpc`, as in the `publish` example above. A handler gets the
-arguments as the client sent them, to check, and the caller's principal; what it returns, or
-the message of what it throws, goes back to the client. Workflow belongs there: a handler that
-checks and changes a document in one `transact` writes atomically, under the policy.
+arguments as the client sent them, to check, the caller's `principal` and `auth`, and `server`
+as the caller: within the namespaces they may enter and the roles `authorize` gives them, so a
+client naming another namespace gets nothing. What it returns, or the message of what it
+throws, goes back to the client. Host code that must work across namespaces uses the server it
+made.
 
 > **Not yet:** hooks before a write or before awareness is passed on, and events for hosts
 > (content changed, comments, suggestions, versions), with an outbox for webhooks. An HTTP API
