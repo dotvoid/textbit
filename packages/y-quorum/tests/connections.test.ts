@@ -82,7 +82,7 @@ function unloads(store: Storage = memory()) {
     unloaded,
     storage: {
       ...store,
-      unloaded: async (_namespace: string, id: string) => void unloaded.push(id)
+      unloaded: async ({ id }) => void unloaded.push(id)
     } as Storage
   }
 }
@@ -201,6 +201,7 @@ describe('the server', () => {
     const stored: string[] = []
     const kept = host({
       load: async () => undefined,
+      delete: async () => undefined,
       store: async (_namespace, id) => void stored.push(id)
     }, { cache: memory() })
     await start({ storage: kept, settleAfter: 30 })

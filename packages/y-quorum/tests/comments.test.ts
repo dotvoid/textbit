@@ -370,6 +370,7 @@ describe('comments', () => {
     kept.set('h-1', { type: 'example/article', content: { body: [paragraph('h-1-b', 'The harbour in winter.')] }, comments: [thread] })
     await start(host({
       load: async (_namespace, id) => kept.get(id),
+      delete: async () => undefined,
       store: async (_namespace, id, document) => {
         kept.set(id, document)
       }

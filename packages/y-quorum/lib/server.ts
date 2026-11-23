@@ -36,7 +36,6 @@ import type {
 } from './types'
 import { reportError } from './errors'
 import { presenceOf as shownOf } from './presence'
-import type { HostStore } from './storage/host'
 import { toJSONLine } from './history'
 import { nodeToken, openRelay, readNodeToken, type Relay } from './cluster'
 
@@ -142,10 +141,9 @@ export function createServer(options: ServerOptions): QuorumServer {
     return owner
   }
 
-  // A host that keeps JSON: a document the cache lacks is made from it
+  // A storage that seeds, as a host that keeps JSON: a document it lacks is made from that
   async function seedFromHost(namespace: string, id: string): Promise<StoredDocument | undefined> {
-    const host = (options.storage as { seedFrom?: HostStore }).seedFrom
-    const found = await host?.load(namespace, id)
+    const found = await options.storage.seed?.(namespace, id)
     if (!found) {
       return undefined
     }
@@ -1027,6 +1025,10 @@ export function createServer(options: ServerOptions): QuorumServer {
           unloading.delete(key)
         }
       }
+      // An unload under way stores first, so what it stores is deleted too
+      const under = [...unloads].filter(([key]) =>
+        id === undefined ? key.startsWith(`${namespace}\u0000`) : key === keyOf(namespace, id))
+      await Promise.allSettled(under.map(([, done]) => done))
       await options.storage.delete(namespace, id)
     },
     close: async () => {

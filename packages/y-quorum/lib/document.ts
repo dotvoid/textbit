@@ -42,7 +42,7 @@ import {
   type CommentThread,
   type Path
 } from '@dotvoid/y-quorum-client/model'
-import { StaleLease, type Actor, type LogEntry, type ServerOptions, type ServerType, type Storage, type StoredDocument, type TransactOptions, type TransactResult } from './types'
+import { StaleLease, type Actor, type LogEntry, type ServerOptions, type SettledDocument, type ServerType, type Storage, type StoredDocument, type TransactOptions, type TransactResult } from './types'
 import { differsFromFork } from './suggestionActs'
 import { reportError } from './errors'
 import { judgeComments } from './judgeComments'
@@ -1086,14 +1086,20 @@ export class DocumentOwner {
     this.settleIn(this.options.settleAfter ?? 2000)
   }
 
+  // The document as JSON, where it stands now
+  private settledDocument(): SettledDocument {
+    return {
+      namespace: this.namespace, id: this.id, type: this.type.name, json: this.json(),
+      comments: this.comments(), seq: this.seq, incarnation: this.incarnation
+    }
+  }
+
   // Given again after a failure, waiting longer each time, until it is taken
   private settleIn(delay: number) {
     clearTimeout(this.settling)
     this.settling = setTimeout(() => {
       this.settling = undefined
-      void this.serial(() => this.storage.settled?.(
-        this.namespace, this.id, this.json(), this.type.name, this.comments()
-      )).then(() => {
+      void this.serial(() => this.storage.settled?.(this.settledDocument())).then(() => {
         this.settleFailures = 0
       }, (error: unknown) => {
         if (this.lost || error instanceof StaleLease) {
@@ -1817,7 +1823,7 @@ export class DocumentOwner {
       const state = Y.encodeStateAsUpdate(this.doc)
       for (let attempt = 0; ; attempt++) {
         try {
-          await this.storage.unloaded?.(this.namespace, this.id, state, this.json(), this.type.name, this.comments())
+          await this.storage.unloaded?.({ ...this.settledDocument(), state })
           break
         } catch (error) {
           if (attempt >= UNLOAD_RETRIES || error instanceof StaleLease) {

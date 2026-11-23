@@ -28,13 +28,19 @@ Majors that are bugs, or that change a stored, sent or public shape:
 
 - **Server:**
   - M1: verification can require signatures, and pruning keeps them;
-  - M6: checkpoints, repairs, leases and `send` report to `onError`; a failing checkpoint no
+  - M7: `HostStore.delete`, and `store` gets `{ seq, incarnation }`; a delete waits for an unload
+  under way. From "decide before 3.0": `settled` and `unloaded` take one object, and seeding is
+  `Storage.seed`, which wrappers pass through. Records and versions to the host are 3.x.
+- M6: checkpoints, repairs, leases and `send` report to `onError`; a failing checkpoint no
   longer fails the write it follows; a handshake finishing after `close()` began is turned
   away. `stats()` and a health route are 3.x.
 - M4: `expiresAt` on `Authenticated`, `server.reauthorize(match)` and `server.disconnect(key)`.
   Renewing ahead of expiry stays the client's job; telling it when is a 3.x addition.
 - M2: `onSave` answers the client and runs outside the queue;
-  - M6: checkpoints, repairs, leases and `send` report to `onError`; a failing checkpoint no
+  - M7: `HostStore.delete`, and `store` gets `{ seq, incarnation }`; a delete waits for an unload
+  under way. From "decide before 3.0": `settled` and `unloaded` take one object, and seeding is
+  `Storage.seed`, which wrappers pass through. Records and versions to the host are 3.x.
+- M6: checkpoints, repairs, leases and `send` report to `onError`; a failing checkpoint no
   longer fails the write it follows; a handshake finishing after `close()` began is turned
   away. `stats()` and a health route are 3.x.
 - M4: `expiresAt`, `reauthorize` and `disconnect`;

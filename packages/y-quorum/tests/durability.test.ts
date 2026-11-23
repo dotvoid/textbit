@@ -51,6 +51,7 @@ describe('a host whose store fails', () => {
     const errors: ErrorContext[] = []
     const client = await start({
       load: async (_namespace, id) => kept.get(id),
+      delete: async () => undefined,
       store: async (_namespace, id, document) => {
         if (failures-- > 0) {
           throw new Error('The database is away')
@@ -73,6 +74,7 @@ describe('a host whose store fails', () => {
     const errors: ErrorContext[] = []
     const client = await start({
       load: async (_namespace, id) => kept.get(id),
+      delete: async () => undefined,
       store: async (_namespace, id, document) => {
         if (id === 'bad') {
           throw new Error('Never stored')

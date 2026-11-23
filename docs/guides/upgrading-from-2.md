@@ -420,6 +420,9 @@ const articles: HostStore = {
   },
   async store(_namespace, id, document) {
     await saveJson(id, document)
+  },
+  async delete(_namespace, id) {
+    await deleteJson(id)
   }
 }
 

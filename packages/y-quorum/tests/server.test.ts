@@ -392,6 +392,7 @@ describe('a host that keeps JSON', () => {
     const stored: Array<Record<string, unknown>> = []
     await start(host({
       load: async (namespace, id) => kept.get(`${namespace}/${id}`),
+      delete: async () => undefined,
       store: async (_namespace, _id, document) => {
         stored.push(document.content)
       }
