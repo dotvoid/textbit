@@ -11,7 +11,7 @@ import { defineType, object, text } from '@dotvoid/y-quorum-client/model'
 import type { DocumentRecord, Principal, VersionInfo } from '@dotvoid/y-quorum-client/protocol'
 import { createTextbitEditor } from '@dotvoid/textbit/headless'
 import {
-  createServer, postgres, StaleLease,
+  createServer, postgres, postgresSchema, POSTGRES_SCHEMA_VERSION, StaleLease,
   type ActorKeys, type HistoryEntry, type LogEntry, type QuorumServer, type ServerType, type Storage
 } from '../lib'
 
@@ -324,5 +324,33 @@ describe('a server on postgres', () => {
     expect((await second.read('news', 'p-1'))?.json).toMatchObject({
       body: [{ children: [{ text: 'Cold. The harbour in winter.' }] }]
     })
+  })
+})
+
+describe('the schema', () => {
+  const meta = { type: 'example/article', incarnation: 'i', createdAt: 0 }
+
+  it('can be created by the host, the adapter only checking it', async () => {
+    const db = new PGlite()
+    for (const statement of postgresSchema({ schema: 'docs' })) {
+      await db.query(statement)
+    }
+    const store = postgres(db, { schema: 'docs', createTables: false })
+    await store.create('news', 'a-1', meta, { states: {} })
+    expect((await store.load('news', 'a-1'))?.meta.type).toBe('example/article')
+    const [row] = (await db.query<{ version: number }>('SELECT version FROM docs.schema_version')).rows
+    expect(row.version).toBe(POSTGRES_SCHEMA_VERSION)
+  })
+
+  it('is not created when told not to, and its absence said plainly', async () => {
+    const store = postgres(new PGlite(), { createTables: false })
+    await expect(store.load('news', 'a-1')).rejects.toThrow(/no tables in "y_quorum"/)
+  })
+
+  it('refuses tables of another version', async () => {
+    const db = new PGlite()
+    await postgres(db).load('news', 'a-1')
+    await db.query('UPDATE y_quorum.schema_version SET version = 99')
+    await expect(postgres(db).load('news', 'a-1')).rejects.toThrow(/schema version 99/)
   })
 })
