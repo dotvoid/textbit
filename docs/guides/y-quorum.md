@@ -652,9 +652,10 @@ await server.listen(1234)
 - **Every node needs the same `nodeSecret`,** and each a unique `id` and an `address` the
   others reach. The node reads `address` when it takes a lease, so it may be filled in after
   `listen`. A node without `nodeSecret` will not start.
-- **The log is fenced.** Every append carries the lease's epoch; a store refuses one from a
+- **Its writes are fenced.** Every append to the log carries the lease's epoch, as do the
+  writes beside it: history, versions, records and checkpoints. A store refuses one from a
   node whose lease has passed to another, so a node that lost a document, paused or cut off,
-  logs nothing more of it and sends its clients away to reconnect. A lease that ran out is
+  writes nothing more of it and sends its clients away to reconnect. A lease that ran out is
   taken with a new epoch, even by the node that had it.
 - **A deleted document takes nothing more.** Deleting ends its lease with the next epoch, and
   the stores keep nothing written beside it afterwards: history, records, versions, claims.
@@ -675,9 +676,7 @@ on to the node holding the document.
 
 > **Not yet:** presence per namespace shows only the clients on the follower's own node. A
 > node whose store stalls while its network lives keeps taking relays, and the documents it
-> holds hang until it is restarted. Besides the log, what a node writes of a document, such as
-> its history, is not fenced by the epoch: a node that lost a lease it still believes it
-> holds may write history until its next renewal, at most a third of `leaseTtl` later.
+> holds hang until it is restarted.
 
 ## Code in the server process
 

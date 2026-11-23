@@ -836,9 +836,10 @@ every call goes through the same write pipeline, policies and history as anyone'
    it in the fork, then the same items into the content. The opening's last fork write is
    kept, and content that is just that, by someone who may write, is an edit. An editor
    accepting their own suggestion the moment after making it reads as an edit too.
-   Still open from the review: history, records and versions written by a node that lost its
-   lease are not fenced by the epoch until its next renewal; record ids are remembered in
-   memory only, so a record resent to another node or after an unload may be stored twice.
+   Still open from the review: record ids are remembered in memory only, so a record resent
+   to another node or after an unload may be stored twice.
+   Then fenced beside the log too: history, versions, records and checkpoints carry the
+   lease's epoch, refused by the store as an append is, and the node lets the document go.
 
 ## Testing
 

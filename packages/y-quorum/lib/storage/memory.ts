@@ -19,6 +19,12 @@ export function memory(): Storage {
   // Leases outlive what they lease: a document deleted and made again keeps counting epochs
   const leases = new Map<string, Lease>()
   const keyOf = (namespace: string, id: string) => `${namespace}\u0000${id}`
+  // Fenced: a node whose lease passed to another writes nothing
+  const fence = (namespace: string, id: string, epoch: number | undefined) => {
+    if (epoch !== undefined && leases.get(keyOf(namespace, id))?.epoch !== epoch) {
+      throw new StaleLease(namespace, id)
+    }
+  }
   const get = (namespace: string, id: string) => {
     const kept = documents.get(keyOf(namespace, id))
     if (!kept) {
@@ -47,9 +53,7 @@ export function memory(): Storage {
       documents.set(key, { meta, checkpoint: { ...checkpoint, seq: 0 }, entries: [], records: [], versions: [], history: [], claims: new Map(), people: {} })
     },
     append: async (namespace, id, entries, epoch) => {
-      if (epoch !== undefined && leases.get(keyOf(namespace, id))?.epoch !== epoch) {
-        throw new StaleLease(namespace, id)
-      }
+      fence(namespace, id, epoch)
       get(namespace, id).entries.push(...entries)
     },
     lease: async (namespace, id, node, ttl) => {
@@ -87,18 +91,22 @@ export function memory(): Storage {
     },
     people: async (namespace, id) => ({ ...documents.get(keyOf(namespace, id))?.people }),
     clientHolder: async (namespace, id, client) => documents.get(keyOf(namespace, id))?.claims.get(client),
-    checkpoint: async (namespace, id, checkpoint, seq) => {
+    checkpoint: async (namespace, id, checkpoint, seq, epoch) => {
+      fence(namespace, id, epoch)
       get(namespace, id).checkpoint = { ...checkpoint, seq }
     },
-    appendRecord: async (namespace, id, record) => {
+    appendRecord: async (namespace, id, record, epoch) => {
+      fence(namespace, id, epoch)
       get(namespace, id).records.push(record)
     },
     log: async (namespace, id, from = 0) => get(namespace, id).entries.filter((entry) => entry.seq > from),
-    appendHistory: async (namespace, id, entries) => {
+    appendHistory: async (namespace, id, entries, epoch) => {
+      fence(namespace, id, epoch)
       get(namespace, id).history.push(...entries)
     },
     history: async (namespace, id, from = 0) => get(namespace, id).history.filter((entry) => entry.seq > from),
-    addVersion: async (namespace, id, version, state) => {
+    addVersion: async (namespace, id, version, state, epoch) => {
+      fence(namespace, id, epoch)
       get(namespace, id).versions.push({ version, state })
     },
     versionState: async (namespace, id, versionId) =>
