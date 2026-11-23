@@ -3,6 +3,7 @@ export { repairField, type TBRepairOptions } from './repair'
 export {
   fieldToValue,
   seedField,
+  migrateField,
   SUGGESTED_MARK,
   BY_MARK,
   AT_MARK,

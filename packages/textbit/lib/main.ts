@@ -263,6 +263,7 @@ export {
   sharedOf,
   fieldToValue,
   seedField,
+  migrateField,
   repairField,
   SUGGESTED_MARK,
   BY_MARK,

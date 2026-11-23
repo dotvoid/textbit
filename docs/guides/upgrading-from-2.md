@@ -391,8 +391,15 @@ const field = ydoc.get('content')
 ```
 
 An editor bound to it edits it as any other. Textbit 2 kept an element's properties in one
-attribute, where 3.0 keeps each in an attribute of its own; a property changed in 3.0 moves to
-its own attribute, and the rest are read as they are.
+attribute, where 3.0 keeps each in an attribute of its own. Editors read both. When one of an
+element's properties changes, all of them move to attributes of their own. `migrateField(field)`
+moves every element's at once, for a document you load to store again:
+
+```ts
+import { migrateField } from '@dotvoid/textbit/headless'
+
+migrateField(ydoc.get('content'))
+```
 
 y-quorum keeps a document as a typed tree, with the text in a field such as `body`, so a 2.x
 document goes in through its content as JSON. With `host` storage, load the stored state and
