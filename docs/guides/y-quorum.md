@@ -111,6 +111,7 @@ The other options:
 | `settleAfter` | `2000` | Milliseconds after the last change before a storage that keeps JSON is given an open document, see [Hosts that store JSON](#hosts-that-store-json) |
 | `checkpointEvery` | `200` | Log entries between checkpoints |
 | `signer` | | Signs the history, see [Signing](#signing) |
+| `presence` | the name | What others see of someone in presence and awareness, beside their kind and id: `(principal) => fields`. See [Personal data](#personal-data). |
 | `node`, `nodeSecret`, `leaseTtl` | | More than one node, see [More than one node](#more-than-one-node) |
 
 ## Document types
@@ -411,9 +412,10 @@ Accepts, rejections, restores, reviews, records and signatures are entries of th
 entry's hash covers its fields, a hash of its change and the hash of the entry before, so
 nothing in it can be changed, removed or reordered without breaking the chain.
 
-**The register of people** holds who the keys are. The chain names actors by key only,
-`person:alice`, never by name; names live in each document's register, kept apart from it, so
-the host can look after them as it decides. `server.people(namespace, id)` gives the register:
+**The register of people** holds who the keys are. The chain, like everything else stored,
+names actors by key only, `person:alice`, never by name; names live in each document's
+register, kept apart from it, so a person can be erased (see [Personal data](#personal-data)).
+`server.people(namespace, id)` gives the register:
 
 ```ts
 const people = await server.people('team-1', 'plan-1')
@@ -542,8 +544,9 @@ Records are what happened to a document, appended and never edited: status chang
 acknowledgements, an agent's use. They are not a CRDT: a client asks, the server checks and
 appends, and everyone with the document open gets them. The type names the kinds it keeps, and
 the policy's `records` says who may append which (without a policy, editors and owners may
-append every kind). The server stamps each with its actor and time, and for a type with history
-puts it in the chain.
+append every kind). The server stamps each with its actor, by key (`actor`, and `onBehalfOf`
+for an agent working for someone), and its time, and for a type with history puts it in the
+chain.
 
 ```ts
 await server.appendRecord('team-1', 'plan-1', importer, 'status.changed', { to: 'ready' })
@@ -556,7 +559,7 @@ Otherwise `appendRecord` throws.
 ## Storage
 
 A storage keeps each document's log, checkpoints, records, versions, history, register of
-people and client id claims.
+people and client id claims. Only the register holds names.
 
 ```ts
 import { Pool } from 'pg'
@@ -635,6 +638,32 @@ versions, records, history, register and claims. Those who have it open are told
 `server.delete(namespace)` deletes a whole namespace. With more than one node, the document's
 lease ends first: the node holding it writes nothing more, and closes it as `gone` when it next
 renews its lease.
+
+### Personal data
+
+Nothing stored names a person but the register. The log, records, versions, comments and the
+history hold keys, `kind:id`, such as `person:alice`; the register holds each document's names
+for them, from the principals `authenticate` returns and the names agents claim. Clients get
+the register with the document and whenever it grows, as `handle.people`, and show names from
+it. Choose ids that say nothing about the person, since they stay.
+
+`server.erasePerson(key)` removes someone from every document's register. What they did stays,
+named by key: their writes, records, comments and history entries are unchanged, and the chain
+still verifies. Clients show the key from their next opening. A host that keeps JSON (see
+[Hosts that store JSON](#hosts-that-store-json)) is given comments with names, and erases its
+own copy itself.
+
+```ts
+await server.erasePerson('person:alice')
+```
+
+Presence and awareness show others someone's kind and id, and what the `presence` option
+gives, their name by default; nothing else of the principal leaves the server. To show keys
+only:
+
+```ts
+createServer({ /* … */, presence: () => ({}) })
+```
 
 ## More than one node
 
@@ -724,7 +753,8 @@ const result = await server.transact('team-1', 'plan-1', importer, (content) => 
 | `comments(namespace, id)` | The comment threads, oldest first |
 | `appendRecord(namespace, id, actor, kind, data)` | Appends a record, see [Records](#records) |
 | `send(namespace, id, message)` | Sends a message of yours to every client that has the document open, such as "saved by the publishing system" |
-| `people(namespace, id)` | The register of people the history names |
+| `people(namespace, id)` | The register: names for the keys the document's stored entries use |
+| `erasePerson(key)` | Removes someone from every document's register, see [Personal data](#personal-data) |
 | `unreviewed(namespace, id)` | What agents wrote that no person has reviewed |
 | `exportHistory(namespace, id)` | The history as JSON Lines |
 | `prune(namespace, id, before)` | Retention |

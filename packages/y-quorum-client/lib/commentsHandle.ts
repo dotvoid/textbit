@@ -11,19 +11,23 @@ import {
   readThreads,
   setResolved,
   type CommentAnchor,
-  type CommentAuthor,
   type CommentThread
 } from './comments'
 import type { TBComments } from '@dotvoid/textbit/headless'
-import type { ActorClaim, CommentRights, Layer, Principal } from './protocol'
+import { actorKey } from './attributions'
+import type { ActorClaim, CommentRights, Layer, Person, Principal } from './protocol'
 
 /** What a handle needs to give for its comments */
 export interface CommentsHost {
   readonly commentsDoc: Y.Doc
   readonly capabilities: { comments?: CommentRights }
+  /** Names for the keys comments keep their authors by */
+  readonly people: Readonly<Record<string, Person>>
   claimOrigin(claim: ActorClaim): object
   on(event: 'rebuilt', fn: (arg: { doc: Y.Doc, layer: Layer }) => void): void
   off(event: 'rebuilt', fn: (arg: { doc: Y.Doc, layer: Layer }) => void): void
+  on(event: 'people', fn: (people: Record<string, Person>) => void): void
+  off(event: 'people', fn: (people: Record<string, Person>) => void): void
 }
 
 /** A document's comments, as one handle sees them */
@@ -59,7 +63,10 @@ export class CommentsOfHandle implements Comments {
 
   constructor(private readonly host: CommentsHost, private readonly principal: () => Principal | undefined) {
     host.on('rebuilt', this.rebuilt)
+    host.on('people', this.renamed)
   }
+
+  private readonly nameOf = (key: string) => this.host.people[key]?.name
 
   // Always the handle's current comments: after a refusal they are replaced at once
   private get root(): Y.Node {
@@ -69,9 +76,9 @@ export class CommentsOfHandle implements Comments {
   get threads(): CommentThread[] {
     // Kept only while followed: nothing else says when it is out of date
     if (!this.listeners.size) {
-      return readThreads(this.root)
+      return readThreads(this.root, this.nameOf)
     }
-    this.cached ??= readThreads(this.root)
+    this.cached ??= readThreads(this.root, this.nameOf)
     return this.cached
   }
 
@@ -149,32 +156,46 @@ export class CommentsOfHandle implements Comments {
     this.stop()
     this.listeners.clear()
     this.host.off('rebuilt', this.rebuilt)
+    this.host.off('people', this.renamed)
   }
 
   // A write in the name of who is logged in, or of an agent working for them
-  private write(claim: ActorClaim | undefined, change: (who: { author: CommentAuthor, onBehalfOf?: CommentAuthor }) => void) {
+  private write(
+    claim: ActorClaim | undefined,
+    change: (who: { author: string, onBehalfOf?: string }) => void
+  ) {
     const principal = this.principal()
     if (!principal) {
       throw new Error('y-quorum: comments are written once the client is connected')
     }
-    const person = authorOf(principal)
+    // By key: the server keeps the names, the agent's as it claims it
+    const person = actorKey(principal)
     const who = claim
-      ? { author: { kind: 'agent' as const, id: claim.agent, name: claim.name ?? claim.agent }, onBehalfOf: person }
+      ? { author: actorKey({ kind: 'agent', id: claim.agent }), onBehalfOf: person }
       : { author: person }
     this.root.doc!.transact(() => change(who), claim ? this.host.claimOrigin(claim) : undefined)
   }
 
   private observe() {
     const root = this.root
-    const changed = () => {
-      this.cached = undefined
-      const threads = this.threads
-      for (const listener of [...this.listeners]) {
-        listener(threads)
-      }
-    }
+    const changed = () => this.tell()
     root.observeDeep(changed)
     this.stop = () => root.unobserveDeep(changed)
+  }
+
+  private tell() {
+    this.cached = undefined
+    const threads = this.threads
+    for (const listener of [...this.listeners]) {
+      listener(threads)
+    }
+  }
+
+  // Names arrived for keys the threads use
+  private renamed = () => {
+    if (this.listeners.size) {
+      this.tell()
+    }
   }
 
   // The handle's document was replaced: follow the new one
@@ -187,14 +208,7 @@ export class CommentsOfHandle implements Comments {
     this.cached = undefined
     if (following) {
       this.observe()
-      const threads = this.threads
-      for (const listener of [...this.listeners]) {
-        listener(threads)
-      }
+      this.tell()
     }
   }
-}
-
-function authorOf(principal: Principal): CommentAuthor {
-  return { kind: principal.kind, id: principal.id, name: principal.name }
 }

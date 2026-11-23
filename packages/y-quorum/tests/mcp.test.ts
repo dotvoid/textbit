@@ -135,7 +135,7 @@ describe('agents over MCP', () => {
     await expect.poll(async () => JSON.stringify(await server.read('news', 'a-1'))).toContain('The town is quiet.')
     await expect.poll(async () => (await storage.log('news', 'a-1')).length).toBeGreaterThan(0)
     const [entry] = await storage.log('news', 'a-1')
-    expect(entry.actor).toMatchObject({ principal: { kind: 'agent', id: 'copy', name: 'Copy editor' }, onBehalfOf: people.alice, model: 'test-model' })
+    expect(entry.actor).toMatchObject({ by: 'agent:copy', onBehalfOf: 'person:alice', model: 'test-model' })
   })
 
   it('suggests where the host says agents only suggest, and lists what it suggested', async () => {

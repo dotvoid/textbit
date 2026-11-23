@@ -87,7 +87,7 @@ describe('versions', () => {
     expect(told).toEqual(['First draft'])
     expect(alice.versions.map((version) => version.kind)).toEqual(['created', 'saved'])
     const version = alice.versions[1]
-    expect(version).toMatchObject({ kind: 'saved', label: 'First draft', by: { id: 'bob', name: 'Bob' } })
+    expect(version).toMatchObject({ kind: 'saved', label: 'First draft', by: 'person:bob' })
     expect(onSave.mock.calls[0][0].version).toEqual(version)
     expect(toJSON((await alice.version(version.id)).get('content'), article.content)).toMatchObject({
       body: [{ children: [{ text: 'The harbour.' }] }]
@@ -136,7 +136,7 @@ describe('versions', () => {
     await until(() => words(bob) === 'The harbour.')
     expect(words(alice)).toBe('The harbour.')
     const backup = alice.versions.find((version) => version.kind === 'before-restore')!
-    expect(backup).toMatchObject({ label: 'Before restoring Plain', by: { id: 'alice' } })
+    expect(backup).toMatchObject({ label: 'Before restoring Plain', by: 'person:alice' })
 
     // And the restore is undone by restoring what was kept
     await alice.restore(backup.id)

@@ -11,11 +11,12 @@ export type HistoryKind =
   'edit' | 'accept' | 'reject' | 'restore' | 'repair' | 'review' | 'record' | 'signature'
 
 /**
- * Who acted, in the chain: by key only, e.g. `person:alice`, never by name.
- * Names are kept apart, in the document's register of people, so the chain
- * proves who did what without holding who they are.
+ * Who acted, as the log and the chain keep it: by key only, e.g.
+ * `person:alice`, never by name. Names are kept apart, in the document's
+ * register of people, so what is stored proves who did what without holding
+ * who they are, and a person can be erased from the register.
  */
-export interface HistoryActor {
+export interface ActorKeys {
   by: string
   onBehalfOf?: string
   run?: string
@@ -36,7 +37,7 @@ export interface HistoryEntry {
   /** When its first and last writes were stored */
   at: number
   until: number
-  actor: HistoryActor
+  actor: ActorKeys
   /** The connection the writes came over, when there was one */
   connection?: string
   kind: HistoryKind

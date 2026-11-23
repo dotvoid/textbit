@@ -91,6 +91,11 @@ export function memory(): Storage {
       Object.assign(get(namespace, id).people, people)
     },
     people: async (namespace, id) => ({ ...documents.get(keyOf(namespace, id))?.people }),
+    erasePerson: async (key) => {
+      for (const document of documents.values()) {
+        delete document.people[key]
+      }
+    },
     clientHolder: async (namespace, id, client) => documents.get(keyOf(namespace, id))?.claims.get(client),
     checkpoint: async (namespace, id, checkpoint, seq, epoch) => {
       fence(namespace, id, epoch)

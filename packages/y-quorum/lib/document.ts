@@ -46,7 +46,8 @@ import { StaleLease, type Actor, type LogEntry, type ServerOptions, type ServerT
 import { differsFromFork } from './suggestionActs'
 import { reportError } from './errors'
 import { judgeComments } from './judgeComments'
-import { GENESIS, seal, signedHead, type HistoryActor, type HistoryKind } from './history'
+import { presenceOf } from './presence'
+import { GENESIS, seal, signedHead, type ActorKeys, type HistoryKind } from './history'
 import { REPAIRER, Repairs, checkWrite, repair } from './repairs'
 
 /** The origin of the owner's repairs in its copies */
@@ -67,7 +68,7 @@ const BATCH_MS = 10_000
 interface Batch {
   key: string
   layer: Layer
-  actor: Actor
+  actor: ActorKeys
   connection?: string
   kind: HistoryKind
   refs?: Record<string, string>
@@ -237,7 +238,6 @@ export class DocumentOwner {
         this.attributions.set(layer, Y.decodeContentMap(attributions))
       }
     }
-    this.people = { ...stored.checkpoint?.people }
     // The log after the checkpoint, attributed again as it is applied
     for (const entry of stored.entries) {
       if (this.layers.has(entry.layer)) {
@@ -267,7 +267,7 @@ export class DocumentOwner {
 
   /** The comment threads, oldest first */
   comments(): CommentThread[] {
-    return readThreads(this.layer('comments').get(COMMENTS))
+    return readThreads(this.layer('comments').get(COMMENTS), (key) => this.people[key]?.name)
   }
 
   private layer(layer: Layer): Y.Doc {
@@ -278,7 +278,7 @@ export class DocumentOwner {
    * Applies a write to a layer and, for a type with history, attributes what
    * it inserted and deleted to its actor: the attributions of the change
    */
-  private apply(layer: Layer, update: Uint8Array, actor: Actor, at: number, origin?: unknown): Y.ContentMap | undefined {
+  private apply(layer: Layer, update: Uint8Array, actor: ActorKeys, at: number, origin?: unknown): Y.ContentMap | undefined {
     const doc = this.layer(layer)
     let sets: { inserts: Y.IdSet, deletes: Y.IdSet } | undefined
     const capture = (transaction: { insertSet: Y.IdSet, deleteSet: Y.IdSet }) => {
@@ -298,17 +298,13 @@ export class DocumentOwner {
     if (!this.type.history || !sets) {
       return undefined
     }
-    const by = personOf(actor.principal)
-    const onBehalfOf = actor.onBehalfOf ? personOf(actor.onBehalfOf) : undefined
     const change = attributionsOf(sets.inserts, sets.deletes, {
-      by, at, ...(onBehalfOf ? { onBehalfOf } : {}), ...(actor.run ? { run: actor.run } : {})
+      by: actor.by,
+      at,
+      ...(actor.onBehalfOf ? { onBehalfOf: actor.onBehalfOf } : {}),
+      ...(actor.run ? { run: actor.run } : {})
     })
     this.attributions.set(layer, Y.mergeContentMaps([this.attributions.get(layer) ?? Y.createContentMap(), change]))
-    for (const person of [by, onBehalfOf]) {
-      if (person) {
-        this.people[actorKey(person)] = person
-      }
-    }
     return change
   }
 
@@ -420,8 +416,9 @@ export class DocumentOwner {
           capabilities: opening.capabilities, seq: this.seq,
           stateVector: toBase64(Y.encodeStateVector(this.doc)),
           records: this.records,
+          people: this.people,
           ...(this.extraLayers.length ? { layers } : {}),
-          ...(this.type.history ? { attributions: this.encodedAttributions(toBase64), people: this.people, versions: this.versions } : {})
+          ...(this.type.history ? { attributions: this.encodedAttributions(toBase64), versions: this.versions } : {})
         }, missing)
         const present = [...this.awareness.getStates().keys()]
         if (present.length) {
@@ -584,7 +581,7 @@ export class DocumentOwner {
       if (judgement.layer === null) {
         // Nothing changed: the records alone
         for (const record of records) {
-          await this.storeRecord(record)
+          await this.storeRecord(record, actor)
         }
       } else {
         await this.commit(actor, judgement.layer, update, undefined, 'edit', undefined, false, records)
@@ -901,8 +898,10 @@ export class DocumentOwner {
     echoed = false,
     records: DocumentRecord[] = []
   ): Promise<number> {
-    const entry: LogEntry = { seq: this.seq + 1, at: Date.now(), layer, actor, update }
+    const entry: LogEntry = { seq: this.seq + 1, at: Date.now(), layer, actor: keysOf(actor), update }
     try {
+      // Named in the register before the log names them by key
+      await this.enrol(actor)
       await this.storage.append(this.namespace, this.id, [entry], this.epoch, records.length ? records : undefined)
       if (records.length) {
         this.recordSeq = records[records.length - 1].seq
@@ -971,12 +970,9 @@ export class DocumentOwner {
     // change, so what shows it can attribute it as it arrives
     if (attributed) {
       const payload = Y.encodeContentMap(attributed)
-      const people = Object.fromEntries([actor.principal, actor.onBehalfOf]
-        .filter((who) => who !== undefined)
-        .map((who) => [actorKey(who), personOf(who)]))
       for (const opening of this.openings) {
         if (opening.mode === 'open') {
-          this.sendTo(opening, ToClient.ATTRIBUTIONS, { ref: opening.ref, layer, people }, payload)
+          this.sendTo(opening, ToClient.ATTRIBUTIONS, { ref: opening.ref, layer }, payload)
         }
       }
     }
@@ -995,7 +991,7 @@ export class DocumentOwner {
     if (layer === 'content' || layer === 'comments') {
       this.settleSoon()
     }
-    if (layer === 'content' && actor.principal !== REPAIRER && !this.repairs.isEmpty) {
+    if (layer === 'content' && actor.by !== actorKey(REPAIRER) && !this.repairs.isEmpty) {
       this.repairSoon()
     }
     this.settleSaves()
@@ -1138,41 +1134,46 @@ export class DocumentOwner {
     await this.fenced(this.storage.checkpoint(this.namespace, this.id, {
       states,
       ...(this.type.history
-        ? { attributions: this.encodedAttributions((bytes) => bytes), people: this.people, reviewed: Y.encodeIdSet(this.reviewed) }
+        ? { attributions: this.encodedAttributions((bytes) => bytes), reviewed: Y.encodeIdSet(this.reviewed) }
         : {})
     }, this.seq, this.epoch))
     await this.signHead()
   }
 
   /**
-   * An actor as the chain holds it: by key. Whoever it names goes into the
-   * register first, with the name they have now, so the chain never names
-   * someone the register does not know.
+   * Puts whoever an actor names in the register, with the name they have now,
+   * before anything stored names them by key: nothing stored names someone
+   * the register does not know. Everyone with the document open is told.
    */
-  private async keyed(actor: Actor): Promise<HistoryActor> {
+  private async enrol(actor: Actor): Promise<void> {
     const fresh: Record<string, Person> = {}
     for (const who of [actor.principal, actor.onBehalfOf]) {
       if (who) {
         const key = actorKey(who)
         const person: Person = { kind: who.kind, id: who.id, name: who.name }
         if (this.people[key]?.name !== person.name) {
-          this.people[key] = person
           fresh[key] = person
         }
       }
     }
-    if (Object.keys(fresh).length) {
-      await this.storage.addPeople?.(this.namespace, this.id, fresh)
+    if (!Object.keys(fresh).length) {
+      return
     }
-    return {
-      by: actorKey(actor.principal),
-      ...(actor.onBehalfOf ? { onBehalfOf: actorKey(actor.onBehalfOf) } : {}),
-      ...(actor.run ? { run: actor.run } : {}),
-      ...(actor.model ? { model: actor.model } : {})
+    await this.storage.addPeople(this.namespace, this.id, fresh)
+    Object.assign(this.people, fresh)
+    for (const opening of this.openings) {
+      if (opening.mode === 'open') {
+        this.sendTo(opening, ToClient.PEOPLE, { ref: opening.ref, people: fresh })
+      }
     }
   }
 
-  /** The register of people the history names */
+  /** Someone erased from the register: they are named by key from now on */
+  forget(key: string): void {
+    delete this.people[key]
+  }
+
+  /** The register: names for the keys the document's stored entries use */
   register(): Record<string, Person> {
     return { ...this.people }
   }
@@ -1229,9 +1230,9 @@ export class DocumentOwner {
 
   awarenessFrom(opening: Opening, update: Uint8Array): void {
     // Everyone appears as who the server knows them to be
-    const principal = opening.peer.principal
+    const principal = presenceOf(opening.peer.principal, this.options)
     const stamped = awarenessProtocol.modifyAwarenessUpdate(update, (state: Record<string, unknown> | null) =>
-      state === null ? state : { ...state, principal: { kind: principal.kind, id: principal.id, name: principal.name } })
+      state === null ? state : { ...state, principal })
     awarenessProtocol.applyAwarenessUpdate(this.awareness, stamped, opening)
   }
 
@@ -1298,7 +1299,7 @@ export class DocumentOwner {
 
   async appendRecord(actor: Actor, kind: string, data: unknown, connection?: string): Promise<DocumentRecord> {
     const record = this.newRecord(actor, kind, data)
-    await this.storeRecord(record)
+    await this.storeRecord(record, actor)
     await this.recorded(record, actor, connection)
     return record
   }
@@ -1309,13 +1310,14 @@ export class DocumentOwner {
       seq: this.recordSeq + 1 + index,
       kind,
       at: Date.now(),
-      actor: actor.principal,
-      ...(actor.onBehalfOf ? { onBehalfOf: actor.onBehalfOf } : {}),
+      actor: actorKey(actor.principal),
+      ...(actor.onBehalfOf ? { onBehalfOf: actorKey(actor.onBehalfOf) } : {}),
       data
     }
   }
 
-  private async storeRecord(record: DocumentRecord) {
+  private async storeRecord(record: DocumentRecord, actor: Actor) {
+    await this.enrol(actor)
     await this.fenced(this.storage.appendRecord(this.namespace, this.id, record, this.epoch))
     this.recordSeq = record.seq
   }
@@ -1325,12 +1327,7 @@ export class DocumentOwner {
     if (this.type.history) {
       // A record is part of the history too: in the chain, beside the writes
       await this.sealAside('record', actor, connection, { record: String(record.seq), kind: record.kind },
-        // In the chain by key, as everyone in it: names are in the register
-        new TextEncoder().encode(JSON.stringify({
-          ...record,
-          actor: actorKey(record.actor),
-          ...(record.onBehalfOf ? { onBehalfOf: actorKey(record.onBehalfOf) } : {})
-        })))
+        new TextEncoder().encode(JSON.stringify(record)))
     }
     this.records.push(record)
     for (const opening of this.openings) {
@@ -1392,7 +1389,7 @@ export class DocumentOwner {
           ? undefined
           : latest && latest.seq === seq && !save.label
             ? latest
-            : await this.addVersion({ kind: 'saved', by: personOf(save.actor.principal), ...(save.label ? { label: save.label } : {}) }, seq, state)
+            : await this.addVersion({ kind: 'saved', ...(save.label ? { label: save.label } : {}) }, save.actor, seq, state)
         await this.options.onSave?.({
           namespace: this.namespace, id: this.id, seq, actor: save.actor, json,
           ...(save.label ? { label: save.label } : {}),
@@ -1415,7 +1412,8 @@ export class DocumentOwner {
    */
   private async fold(entry: LogEntry, connection: string | undefined, kind: HistoryKind, refs?: Record<string, string>, echoed = false) {
     const { actor } = entry
-    const keyOf = (layer: Layer) => JSON.stringify([layer, actor.principal, actor.onBehalfOf ?? null, actor.run ?? null, connection ?? null, kind])
+    const keyOf = (layer: Layer) =>
+      JSON.stringify([layer, actor.by, actor.onBehalfOf ?? null, actor.run ?? null, connection ?? null, kind])
     const key = keyOf(entry.layer)
     const open = this.batch
     const aside = open?.aside
@@ -1504,7 +1502,7 @@ export class DocumentOwner {
       doc: `${this.namespace}/${this.id}`,
       seq: this.historyHead.seq + 1,
       from: batch.from, to: batch.to, layer: batch.layer, at: batch.at, until: batch.until,
-      actor: await this.keyed(batch.actor), kind: batch.kind,
+      actor: batch.actor, kind: batch.kind,
       ...(batch.connection ? { connection: batch.connection } : {}),
       ...(batch.refs ? { refs: batch.refs } : {}),
       payload: Y.mergeUpdates(batch.updates)
@@ -1521,12 +1519,11 @@ export class DocumentOwner {
    * they enter the chain as edits, marked as recovered.
    */
   async recover(): Promise<void> {
-    if (!this.type.history) {
-      return
-    }
     await this.serial(async () => {
-      // The register as it is now, beside what the checkpoint knew
-      Object.assign(this.people, await this.storage.people?.(this.namespace, this.id))
+      this.people = await this.storage.people(this.namespace, this.id)
+      if (!this.type.history) {
+        return
+      }
       for (const entry of await this.storage.log(this.namespace, this.id, this.historyHead.to)) {
         await this.fold(entry, undefined, 'edit', { recovered: 'true' })
       }
@@ -1541,21 +1538,28 @@ export class DocumentOwner {
    */
   private async sealAside(kind: HistoryKind, actor: Actor, connection: string | undefined, refs: Record<string, string>, payload: Uint8Array) {
     await this.flushHistory()
+    await this.enrol(actor)
     const at = Date.now()
     const entry = seal({
       doc: `${this.namespace}/${this.id}`, seq: this.historyHead.seq + 1,
       from: this.historyHead.to, to: this.historyHead.to, layer: 'content', at, until: at,
-      actor: await this.keyed(actor), ...(connection ? { connection } : {}), kind, refs, payload
+      actor: keysOf(actor), ...(connection ? { connection } : {}), kind, refs, payload
     }, this.historyHead.hash)
     await this.fenced(this.storage.appendHistory(this.namespace, this.id, [entry], this.epoch))
     this.historyHead = { seq: entry.seq, hash: entry.hash, to: entry.to }
   }
 
   /** Keeps a version of the content at a log position, and tells everyone */
-  private async addVersion(what: Pick<VersionInfo, 'kind' | 'by' | 'label'>, seq: number, state: Uint8Array): Promise<VersionInfo> {
+  private async addVersion(
+    what: Pick<VersionInfo, 'kind' | 'label'>,
+    by: Actor,
+    seq: number,
+    state: Uint8Array
+  ): Promise<VersionInfo> {
     // A version cuts the history: what comes after it is another entry
     await this.flushHistory()
-    const version: VersionInfo = { id: randomUUID(), seq, at: Date.now(), ...what }
+    await this.enrol(by)
+    const version: VersionInfo = { id: randomUUID(), seq, at: Date.now(), by: actorKey(by.principal), ...what }
     await this.fenced(this.storage.addVersion(this.namespace, this.id, version, state, this.epoch))
     this.versions.push(version)
     await this.signHead()
@@ -1680,9 +1684,8 @@ export class DocumentOwner {
       }
       const backup = await this.addVersion({
         kind: 'before-restore',
-        by: personOf(actor.principal),
         label: `Before restoring ${version.label ?? 'a version'}`
-      }, this.seq, Y.encodeStateAsUpdate(this.doc))
+      }, actor, this.seq, Y.encodeStateAsUpdate(this.doc))
       const log = judgement.layer
         ? await this.commit(actor, judgement.layer, update, undefined, 'restore', { restored: version.id, backup: backup.id })
         : this.seq
@@ -1795,9 +1798,14 @@ export class DocumentOwner {
   }
 }
 
-/** Who someone is in attributions: no more than their kind, id and name */
-function personOf(principal: Principal): Person {
-  return { kind: principal.kind, id: principal.id, name: principal.name }
+/** An actor as everything stored holds it: by key, never by name */
+function keysOf(actor: Actor): ActorKeys {
+  return {
+    by: actorKey(actor.principal),
+    ...(actor.onBehalfOf ? { onBehalfOf: actorKey(actor.onBehalfOf) } : {}),
+    ...(actor.run ? { run: actor.run } : {}),
+    ...(actor.model ? { model: actor.model } : {})
+  }
 }
 
 function toBase64(bytes: Uint8Array): string {

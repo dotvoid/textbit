@@ -1,15 +1,13 @@
 // Leases in the storages without a server of their own: deleting a document
 // ends its lease, so the node holding it writes nothing more
 import { describe, expect, it } from 'vitest'
-import type { Principal } from '@dotvoid/y-quorum-client/protocol'
 import { memory, sqlite, StaleLease } from '../lib'
 
-const alice: Principal = { kind: 'person', id: 'alice', name: 'Alice' }
 
 describe('deleting a held document', () => {
   const meta = { type: 'example/plan', incarnation: 'i', createdAt: 0 }
   const entry = {
-    seq: 1, at: 0, layer: 'content' as const, actor: { principal: alice }, update: new Uint8Array()
+    seq: 1, at: 0, layer: 'content' as const, actor: { by: 'person:alice' }, update: new Uint8Array()
   }
   const node = { id: 'n1', address: 'ws://n1' }
 
@@ -31,7 +29,6 @@ describe('deleting a held document', () => {
 
 describe('a lease passed on', () => {
   const meta = { type: 'example/plan', incarnation: 'i', createdAt: 0 }
-  const by = { kind: 'person' as const, id: 'alice', name: 'Alice' }
 
   it.each([['memory', () => memory()], ['SQLite', () => sqlite(':memory:')]] as const)(
     'fences in %s what is written beside the log: history, versions, records, checkpoints',
@@ -45,8 +42,8 @@ describe('a lease passed on', () => {
         doc: 'news/d-1', seq: 1, from: 0, to: 0, layer: 'content' as const, at: 0, until: 0,
         actor: { by: 'person:alice' }, kind: 'edit' as const, payloadHash: 'p', prevHash: 'g', hash: 'h'
       }
-      const version = { id: 'v', seq: 0, at: 0, by, kind: 'saved' as const }
-      const record = { seq: 1, kind: 'note', at: 0, actor: alice, data: null }
+      const version = { id: 'v', seq: 0, at: 0, by: 'person:alice', kind: 'saved' as const }
+      const record = { seq: 1, kind: 'note', at: 0, actor: 'person:alice', data: null }
       const writes = (epoch: number) => [
         () => store.appendHistory('news', 'd-1', [history], epoch),
         () => store.addVersion('news', 'd-1', version, new Uint8Array([1]), epoch),
@@ -97,7 +94,7 @@ describe('a deleted document', () => {
     await store.appendHistory('news', 'd-1', [
       { seq: 1, from: 1, to: 1, at: 0, kind: 'edit', actor: { by: 'person:alice' }, hash: 'h' }
     ] as never)
-    await store.appendRecord('news', 'd-1', { seq: 1, kind: 'k', at: 0, actor: alice, data: {} })
+    await store.appendRecord('news', 'd-1', { seq: 1, kind: 'k', at: 0, actor: 'person:alice', data: {} })
     expect(await store.claimClient('news', 'd-1', 7, 'alice')).toBe(false)
     await store.create('news', 'd-1', meta, { states: {} })
     const made = await store.load('news', 'd-1')

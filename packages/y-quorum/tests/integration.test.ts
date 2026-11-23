@@ -165,8 +165,8 @@ describe('people writing together', () => {
     Transforms.insertText(editor, 'By Alice. ', { at: { path: [0, 0], offset: 0 } })
     await until(() => !alice.hasUnsavedChanges)
     const log = await storage.log('news', 'a-4')
-    expect(log.map((entry) => entry.actor.principal.id)).toEqual(['helper', 'alice'])
-    expect(log[0].actor.onBehalfOf).toEqual(people.alice)
+    expect(log.map((entry) => entry.actor.by)).toEqual(['agent:helper', 'person:alice'])
+    expect(log[0].actor.onBehalfOf).toBe('person:alice')
   })
 
   it('an agent with a connection of its own writes as itself', async () => {
@@ -176,7 +176,7 @@ describe('people writing together', () => {
     agent.content.setAttr('slug', 'harbour')
     await until(() => !agent.hasUnsavedChanges)
     const log = await storage.log('news', 'a-5')
-    expect(log[0].actor.principal).toEqual(people['agent:copy'])
+    expect(log[0].actor.by).toBe('agent:copy')
   })
 })
 

@@ -201,7 +201,7 @@ describe('writes', () => {
       Y.applyUpdate(b.doc, update.payload, 'server')
     }
     expect(textOf(titleOf(b.doc))).toBe('Two One Harbour feature')
-    expect((await storage.log('news', 'plan-1')).map((entry) => entry.actor.principal.id)).toEqual(['alice', 'alice'])
+    expect((await storage.log('news', 'plan-1')).map((entry) => entry.actor.by)).toEqual(['person:alice', 'person:alice'])
   })
 
   it('refuses what waits too long for what it depends on, as a conflict', async () => {
@@ -229,8 +229,8 @@ describe('writes', () => {
     await server.close()
     const log = await storage.log('news', 'plan-1')
     expect(log[0].actor).toEqual({
-      principal: { kind: 'agent', id: 'copyeditor', name: 'Copy editor' },
-      onBehalfOf: people.alice,
+      by: 'agent:copyeditor',
+      onBehalfOf: 'person:alice',
       run: 'r1',
       model: 'some-model'
     })
@@ -275,7 +275,8 @@ describe('presence, records, watching and saving', () => {
     await bob.open(1, 'news', 'plan-1')
     alice.send(ToServer.RECORD, { ref: 1, seq: 1, kind: 'status.changed', data: { to: 'ready' } })
     const records = await bob.next(ToClient.RECORDS)
-    expect(records.header.records[0]).toMatchObject({ seq: 1, kind: 'status.changed', actor: people.alice, data: { to: 'ready' } })
+    expect(records.header.records[0])
+      .toMatchObject({ seq: 1, kind: 'status.changed', actor: 'person:alice', data: { to: 'ready' } })
     bob.send(ToServer.RECORD, { ref: 1, seq: 1, kind: 'status.changed', data: {} })
     expect((await bob.next(ToClient.REJECTED)).header.code).toBe('not-allowed')
   })

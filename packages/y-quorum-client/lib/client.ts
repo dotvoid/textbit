@@ -117,6 +117,8 @@ export interface DocumentEvents {
   attributions: { layer: Layer, attributions: Y.ContentMap }
   /** For a type with history: versions just made */
   versions: VersionInfo[]
+  /** Names for keys just added to `people`, or changed */
+  people: Record<string, Person>
   /** The server closed the document, or the client was closed for good */
   closed: Refusal
 }
@@ -178,7 +180,11 @@ export interface DocumentHandle {
   readonly records: DocumentRecord[]
   /** For a type with history: who wrote what in a layer, as Y.js 14 keeps it */
   attributions(layer?: Layer): Y.ContentMap
-  /** The people the attributions name, by their key, e.g. `person:alice` */
+  /**
+   * Names for the keys the document's records, versions, comments and
+   * attributions use, e.g. `person:alice`. Someone erased from the server's
+   * register has no entry: show the key, or nothing.
+   */
   readonly people: Readonly<Record<string, Person>>
   /**
    * A renderer showing who wrote what in the content, kept current: give it
@@ -929,7 +935,10 @@ class QuorumClient implements Client {
       state.versions.push(...added)
       emitAll(state.handles, 'versions', added)
     } else if (isFrame(frame, ToClient.ATTRIBUTIONS)) {
-      this.attributed(state, frame.header.layer, Y.decodeContentMap(frame.payload), frame.header.people)
+      this.attributed(state, frame.header.layer, Y.decodeContentMap(frame.payload))
+    } else if (isFrame(frame, ToClient.PEOPLE)) {
+      Object.assign(state.people, frame.header.people)
+      emitAll(state.handles, 'people', frame.header.people)
     }
   }
 
@@ -1129,9 +1138,10 @@ class QuorumClient implements Client {
     state.records = header.records ?? state.records
     state.versions = header.versions ?? state.versions
     state.log = Math.max(state.log, header.seq)
+    state.people = { ...header.people }
     // The whole of who wrote what, again after every opening
     for (const [layer, encoded] of Object.entries(header.attributions ?? {}) as Array<[Layer, string]>) {
-      this.attributed(state, layer, Y.decodeContentMap(fromBase64(encoded)), header.people ?? {})
+      this.attributed(state, layer, Y.decodeContentMap(fromBase64(encoded)))
     }
     state.phase = 'open'
     // Everything the server lacks, offline changes and unacknowledged ones
@@ -1198,8 +1208,7 @@ class QuorumClient implements Client {
   }
 
   /** Who wrote what in a change, or in all of a layer: kept, and shown by the renderers */
-  private attributed(state: DocState, layer: Layer, attributions: Y.ContentMap, people: Record<string, Person>): void {
-    Object.assign(state.people, people)
+  private attributed(state: DocState, layer: Layer, attributions: Y.ContentMap): void {
     // One map per layer, added to in place: renderers given it read it as content arrives
     const kept = state.attributions.get(layer)
     if (kept) {

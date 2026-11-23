@@ -1,19 +1,18 @@
 // The object storage wrapper over memory storage, with a bucket in a Map: the
 // round trips come back whole, and the blobs live in the bucket
 import { beforeEach, describe, expect, it } from 'vitest'
-import type { Principal, VersionInfo } from '@dotvoid/y-quorum-client/protocol'
+import type { VersionInfo } from '@dotvoid/y-quorum-client/protocol'
 import {
-  memory, s3, type Actor, type Checkpoint, type LogEntry, type S3Bucket, type Storage
+  memory, s3, type ActorKeys, type Checkpoint, type LogEntry, type S3Bucket, type Storage
 } from '../lib'
 
-const alice: Principal = { kind: 'person', id: 'alice', name: 'Alice' }
-const actor: Actor = { principal: alice }
+const actor: ActorKeys = { by: 'person:alice' }
 const meta = { type: 'example/article', incarnation: 'i-1', createdAt: 1 }
 const bytes = (...values: number[]) => new Uint8Array(values)
 const entry = (seq: number): LogEntry =>
   ({ seq, at: seq, layer: 'content', actor, update: bytes(seq) })
 const version = (id: string, seq: number): VersionInfo =>
-  ({ id, seq, at: seq, by: { kind: 'person', id: 'alice', name: 'Alice' }, kind: 'saved' })
+  ({ id, seq, at: seq, by: 'person:alice', kind: 'saved' })
 
 let objects: Map<string, Uint8Array>
 let inner: Storage
@@ -45,7 +44,6 @@ describe('s3 storage', () => {
     const checkpoint: Checkpoint = {
       states: { content: bytes(1, 1), comments: bytes(2, 2) },
       attributions: { content: large, comments: bytes(7) },
-      people: { alice: { kind: 'person', id: 'alice', name: 'Alice' } },
       reviewed: bytes(4)
     }
     await storage.create('news', 'a/b', meta, checkpoint)

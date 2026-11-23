@@ -1,10 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from '@y/y'
 import { LiveAttributionsRenderer, attributionsOf, emptyAttributions } from '../lib/model'
-import type { Person } from '../lib/protocol'
-
-const alice: Person = { kind: 'person', id: 'alice', name: 'Alice' }
-const copy: Person = { kind: 'agent', id: 'copy', name: 'Copy editor' }
+const alice = 'person:alice'
+const copy = 'agent:copy'
 
 // A change made to a document, with what its transaction inserted and deleted
 function change(doc: Y.Doc, edit: () => void) {

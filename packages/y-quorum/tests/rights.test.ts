@@ -96,7 +96,7 @@ describe('rights', () => {
     await start()
     const record = await server.appendRecord('news', 'm-1',
       { principal: checker, onBehalfOf: people.alice }, 'memo.checked', { ok: true })
-    expect(record).toMatchObject({ kind: 'memo.checked', onBehalfOf: people.alice })
+    expect(record).toMatchObject({ kind: 'memo.checked', onBehalfOf: 'person:alice' })
     expect(asked.some((context) => context.actor.onBehalfOf?.id === 'alice')).toBe(true)
   })
 

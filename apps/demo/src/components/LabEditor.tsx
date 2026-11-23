@@ -173,8 +173,8 @@ const WhoWrote = ({ handle }: { handle: DocumentHandle }) => {
   const [people, setPeople] = useState(() => ({ ...handle.people }))
   useEffect(() => {
     const update = () => setPeople({ ...handle.people })
-    handle.on('attributions', update)
-    return () => handle.off('attributions', update)
+    handle.on('people', update)
+    return () => handle.off('people', update)
   }, [handle])
   // In the order they first wrote: people are only ever added, so colours stay
   const keys = Object.keys(people)
@@ -210,8 +210,8 @@ const AgentStatus = ({ handle, onUndo }: { handle: DocumentHandle, onUndo: () =>
   useEffect(() => {
     const update = () => setWriters(Object.entries(handle.people).filter(([, who]) => who.kind === 'agent').map(([key]) => key))
     update()
-    handle.on('attributions', update)
-    return () => handle.off('attributions', update)
+    handle.on('people', update)
+    return () => handle.off('people', update)
   }, [handle])
 
   return (

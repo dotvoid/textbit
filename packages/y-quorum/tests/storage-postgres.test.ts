@@ -12,11 +12,11 @@ import type { DocumentRecord, Principal, VersionInfo } from '@dotvoid/y-quorum-c
 import { createTextbitEditor } from '@dotvoid/textbit/headless'
 import {
   createServer, postgres, StaleLease,
-  type Actor, type HistoryEntry, type LogEntry, type QuorumServer, type ServerType, type Storage
+  type ActorKeys, type HistoryEntry, type LogEntry, type QuorumServer, type ServerType, type Storage
 } from '../lib'
 
 const alice: Principal = { kind: 'person', id: 'alice', name: 'Alice' }
-const actor: Actor = { principal: alice }
+const actor: ActorKeys = { by: 'person:alice' }
 const meta = { type: 'example/article', incarnation: 'i-1', createdAt: 1_700_000_000_000 }
 const bytes = (...values: number[]) => new Uint8Array(values)
 const entry = (seq: number, layer: LogEntry['layer'] = 'content'): LogEntry =>
@@ -27,7 +27,7 @@ const historyEntry = (seq: number, to: number, payload?: Uint8Array): HistoryEnt
   payloadHash: `p${seq}`, prevHash: `h${seq - 1}`, hash: `h${seq}`
 })
 const version = (id: string, seq: number): VersionInfo =>
-  ({ id, seq, at: seq, by: { kind: 'person', id: 'alice', name: 'Alice' }, kind: 'saved' })
+  ({ id, seq, at: seq, by: 'person:alice', kind: 'saved' })
 const node = (id: string) => ({ id, address: `ws://${id}:1234` })
 const lease = (holder: string) => storage.lease!('news', 'a', node(holder), 60_000)
 
@@ -49,7 +49,6 @@ describe('postgres storage', () => {
     await storage.create('news', 'a', meta, {
       states: { content: bytes(1), comments: bytes(2) },
       attributions: { content: bytes(3) },
-      people: { alice: { kind: 'person', id: 'alice', name: 'Alice' } },
       reviewed: bytes(4)
     })
     const loaded = await storage.load('news', 'a')
@@ -59,8 +58,7 @@ describe('postgres storage', () => {
         seq: 0,
         states: { content: bytes(1), comments: bytes(2) },
         attributions: { content: bytes(3) },
-        people: { alice: { kind: 'person', id: 'alice', name: 'Alice' } },
-        reviewed: bytes(4)
+          reviewed: bytes(4)
       },
       entries: [],
       records: [],
@@ -97,10 +95,9 @@ describe('postgres storage', () => {
 
   it('keeps records, with and without whom they were for', async () => {
     await storage.create('news', 'a', meta, { states: { content: bytes(1) } })
-    const agent: Principal = { kind: 'agent', id: 'copy', name: 'Copy' }
     const records: DocumentRecord[] = [
-      { seq: 1, kind: 'status.changed', at: 5, actor: alice, data: { to: 'done' } },
-      { seq: 2, kind: 'note', at: 6, actor: agent, onBehalfOf: alice, data: 'plain' }
+      { seq: 1, kind: 'status.changed', at: 5, actor: 'person:alice', data: { to: 'done' } },
+      { seq: 2, kind: 'note', at: 6, actor: 'agent:copy', onBehalfOf: 'person:alice', data: 'plain' }
     ]
     for (const record of records) {
       await storage.appendRecord('news', 'a', record)
@@ -169,14 +166,14 @@ describe('postgres storage', () => {
     await storage.delete('news', 'a')
     await storage.appendHistory('news', 'a', [historyEntry(1, 1)])
     await storage.addVersion('news', 'a', version('v', 1), bytes(2))
-    await storage.appendRecord('news', 'a', { seq: 1, kind: 'k', at: 0, actor: alice, data: {} })
+    await storage.appendRecord('news', 'a', { seq: 1, kind: 'k', at: 0, actor: 'person:alice', data: {} })
     expect(await storage.claimClient('news', 'a', 7, 'alice')).toBe(false)
-    await storage.addPeople!('news', 'a', { 'person:alice': alice })
+    await storage.addPeople('news', 'a', { 'person:alice': alice })
     await storage.create('news', 'a', meta, { states: { content: bytes(1) } })
     const made = await storage.load('news', 'a')
     expect(made).toMatchObject({ records: [], versions: [] })
     expect(made?.historyHead).toBeUndefined()
-    expect(await storage.people!('news', 'a')).toEqual({})
+    expect(await storage.people('news', 'a')).toEqual({})
   })
 
   it('lets a released lease be taken at once, with a higher epoch', async () => {
@@ -204,7 +201,7 @@ describe('postgres storage', () => {
     const old = await lease('n1')
     await storage.releaseLease!('news', 'a', 'n1')
     const taken = await lease('n2')
-    const record = { seq: 1, kind: 'note', at: 1, actor: alice, data: null }
+    const record = { seq: 1, kind: 'note', at: 1, actor: 'person:alice', data: null }
     const writes = (epoch: number) => [
       () => storage.appendHistory('news', 'a', [historyEntry(1, 0)], epoch),
       () => storage.addVersion('news', 'a', version('v', 0), bytes(7), epoch),
@@ -230,7 +227,7 @@ describe('postgres storage', () => {
       const states = { content: bytes(1), comments: bytes(2) }
       await storage.create(namespace, id, meta, { states })
       await storage.append(namespace, id, [entry(1)])
-      const record = { seq: 1, kind: 'k', at: 1, actor: alice, data: null }
+      const record = { seq: 1, kind: 'k', at: 1, actor: 'person:alice', data: null }
       await storage.appendRecord(namespace, id, record)
       await storage.addVersion(namespace, id, version('v1', 1), bytes(1))
       await storage.appendHistory(namespace, id, [historyEntry(1, 1)])
