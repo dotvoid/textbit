@@ -277,7 +277,11 @@ export interface ServerOptions {
    * namespaces they may enter and the roles `authorize` gives them.
    */
   rpc?: Record<string, (args: unknown, context: { principal: Principal, auth: Authenticated, server: ScopedServer }) => unknown>
-  /** Called when a client saves: the content at a log position the client named */
+  /**
+   * Called when a client saves: the content at a log position the client
+   * named. Runs outside the document's queue; the client's `save()` resolves
+   * once it has, and rejects when it throws.
+   */
   onSave?(event: {
     namespace: string
     id: string
