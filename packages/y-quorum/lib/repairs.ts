@@ -5,18 +5,20 @@
 // into a shape neither made, which no single write shows: so the owner, and
 // only the owner, repairs afterwards. Text fields by textbit's rules (the same
 // ones an editor applies to its own changes), plain fields back to their last
-// valid value, list items with a key an earlier one has removed.
+// valid value, list items with a key an earlier one has a key of their own.
+// Only what the noted writes broke is repaired: a problem that was there
+// before, such as a value written before its field changed kind, is left.
 //
 // An agent's or code's write is checked first instead, on the shadow copy, and
 // refused when it adds a problem: they can be told and try again.
 import * as Y from '@y/y'
-import * as delta from 'lib0/delta'
 import {
   fieldToValue, repairField, validate, type TBPluginDefinition
 } from '@dotvoid/textbit/headless'
 import type { Principal } from '@dotvoid/y-quorum-client/protocol'
 import {
   fieldIssues,
+  itemsOf,
   projection,
   resolvePath,
   writeField,
@@ -97,6 +99,10 @@ export class Repairs {
   readonly text = new Map<string, Path>()
   /** Plain fields a person's write broke, with what they held before it */
   readonly previous = new Map<string, unknown>()
+  /** List items a write gave a key another item has, or took the key of, by their ids */
+  readonly items = new Set<string>()
+  /** The keys list items had before a write changed them, by the items' ids */
+  readonly keys = new Map<string, string>()
   /** Whether a write left list keys or fields to put right */
   plain = false
 
@@ -119,21 +125,73 @@ export class Repairs {
       }
       this.plain = true
       const key = keyOf(issue.path)
-      if (issue.code !== 'key' && !this.previous.has(key)) {
+      if (issue.code === 'key') {
+        this.noteKeys(before, after, schema, issue)
+        continue
+      }
+      if (!this.previous.has(key)) {
         const dotted = issue.path.join('.')
         this.previous.set(key, projection(before, schema, [dotted])[dotted])
       }
     }
   }
 
+  // The items of a list with a key problem, and the keys the write changed
+  private noteKeys(before: Y.Node, after: Y.Node, schema: ObjectField, issue: FieldIssue) {
+    const list = issue.item?.parent
+    const field = resolvePath(after, schema, issue.path.slice(0, -1))?.field
+    if (!issue.item || !(list instanceof Y.Node) || field?.kind !== 'list') {
+      return
+    }
+    this.items.add(idOf(issue.item))
+    for (const item of itemsOf(list, field)) {
+      const id = idOf(item)
+      const was = counterpart(item, before.doc!)?.getAttr(field.key)
+      if (typeof was === 'string' && was && was !== item.getAttr(field.key) && !this.keys.has(id)) {
+        this.keys.set(id, was)
+      }
+    }
+  }
+
   /** Takes what was noted, leaving nothing */
-  take(): { text: Path[], previous: Map<string, unknown> } {
-    const taken = { text: [...this.text.values()], previous: new Map(this.previous) }
+  take(): RepairWork {
+    const taken = {
+      text: [...this.text.values()],
+      previous: new Map(this.previous),
+      items: new Set(this.items),
+      keys: new Map(this.keys)
+    }
     this.text.clear()
     this.previous.clear()
+    this.items.clear()
+    this.keys.clear()
     this.plain = false
     return taken
   }
+}
+
+/** What the owner repairs, as noted from people's writes */
+export interface RepairWork {
+  text: Path[]
+  previous: Map<string, unknown>
+  items: Set<string>
+  keys: Map<string, string>
+}
+
+// A node by its Y.js id, which every copy of the document shares
+function idOf(node: Y.Node): string {
+  const { type } = Y.createRelativePositionFromTypeIndex(node, node.length)
+  return type ? `${type.client}:${type.clock}` : ''
+}
+
+// The same node in another copy of the document, if it was there
+function counterpart(node: Y.Node, doc: Y.Doc): Y.Node | undefined {
+  const position = Y.createRelativePositionFromTypeIndex(node, node.length)
+  if (!position.type) {
+    return undefined
+  }
+  const found = Y.createAbsolutePositionFromRelativePosition(position, doc)?.type
+  return found instanceof Y.Node ? found : undefined
 }
 
 /**
@@ -143,7 +201,7 @@ export class Repairs {
 export function repair(
   root: Y.Node,
   schema: ObjectField,
-  work: { text: Path[], previous: Map<string, unknown> },
+  work: RepairWork,
   plugins: PluginSets | undefined,
   origin: object
 ): void {
@@ -151,12 +209,13 @@ export function repair(
   doc.transact(() => {
     for (const issue of fieldIssues(root, schema)) {
       if (issue.code === 'key') {
-        // The later of two items with one key goes; so does one without a key
-        const list = issue.item?.parent
-        const index = list && issue.item ? indexIn(list, issue.item) : -1
-        if (list && index >= 0) {
-          list.applyDelta(delta.create().retain(index).delete(1).done())
+        if (issue.item && work.items.has(idOf(issue.item))) {
+          repairKey(root, schema, issue, issue.item, work.keys)
         }
+        continue
+      }
+      // Only what a write broke: a problem older than the writes is left as it is
+      if (!work.previous.has(keyOf(issue.path))) {
         continue
       }
       const parentPath = issue.path.slice(0, -1)
@@ -180,6 +239,48 @@ export function repair(
   }
 }
 
+/**
+ * Two items with one key, or one without: nothing is deleted. An item whose
+ * key a write changed gets the one it had back, when no other item has it;
+ * otherwise the later item gets a key of its own.
+ */
+function repairKey(root: Y.Node, schema: ObjectField, issue: FieldIssue, later: Y.Node, keys: Map<string, string>) {
+  const list = later.parent
+  const field = resolvePath(root, schema, issue.path.slice(0, -1))?.field
+  if (!(list instanceof Y.Node) || field?.kind !== 'list') {
+    return
+  }
+  const items = itemsOf(list, field)
+  const keyOfItem = (item: Y.Node) => item.getAttr(field.key)
+  const key = keyOfItem(later)
+  const taken = (candidate: string, except?: Y.Node) =>
+    items.some((item) => item !== except && keyOfItem(item) === candidate)
+  if (typeof key === 'string' && key && !taken(key, later)) {
+    return // put right already, by an earlier repair
+  }
+  const clashing = typeof key === 'string' && key
+    ? items.filter((item) => item !== later && keyOfItem(item) === key)
+    : []
+  for (const item of [...clashing, later]) {
+    const was = keys.get(idOf(item))
+    if (was !== undefined && !taken(was, item)) {
+      item.setAttr(field.key, was)
+      return
+    }
+  }
+  later.setAttr(field.key, freshKey(typeof key === 'string' && key ? key : 'item', (candidate) => taken(candidate)))
+}
+
+// A key no item has: the one given, numbered
+function freshKey(base: string, taken: (key: string) => boolean): string {
+  for (let n = 2; ; n++) {
+    const candidate = `${base}-${n}`
+    if (!taken(candidate)) {
+      return candidate
+    }
+  }
+}
+
 // Whether what a field held before a write can be written back: a value not
 // given is, for a plain value, which is then removed
 function fits(field: Field, value: unknown): boolean {
@@ -198,13 +299,4 @@ function emptyOf(field: Field): unknown {
     return []
   }
   return field.kind === 'object' ? {} : undefined
-}
-
-function indexIn(parent: Y.Node, child: Y.Node): number {
-  for (let i = 0; i < parent.length; i++) {
-    if (parent.get(i) === child) {
-      return i
-    }
-  }
-  return -1
 }

@@ -540,6 +540,15 @@ export class DocumentOwner {
     }
   }
 
+  // Whether an actor may write a layer at all, whatever the change
+  private mayWriteLayer(actor: Actor, roles: string[], layer: Layer): boolean {
+    const capabilities = this.capabilitiesFor(actor, roles)
+    if (layer === 'content') {
+      return capabilities.write
+    }
+    return ((layer === 'comments' ? capabilities.comments : capabilities.suggestions) ?? 'none') !== 'none'
+  }
+
   /**
    * Changes the document from this process, as an actor, through the same
    * rules. Records given with it are judged by what the actor may do before
@@ -669,7 +678,13 @@ export class DocumentOwner {
     // A client that reopens sends what the server may lack, and Y.js always
     // includes every deletion it knows of: nothing new is a change to nobody
     if (!changed?.size) {
-      return { layer: null }
+      if (fresh.isEmpty()) {
+        return { layer: null }
+      }
+      // New items nobody sees, such as typing into a block someone deleted
+      // meanwhile: stored all the same, by whoever may write the layer, or
+      // the server would wait for them for good when the writer next saves
+      return this.mayWriteLayer(actor, roles, layer) ? { layer, claims } : refuse(`Not allowed to change the ${layer}`)
     }
     // 3. Only the layer's own root, judged by the layer's rules: comments by
     //    who wrote what, the content by the policy on the paths it changes
