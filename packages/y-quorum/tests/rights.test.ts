@@ -157,7 +157,7 @@ describe('serving', () => {
     const kept = host({
       load: async () => undefined,
       store: async (_namespace, _id, document) => void stored.push(document.content)
-    })
+    }, { cache: memory() })
     await start({ storage: kept, settleAfter: 20 })
     const alice = await enter('alice')
     const a = await alice.open(1, 'news', 'm-1')

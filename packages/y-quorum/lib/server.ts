@@ -28,6 +28,7 @@ import {
 } from '@dotvoid/y-quorum-client/model'
 import { DocumentOwner, type Opening, type Peer } from './document'
 import type { Actor, Authenticated, ErrorContext, Lease, QuorumServer, ServerOptions, ServerType, StoredDocument } from './types'
+import { reportError } from './errors'
 import type { HostStore } from './storage/host'
 import { toJSONLine } from './history'
 import { nodeToken, openRelay, readNodeToken, type Relay } from './cluster'
@@ -215,6 +216,8 @@ export function createServer(options: ServerOptions): QuorumServer {
   function unloadOwner(key: string, owner: DocumentOwner): Promise<void> {
     const done = owner.unload().then(() => letGo(owner), (error: unknown) => {
       report(error, { during: 'unload', namespace: owner.namespace, id: owner.id })
+      // What the storage holds stays; the document is let go all the same
+      letGo(owner)
     })
     unloads.set(key, done)
     void done.then(() => {
@@ -751,11 +754,18 @@ export function createServer(options: ServerOptions): QuorumServer {
 
   // ---- The server ---------------------------------------------------------
 
+  let closing = false
+
   function attach(httpServer: HttpServer, { path }: { path?: string } = {}) {
     sockets ??= new WebSocketServer({ noServer: true, maxPayload: limits.frame })
     httpServer.on('upgrade', (request, socket, head) => {
       // With a path, upgrades elsewhere are left to the server's other listeners
       if (path !== undefined && new URL(request.url ?? '/', 'http://localhost').pathname !== path) {
+        return
+      }
+      // Shutting down: no one new comes in while documents are stored
+      if (closing) {
+        socket.destroy()
         return
       }
       sockets!.handleUpgrade(request, socket, head, (ws) => {
@@ -773,10 +783,15 @@ export function createServer(options: ServerOptions): QuorumServer {
 
   const server: QuorumServer = {
     attach,
-    listen: (port) => new Promise((resolve) => {
+    listen: (port) => new Promise((resolve, reject) => {
       http = createHttpServer((_request, response) => response.writeHead(404).end())
       attach(http)
-      http.listen(port, () => resolve(http!))
+      // A port in use, say
+      http.once('error', reject)
+      http.listen(port, () => {
+        http!.off('error', reject)
+        resolve(http!)
+      })
     }),
     create: (namespace, id, type, initial, actor) => create(namespace, id, type, initial, [], actor),
     transact: async (namespace, id, actor, change) => {
@@ -875,6 +890,7 @@ export function createServer(options: ServerOptions): QuorumServer {
       await options.storage.delete(namespace, id)
     },
     close: async () => {
+      closing = true
       clearInterval(keepalive)
       for (const link of nodeLinks.values()) {
         void link.then((open) => open.close(), () => undefined)
@@ -886,14 +902,17 @@ export function createServer(options: ServerOptions): QuorumServer {
       for (const connection of connections) {
         connection.socket.close()
       }
+      // Each document stored as best it can be: one failing stops none of the others
       for (const pending of owners.values()) {
         const owner = await pending.catch(() => undefined)
         if (owner) {
-          await owner.unload()
+          await owner.unload().catch((error: unknown) =>
+            report(error, { during: 'unload', namespace: owner.namespace, id: owner.id }))
           letGo(owner)
         }
       }
       owners.clear()
+      await Promise.allSettled([...unloads.values()])
       await new Promise<void>((resolve) => (sockets ? sockets.close(() => resolve()) : resolve()))
       await new Promise<void>((resolve) => (http ? http.close(() => resolve()) : resolve()))
       await options.storage.close?.()
@@ -903,16 +922,3 @@ export function createServer(options: ServerOptions): QuorumServer {
 }
 
 export type { Principal }
-
-/** An error the server goes on after, to the host's `onError` */
-export function reportError(options: Pick<ServerOptions, 'onError'>, error: unknown, context: ErrorContext): void {
-  try {
-    if (options.onError) {
-      options.onError(error, context)
-    } else {
-      console.error(`y-quorum: ${context.during} failed${context.id ? ` for ${context.namespace}/${context.id}` : ''}`, error)
-    }
-  } catch {
-    // The host's handler failing is not the server's to report
-  }
-}

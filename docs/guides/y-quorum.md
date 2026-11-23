@@ -580,10 +580,11 @@ const withBlobs = s3(postgres(pool), bucket, { prefix: 'documents' })
 ### Hosts that store JSON
 
 A host that keeps documents as JSON in its own database uses `host`. Y.js state, the log and
-the rest are kept in `cache`; a document the cache lacks is made from the host's JSON (its
-content, and its comments for a type with them). The JSON goes back to the host a while after
-each change to the content or the comments (`settleAfter`, 2 seconds by default) while the
-document is open, and when it is unloaded.
+the rest are kept in `cache`, which must be given; a document the cache lacks is made from the
+host's JSON (its content, and its comments for a type with them). The JSON goes back to the
+host a while after each change to the content or the comments (`settleAfter`, 2 seconds by
+default) while the document is open, and when it is unloaded. A store that fails is reported
+to `onError` and given the document again, waiting longer each time, up to a minute.
 
 ```ts
 import { host, sqlite } from '@dotvoid/y-quorum'
@@ -594,8 +595,12 @@ const storage = host({
 }, { cache: sqlite('cache.sqlite') })
 ```
 
-With `memory()` as the cache, the default, every restart seeds documents from the JSON again,
-with a new incarnation: clients drop the copies they hold and start again from the server.
+**When a change is stored.** A client's change is acknowledged, and `saved` fires, once it is
+in the log of the server's storage: with `host`, in the cache. So the cache decides what
+survives a crash. Use `sqlite(path)` on one node and `postgres` on several. Choose `memory()`
+only knowingly: a crash or deploy before the JSON reaches the host then loses changes people
+saw saved, and every restart seeds documents from the JSON again, with a new incarnation, so
+clients drop the copies they hold. The host's JSON follows the log, a `settleAfter` behind.
 
 > **Not yet:** changes made to the JSON outside the server are not merged into a live
 > document; a document is seeded from the host only when the cache lacks it.
