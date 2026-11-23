@@ -82,3 +82,5 @@ Each fix is listed here as it is merged, with its commit.
 - S3, S7: `transact` returns a result, refuses what `authorize` turns away, takes `records`
   (judged before, stored in one append) and `ifSeq`; `read` gives `seq` and `incarnation`;
   `rpc` handlers get `server.as(auth)`.
+- S4, S5, S6: key repairs never delete; only what writes broke is repaired; unseen new items
+  from writers are stored. A type `version` with a `migrate` hook is an addition, for 3.x.

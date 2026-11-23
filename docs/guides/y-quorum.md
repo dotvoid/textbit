@@ -303,7 +303,8 @@ Each document is held by one owner, which handles its writes one at a time, in o
   and passed on to everyone with the document open; for a type with history, who wrote them is
   sent first, so views can name the author as the change arrives.
 - **An update that changes nothing,** such as the deletions a reopening client sends again, is
-  acknowledged and not stored.
+  acknowledged and not stored. One with new items nobody sees, such as typing into a block
+  someone deleted meanwhile, is stored, from whoever may write.
 
 Reason codes are fixed strings in a fixed place, never message text: `not-allowed`,
 `not-found`, `gone`, `over-limit`, `invalid`, `conflict`, `client-id-taken`, `unavailable`,
@@ -337,8 +338,13 @@ same thing at once would duplicate or delete it.
 - **Plain values** of the wrong kind, such as a `oneOf` value the type does not list, go back to
   what they were before the write. A field that is not what the type says is written back from
   what it held.
-- **List items** with a key an earlier item has are removed, the first by position staying; so
-  is an item without its key.
+- **List items** keep a key of their own, and nothing is deleted for it. An item a write gave
+  another item's key, or took the key from, gets the key it had back. Two items added with
+  one key at once keep both, the later as `check-2`, say. So does an item added without a key.
+
+Only what the writes broke is repaired. A problem that was there before, such as a value
+written before its field changed kind, is left as it is: change stored values on purpose,
+with `transact`, when a type changes.
 
 A repair is one change of the server's own, by `REPAIRER` (`service:y-quorum`), sent to
 everyone like any other and in the history as its own entry, kind `repair`. It holds only what

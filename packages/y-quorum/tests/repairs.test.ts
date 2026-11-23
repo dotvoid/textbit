@@ -8,7 +8,7 @@ import { createTextbitEditor, fieldToValue, sharedOf } from '@dotvoid/textbit/he
 import { OrderedList, Text, UnorderedList } from '@dotvoid/textbit-plugins/definitions'
 import { ToClient, type Principal } from '@dotvoid/y-quorum-client/protocol'
 import {
-  addItem, defineType, id, itemsOf, list, object, oneOf, text, type ListField
+  addItem, defineType, id, itemsOf, list, object, oneOf, string, text, type ListField
 } from '@dotvoid/y-quorum-client/model'
 import {
   createServer, memory, REPAIRER, type QuorumServer, type ServerType, type Storage
@@ -148,7 +148,7 @@ describe('repairs', () => {
     expect(Node.string(fieldToValue(bodyOf(alice.doc))[1])).toBe('FirstSecond')
   })
 
-  it('removes the later of two list items with one key, and puts a wrong value back', async () => {
+  it('keeps both of two list items with one key, the later with a key of its own', async () => {
     await start([p('a', 'One')])
     const alice = await open('alice')
     const bob = await open('bob')
@@ -165,9 +165,26 @@ describe('repairs', () => {
     })
     await expect.poll(async () => (await storage.log('news', 'p-1')).length).toBe(3)
     await received(alice, 2)
-    expect(itemsOf(tasks(alice.doc))).toHaveLength(1)
+    expect(itemsOf(tasks(alice.doc)).map((item) => [item.getAttr('id'), item.getAttr('done')]))
+      .toEqual([['check', 'no'], ['check-2', 'yes']])
     expect(alice.doc.get('content').getAttr('status')).toBe('draft')
-    expect(itemsOf(tasks(alice.doc))[0].getAttr('done')).toBe('no')
+  })
+
+  it('gives an item renamed to another item’s key its own back, deleting nothing', async () => {
+    await start([p('a', 'One')])
+    const tasks = plan.content.fields.tasks as ListField
+    await server.transact('news', 'p-1', importer, (content) => {
+      addItem(content.getAttr('tasks') as Y.Node, tasks, { id: 'a', title: [p('ta', 'First')] }, 'm')
+      addItem(content.getAttr('tasks') as Y.Node, tasks, { id: 'b', title: [p('tb', 'Second')] }, 'n')
+    })
+    const alice = await open('alice')
+    const list = () => alice.doc.get('content').getAttr('tasks') as Y.Node
+    alice.client.change(1, alice.doc, 1, () => itemsOf(list())[0].setAttr('id', 'b'))
+    await expect.poll(async () => (await storage.log('news', 'p-1')).length).toBe(3)
+    await received(alice, 1)
+    const titles = itemsOf(list()).map((item) =>
+      [item.getAttr('id'), fieldToValue(item.getAttr('title') as Y.Node)[0]?.children])
+    expect(titles).toEqual([['a', [{ text: 'First' }]], ['b', [{ text: 'Second' }]]])
   })
 
   it('leaves a document that is right alone', async () => {
@@ -179,6 +196,50 @@ describe('repairs', () => {
     await new Promise((resolve) => setTimeout(resolve, 60))
     const log = await storage.log('news', 'p-1')
     expect(log.map((entry) => entry.actor.principal.id)).toEqual(['alice'])
+  })
+})
+
+describe('typing into a block someone deleted meanwhile', () => {
+  it('is stored, though nobody sees it, so the writer and the server agree on what it has', async () => {
+    await start([p('a', 'One'), p('b', 'Two')])
+    const alice = await open('alice')
+    const bob = await open('bob')
+    edit(bob, 1, (editor) => Transforms.removeNodes(editor, { at: [0] }))
+    await bob.client.next(ToClient.ACK)
+    // Alice has not seen it yet, and types into the block
+    edit(alice, 1, (editor) => Transforms.insertText(editor, ' more', { at: { path: [0, 0], offset: 3 } }))
+    await alice.client.next(ToClient.ACK)
+    const log = await storage.log('news', 'p-1')
+    expect(log.map((entry) => entry.actor.principal.id)).toEqual(['bob', 'alice'])
+  })
+})
+
+describe('a type changed under stored documents', () => {
+  it('leaves a value from before its field changed kind as it is, on an unrelated edit', async () => {
+    const kept = memory()
+    const loose: ServerType = defineType('example/plan', {
+      content: object({ body: text(), status: string() })
+    })
+    const before = createServer({ types: [loose], storage: kept, authenticate: () => null })
+    await before.create('news', 'p-1', 'example/plan', { body: [p('a', 'One')], status: 'archived' })
+    await before.close()
+
+    // Now the status is one of two, and a stored value is neither
+    storage = kept
+    server = createServer({
+      types: [defineType('example/plan', { content: object({ body: text(), status: oneOf(['draft', 'ready']) }) })],
+      storage: kept,
+      authenticate: (token) => (people[token] ? { principal: people[token], namespaces: ['news'] } : null),
+      plugins,
+      repairAfter: 10
+    })
+    port = ((await server.listen(0)).address() as AddressInfo).port
+    const alice = await open('alice')
+    edit(alice, 1, (editor) => Transforms.insertText(editor, ' more', { at: { path: [0, 0], offset: 3 } }))
+    await alice.client.next(ToClient.ACK)
+    await new Promise((resolve) => setTimeout(resolve, 80))
+    expect((await server.read('news', 'p-1'))?.json.status).toBe('archived')
+    expect((await storage.log('news', 'p-1')).map((entry) => entry.actor.principal.id)).toEqual(['alice'])
   })
 })
 
