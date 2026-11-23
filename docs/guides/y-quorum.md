@@ -609,9 +609,13 @@ const withBlobs = s3(postgres(pool), bucket, { prefix: 'documents' })
 - **`memory()`:** for tests and trying things out; gone when the process ends.
 - **`sqlite(file)`:** one file, through Node's built-in `node:sqlite` (Node 22.13 or later).
   The default for one process; no other software needed.
-- **`postgres(client, { schema })`:** node-postgres's `Pool` or PGlite, or anything with the
-  same `query(text, params)`. Tables are made in `schema` (`y_quorum` by default) on first use.
-  You own the client: the adapter never closes it, so several servers may share one.
+- **`postgres(client, { schema, createTables })`:** node-postgres's `Pool` or PGlite, or
+  anything with the same `query(text, params)`. Tables are made in `schema` (`y_quorum` by
+  default) on first use. You own the client: the adapter never closes it, so several servers
+  may share one. The tables carry a schema version, `POSTGRES_SCHEMA_VERSION`, and the adapter
+  refuses tables of another. Where the application's role may not create tables, pass
+  `createTables: false` and run the statements of `postgresSchema({ schema })` in your own
+  migrations; the adapter then only checks the version.
 - **`s3(inner, bucket, { prefix, inline })`:** keeps the large blobs (checkpoint states, version
   states, attribution maps from `inline` bytes, 16 KiB by default) in object storage, and
   everything else in `inner`. `bucket` is three functions, `put`, `get` and `delete` by prefix;

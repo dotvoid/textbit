@@ -16,6 +16,74 @@ export interface PostgresClient {
 export interface PostgresOptions {
   /** The schema the tables live in, created when missing. Default: `y_quorum`. */
   schema?: string
+  /**
+   * Whether the adapter creates its schema and tables on first use. Default:
+   * `true`. With `false`, run `postgresSchema()` in your own migrations, with
+   * a role that may; the adapter then only checks the schema version.
+   */
+  createTables?: boolean
+}
+
+/** The version of the tables this adapter reads and writes */
+export const POSTGRES_SCHEMA_VERSION = 1
+
+/**
+ * The statements that create the adapter's schema and tables, one by one, for
+ * running in your own migrations. Each may run again: nothing is created twice.
+ */
+export function postgresSchema(options: Pick<PostgresOptions, 'schema'> = {}): string[] {
+  const schema = quoted(options.schema)
+  const t = (table: string) => `${schema}.${table}`
+  return [
+    `CREATE SCHEMA IF NOT EXISTS ${schema}`,
+    `CREATE TABLE IF NOT EXISTS ${t('schema_version')} (version integer NOT NULL)`,
+    `INSERT INTO ${t('schema_version')} (version)
+      SELECT ${POSTGRES_SCHEMA_VERSION} WHERE NOT EXISTS (SELECT 1 FROM ${t('schema_version')})`,
+    `CREATE TABLE IF NOT EXISTS ${t('documents')} (
+      namespace text NOT NULL, id text NOT NULL,
+      type text NOT NULL, incarnation text NOT NULL, created_at bigint NOT NULL,
+      checkpoint_seq bigint NOT NULL,
+      PRIMARY KEY (namespace, id))`,
+    // A checkpoint by part: a layer's state, `attributions:<layer>` or `reviewed`
+    `CREATE TABLE IF NOT EXISTS ${t('checkpoint_parts')} (
+      namespace text NOT NULL, id text NOT NULL, part text NOT NULL, state bytea NOT NULL,
+      PRIMARY KEY (namespace, id, part))`,
+    `CREATE TABLE IF NOT EXISTS ${t('log')} (
+      namespace text NOT NULL, id text NOT NULL, seq bigint NOT NULL,
+      at bigint NOT NULL, layer text NOT NULL, actor jsonb NOT NULL, body bytea NOT NULL,
+      PRIMARY KEY (namespace, id, seq))`,
+    `CREATE TABLE IF NOT EXISTS ${t('records')} (
+      namespace text NOT NULL, id text NOT NULL, seq bigint NOT NULL,
+      kind text NOT NULL, at bigint NOT NULL, actor jsonb NOT NULL, on_behalf_of jsonb,
+      data jsonb NOT NULL,
+      PRIMARY KEY (namespace, id, seq))`,
+    // `position` keeps the order versions were added in, for versions at one seq
+    `CREATE TABLE IF NOT EXISTS ${t('versions')} (
+      namespace text NOT NULL, id text NOT NULL, version_id text NOT NULL,
+      position bigint GENERATED ALWAYS AS IDENTITY,
+      seq bigint NOT NULL, info jsonb NOT NULL, state bytea NOT NULL,
+      PRIMARY KEY (namespace, id, version_id))`,
+    `CREATE TABLE IF NOT EXISTS ${t('history')} (
+      namespace text NOT NULL, id text NOT NULL, seq bigint NOT NULL,
+      entry jsonb NOT NULL, payload bytea, hash text NOT NULL,
+      PRIMARY KEY (namespace, id, seq))`,
+    `CREATE TABLE IF NOT EXISTS ${t('people')} (
+      namespace text NOT NULL, id text NOT NULL, key text NOT NULL, person jsonb NOT NULL,
+      PRIMARY KEY (namespace, id, key))`,
+    `CREATE TABLE IF NOT EXISTS ${t('claims')} (
+      namespace text NOT NULL, id text NOT NULL, client bigint NOT NULL,
+      principal text NOT NULL,
+      PRIMARY KEY (namespace, id, client))`,
+    // `until` is in milliseconds by the database's clock, which every node shares
+    `CREATE TABLE IF NOT EXISTS ${t('leases')} (
+      namespace text NOT NULL, id text NOT NULL,
+      holder text NOT NULL, address text NOT NULL, epoch bigint NOT NULL, until bigint NOT NULL,
+      PRIMARY KEY (namespace, id))`
+  ]
+}
+
+function quoted(schema = 'y_quorum') {
+  return `"${schema.replaceAll('"', '""')}"`
 }
 
 type Row = Record<string, unknown>
@@ -23,12 +91,13 @@ type Param = string | number | Uint8Array | null
 
 /**
  * Storage in Postgres. The caller passes the client and owns it: the adapter
- * creates its tables on first use and never closes the client, so several
- * servers may share one. The namespace leads every key, so a namespace is
- * deleted in one statement per table, and tables can be partitioned by it.
+ * creates its tables on first use, unless told not to, and never closes the
+ * client, so several servers may share one. Tables of another schema version
+ * are refused. The namespace leads every key, so a namespace is deleted in one
+ * statement per table, and tables can be partitioned by it.
  */
 export function postgres(db: PostgresClient, options: PostgresOptions = {}): Storage {
-  const schema = `"${(options.schema ?? 'y_quorum').replaceAll('"', '""')}"`
+  const schema = quoted(options.schema)
   const t = (table: string) => `${schema}.${table}`
   // Leases are not deleted with a document: their epochs keep growing
   const tables = [
@@ -46,52 +115,24 @@ export function postgres(db: PostgresClient, options: PostgresOptions = {}): Sto
   }
 
   async function createTables() {
-    const statements = [
-      `CREATE SCHEMA IF NOT EXISTS ${schema}`,
-      `CREATE TABLE IF NOT EXISTS ${t('documents')} (
-        namespace text NOT NULL, id text NOT NULL,
-        type text NOT NULL, incarnation text NOT NULL, created_at bigint NOT NULL,
-        checkpoint_seq bigint NOT NULL,
-        PRIMARY KEY (namespace, id))`,
-      // A checkpoint by part: a layer's state, `attributions:<layer>` or `reviewed`
-      `CREATE TABLE IF NOT EXISTS ${t('checkpoint_parts')} (
-        namespace text NOT NULL, id text NOT NULL, part text NOT NULL, state bytea NOT NULL,
-        PRIMARY KEY (namespace, id, part))`,
-      `CREATE TABLE IF NOT EXISTS ${t('log')} (
-        namespace text NOT NULL, id text NOT NULL, seq bigint NOT NULL,
-        at bigint NOT NULL, layer text NOT NULL, actor jsonb NOT NULL, body bytea NOT NULL,
-        PRIMARY KEY (namespace, id, seq))`,
-      `CREATE TABLE IF NOT EXISTS ${t('records')} (
-        namespace text NOT NULL, id text NOT NULL, seq bigint NOT NULL,
-        kind text NOT NULL, at bigint NOT NULL, actor jsonb NOT NULL, on_behalf_of jsonb,
-        data jsonb NOT NULL,
-        PRIMARY KEY (namespace, id, seq))`,
-      // `position` keeps the order versions were added in, for versions at one seq
-      `CREATE TABLE IF NOT EXISTS ${t('versions')} (
-        namespace text NOT NULL, id text NOT NULL, version_id text NOT NULL,
-        position bigint GENERATED ALWAYS AS IDENTITY,
-        seq bigint NOT NULL, info jsonb NOT NULL, state bytea NOT NULL,
-        PRIMARY KEY (namespace, id, version_id))`,
-      `CREATE TABLE IF NOT EXISTS ${t('history')} (
-        namespace text NOT NULL, id text NOT NULL, seq bigint NOT NULL,
-        entry jsonb NOT NULL, payload bytea, hash text NOT NULL,
-        PRIMARY KEY (namespace, id, seq))`,
-      `CREATE TABLE IF NOT EXISTS ${t('people')} (
-        namespace text NOT NULL, id text NOT NULL, key text NOT NULL, person jsonb NOT NULL,
-        PRIMARY KEY (namespace, id, key))`,
-      `CREATE TABLE IF NOT EXISTS ${t('claims')} (
-        namespace text NOT NULL, id text NOT NULL, client bigint NOT NULL,
-        principal text NOT NULL,
-        PRIMARY KEY (namespace, id, client))`,
-      // `until` is in milliseconds by the database's clock, which every node shares
-      `CREATE TABLE IF NOT EXISTS ${t('leases')} (
-        namespace text NOT NULL, id text NOT NULL,
-        holder text NOT NULL, address text NOT NULL, epoch bigint NOT NULL, until bigint NOT NULL,
-        PRIMARY KEY (namespace, id))`
-    ]
-    // One by one: PGlite's `query` takes one statement at a time
-    for (const statement of statements) {
-      await db.query(statement)
+    if (options.createTables !== false) {
+      // One by one: PGlite's `query` takes one statement at a time
+      for (const statement of postgresSchema(options)) {
+        await db.query(statement)
+      }
+    }
+    let version: number | undefined
+    try {
+      const [row] = (await db.query(`SELECT version FROM ${t('schema_version')}`)).rows
+      version = row ? num(row.version) : undefined
+    } catch {
+      version = undefined
+    }
+    if (version !== POSTGRES_SCHEMA_VERSION) {
+      throw new Error(version === undefined
+        ? `y-quorum: no tables in ${schema}; run postgresSchema() or leave createTables on`
+        : `y-quorum: the tables in ${schema} are at schema version ${version}, ` +
+          `this adapter needs ${POSTGRES_SCHEMA_VERSION}`)
     }
   }
 
