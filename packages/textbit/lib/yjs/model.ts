@@ -122,8 +122,6 @@ export function toSlateElement(node: Y.Node, renderer?: TBRenderer): Element {
   for (const [key, value] of Object.entries(attrs)) {
     if (key.startsWith(PROPERTY)) {
       properties[key.slice(PROPERTY.length)] = value
-    } else if (key === 'properties' && isRecord(value)) {
-      Object.assign(properties, value) // written by textbit 2
     } else {
       element[key] = value
     }
@@ -302,46 +300,6 @@ export function seedField(field: Y.Node, value: Descendant[], origin?: unknown):
   } else {
     fill()
   }
-}
-
-/**
- * Brings a field written by textbit 2 along at once: each element's
- * properties, kept by 2.x in one `properties` attribute, each go to an
- * attribute of their own. A property already in its own attribute stays as it
- * is. Editors read either form, and move an element's properties when they
- * change one; this moves all of them, for a document loaded to be stored again.
- *
- * @returns Whether anything was moved
- */
-export function migrateField(field: Y.Node, origin?: unknown): boolean {
-  let moved = false
-  const migrate = () => {
-    const visit = (node: Y.Node) => {
-      const legacy = node.getAttr('properties')
-      if (isRecord(legacy)) {
-        for (const [name, value] of Object.entries(legacy)) {
-          if (value !== undefined && !node.hasAttr(PROPERTY + name)) {
-            node.setAttr(PROPERTY + name, value)
-          }
-        }
-        node.deleteAttr('properties')
-        moved = true
-      }
-      for (const op of node.toDelta().children) {
-        const insert = (op as { insert?: unknown }).insert
-        if (Array.isArray(insert)) {
-          insert.forEach((child) => child instanceof Y.Node && visit(child))
-        }
-      }
-    }
-    visit(field)
-  }
-  if (field.doc) {
-    field.doc.transact(migrate, origin)
-  } else {
-    migrate()
-  }
-  return moved
 }
 
 /** The blocks of an editor: Slate keeps an empty text at the top when there are none */

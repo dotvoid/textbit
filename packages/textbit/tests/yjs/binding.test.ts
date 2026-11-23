@@ -3,7 +3,7 @@ import * as Y from '@y/y'
 import { TEXTBIT_2_DOCUMENT } from './_textbit2'
 import { Editor, Node, Path, Text, Transforms } from 'slate'
 import { bindField } from '../../lib/yjs/binding'
-import { blocksOf, canonical, comparable, migrateField, seedField, fieldToValue as toSlateValue } from '../../lib/yjs/model'
+import { blocksOf, canonical, comparable, seedField, fieldToValue as toSlateValue } from '../../lib/yjs/model'
 import { hashNode } from '../../lib/utils/hashNode'
 import type { Element as SlateElement } from 'slate'
 import { makeEditor, Network, newId, random, sample } from './_helpers'
@@ -26,43 +26,6 @@ describe('the mapping', () => {
     Y.applyUpdate(doc, Uint8Array.from(Buffer.from(TEXTBIT_2_DOCUMENT, 'base64')))
     const field = doc.get('content')
     expect(canonical(toSlateValue(field))).toBe(canonical(sample))
-
-    // and it can be edited, a property moving to an attribute of its own
-    const editor = makeEditor()
-    const binding = bindField(editor, field)
-    Transforms.setNodes(editor, { properties: { role: 'heading-2' } } as Partial<SlateElement>, { at: [0] })
-    Transforms.insertText(editor, 'Small ', { at: { path: [0, 0], offset: 2 } })
-    expect(binding.check()).toBe(true)
-    expect((field.get(0) as Y.Node).getAttrs()).toMatchObject({ 'p:role': 'heading-2' })
-  })
-})
-
-describe('elements written by textbit 2, their properties in one attribute', () => {
-  function legacy() {
-    const doc = new Y.Doc()
-    const field = doc.get('content')
-    seedField(field, [{ id: 'img', type: 'core/image', class: 'void', children: [{ text: '' }] } as SlateElement])
-    const image = field.get(0) as Y.Node
-    image.setAttr('properties', { src: 'a.png', width: 640, height: 480 })
-    return { doc, field, image }
-  }
-
-  it('keep every property when one is changed', () => {
-    const { field, image } = legacy()
-    const editor = makeEditor()
-    bindField(editor, field)
-    Transforms.setNodes(editor, { properties: { src: 'a.png', width: 320, height: 480 } } as Partial<SlateElement>, { at: [0] })
-    expect(image.hasAttr('properties')).toBe(false)
-    expect(toSlateValue(field)[0]).toMatchObject({ properties: { src: 'a.png', width: 320, height: 480 } })
-  })
-
-  it('are moved at once by migrateField, one attribute each', () => {
-    const { field, image } = legacy()
-    image.setAttr('p:width', 800) // already moved: stays as it is
-    expect(migrateField(field)).toBe(true)
-    expect(image.getAttrs()).toMatchObject({ 'p:src': 'a.png', 'p:width': 800, 'p:height': 480 })
-    expect(image.hasAttr('properties')).toBe(false)
-    expect(migrateField(field)).toBe(false)
   })
 })
 

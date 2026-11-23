@@ -381,24 +381,22 @@ module.
 
 ### Documents stored by 2.x
 
-A document a 2.x app stored as Y.js 13 state loads into a Y.js 14 document as it is. Its field
-is the root type the 2.x app used, `content` in textbit's examples:
+A document a 2.x app stored as Y.js 13 state loads into a Y.js 14 document, but an editor is
+not bound to it as it is. Textbit 2 kept an element's properties in one `properties` attribute,
+where 3.0 keeps each in an attribute of its own, `p:` and its name, so that two people changing
+two properties at once both keep their change. Read the stored document as a value and start a
+new one from it:
 
 ```ts
+import * as Y from '@y/y'
+import { fieldToValue, seedField } from '@dotvoid/textbit/headless'
+
+const old = new Y.Doc()
+Y.applyUpdate(old, stored)
+const value = fieldToValue(old.get('content'))
+
 const ydoc = new Y.Doc()
-Y.applyUpdate(ydoc, stored)
-const field = ydoc.get('content')
-```
-
-An editor bound to it edits it as any other. Textbit 2 kept an element's properties in one
-attribute, where 3.0 keeps each in an attribute of its own. Editors read both. When one of an
-element's properties changes, all of them move to attributes of their own. `migrateField(field)`
-moves every element's at once, for a document you load to store again:
-
-```ts
-import { migrateField } from '@dotvoid/textbit/headless'
-
-migrateField(ydoc.get('content'))
+seedField(ydoc.get('content'), value)
 ```
 
 y-quorum keeps a document as a typed tree, with the text in a field such as `body`, so a 2.x

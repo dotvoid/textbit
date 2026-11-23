@@ -9,8 +9,9 @@ and everything whose shape would change later, lands before 3.0. Pure additions 
 
 ## Decided
 
-- **The 2.x break stays clean.** No `fromV2Plugin`, deprecated aliases or codemod. T1 is
-  fixed, and `migrateField()` brings stored 2.x elements along.
+- **The 2.x break stays clean.** No `fromV2Plugin`, deprecated aliases or codemod. No
+  2.x documents in production, so T1 is answered by dropping the old form: a 2.x document
+  comes in as a value, read with `fieldToValue` and seeded anew.
 - **`host()` needs its cache given.** `sqlite(path)` for one node, `postgres` for several,
   `memory()` only when chosen. Storing the host's JSON is retried and its failures reported.
   `close()` goes on past a document that fails.
@@ -72,7 +73,8 @@ Also before 3.0:
 
 Each fix is listed here as it is merged, with its commit.
 
-- T1: a 2.x element's properties all move when one changes; `migrateField()`.
+- T1: dropped rather than fixed. Editors no longer read or move 2.x's `properties` attribute,
+  and `migrateField()` is gone; 2.x documents come in as values.
 - S1, C1, C2: an `authenticate` that throws is tried again; a refused token after the welcome
   asks for a new one, keeping everything; one person per client; `setToken` keeps a function;
   `onError`.
