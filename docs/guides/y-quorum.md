@@ -448,8 +448,9 @@ An entry has `doc`, `seq`, the log positions it folds (`from`, `to`), `layer`, `
 ### Signing
 
 A hash chain shows that nothing was changed, unless whoever changed it rebuilt the whole chain.
-With a signer, the server signs the history's head into the chain at every checkpoint and
-version, so rewriting history takes the key, not only access to the store.
+With a signer, the server signs the history's head into the chain at every checkpoint, every
+version and every export, so rewriting history takes the key, not only access to the store.
+Retention never lets a signature go.
 
 ```ts
 import { generateKeyPairSync, sign } from 'node:crypto'
@@ -465,12 +466,19 @@ const server = createServer({
 })
 
 const lines = await server.exportHistory('team-1', 'plan-1')
-const verdict = verifyHistory(lines, { keys: { 'history-2026': publicKey } })
+const verdict = verifyHistory(lines, { keys: { 'history-2026': publicKey }, requireSigned: true })
+// { ok: true, entries: 42, head: '…', signedThrough: 41 }
 ```
 
 Keep the private key out of the store: in a key service, or at least another secret. Given
 `keys`, `verifyHistory` checks every signature, and fails on one made with a key it was not
-given.
+given. `signedThrough` is the last entry a checked signature vouches for.
+
+Checking the signatures that are there is not enough: whoever has the store can take them all
+out and rebuild the chain, and it holds together. `requireSigned` fails a history unless it
+ends in a signature, so every entry in it is vouched for. What no export can show is that it
+was cut short at an earlier signature. To catch that, keep each export's `head` somewhere the
+store's owner cannot reach, and check that the next export still contains it.
 
 ### Versions and restoring
 

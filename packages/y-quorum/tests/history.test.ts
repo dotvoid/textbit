@@ -8,7 +8,12 @@ import { join } from 'node:path'
 import { createClient, type Client, type DocumentHandle } from '@dotvoid/y-quorum-client'
 import { defineType, object, text } from '@dotvoid/y-quorum-client/model'
 import type { Principal } from '@dotvoid/y-quorum-client/protocol'
-import { createServer, memory, sqlite, verifyHistory, type QuorumServer, type ServerType, type Storage } from '../lib'
+import { generateKeyPairSync, sign } from 'node:crypto'
+import { PGlite } from '@electric-sql/pglite'
+import {
+  createServer, memory, postgres, sqlite, verifyHistory, type QuorumServer, type ServerOptions, type ServerType,
+  type Storage
+} from '../lib'
 
 const paragraph = (id: string, words: string) => ({ id, type: 'base/text', class: 'text', children: [{ text: words }] })
 const article: ServerType = defineType('example/article', { content: object({ body: text() }), history: true, records: { 'status.changed': {} } })
@@ -23,13 +28,14 @@ const servers: QuorumServer[] = []
 const clients: Client[] = []
 let url: string
 
-async function start(storage: Storage = memory()) {
+async function start(storage: Storage = memory(), more: Partial<ServerOptions> = {}) {
   const server = createServer({
     types: [article],
     storage,
     authenticate: (token) => (people[token] ? { principal: people[token], namespaces: ['news'] } : null),
     authorize: () => ['owner'],
-    idle: 50
+    idle: 50,
+    ...more
   })
   servers.push(server)
   const http = await server.listen(0)
@@ -351,6 +357,96 @@ describe('signed histories', () => {
       return toJSONLine(sealed)
     })
     expect(verifyHistory(rewritten, { keys: { k1: ours.publicKey } })).toMatchObject({ ok: false, reason: 'Its signature does not hold' })
+  })
+})
+
+describe('requiring signatures', () => {
+  const key = generateKeyPairSync('ed25519')
+  const signer = { keyId: 'k1', sign: (message: Uint8Array) => sign(null, message, key.privateKey) }
+  const keys = { k1: key.publicKey }
+
+  // Lines rechained after `change`, by someone with the store but not the key
+  async function rechained(lines: string[], change: (entry: Record<string, unknown>) => boolean) {
+    const { seal, toJSONLine } = await import('../lib/history')
+    let prev = '0'.repeat(64)
+    let seq = 0
+    const out: string[] = []
+    for (const line of lines) {
+      const entry = JSON.parse(line) as Record<string, unknown>
+      if (!change(entry)) {
+        continue
+      }
+      const { payload, ...fields } = entry
+      for (const kept of ['hash', 'payloadHash', 'prevHash']) {
+        delete fields[kept]
+      }
+      const sealed = seal({
+        ...fields,
+        seq: ++seq,
+        ...(payload ? { payload: Buffer.from(String(payload), 'base64') } : {})
+      } as Parameters<typeof seal>[0], prev)
+      prev = sealed.hash
+      out.push(toJSONLine(sealed))
+    }
+    return out
+  }
+
+  async function signedLines() {
+    const server = await start(memory(), { signer })
+    await server.create('news', 'r-1', 'example/article', { body: [paragraph('p', 'Calm.')] })
+    const bob = await open('bob', 'r-1')
+    await type(bob, 'One. ')
+    await bob.save('First')
+    await type(bob, 'Two. ')
+    return (await server.exportHistory('news', 'r-1')).split('\n').filter(Boolean)
+  }
+
+  it('an export is signed to its end, and says how far', async () => {
+    const lines = await signedLines()
+    expect((JSON.parse(lines.at(-1)!) as { kind: string }).kind).toBe('signature')
+    expect(verifyHistory(lines, { keys, requireSigned: true }))
+      .toMatchObject({ ok: true, signedThrough: lines.length - 1 })
+  })
+
+  it('fails a history whose signatures were taken out and the chain rebuilt', async () => {
+    const lines = await signedLines()
+    const stripped = await rechained(lines, (entry) => {
+      if (entry.kind === 'edit') {
+        entry.actor = { by: 'person:mallory' }
+      }
+      return entry.kind !== 'signature'
+    })
+    // Without signatures required it holds together: what the guide warns of
+    expect(verifyHistory(stripped, { keys })).toMatchObject({ ok: true, signedThrough: 0 })
+    expect(verifyHistory(stripped, { keys, requireSigned: true }))
+      .toMatchObject({ ok: false, reason: 'Nothing is signed' })
+  })
+
+  it('fails a history changed after its last signature', async () => {
+    const lines = await signedLines()
+    const last = lines.length - 1
+    const tail = await rechained(lines, (entry) => Number(entry.seq) !== last + 1)
+    expect(verifyHistory(tail, { keys, requireSigned: true }))
+      .toMatchObject({ ok: false, reason: expect.stringMatching(/^Nothing signs the entries after \d+/) })
+  })
+
+  it('needs keys to require signatures', () => {
+    expect(verifyHistory([], { requireSigned: true })).toMatchObject({ ok: false })
+  })
+
+  it.each([
+    ['memory', () => memory()],
+    ['SQLite', () => sqlite(':memory:')],
+    ['Postgres', () => postgres(new PGlite())]
+  ] as const)('keeps signatures when retention lets payloads go, in %s', async (_name, make) => {
+    const server = await start(make(), { signer })
+    await server.create('news', 'k-1', 'example/article', { body: [paragraph('p', 'Calm.')] })
+    const bob = await open('bob', 'k-1')
+    await type(bob, 'One. ')
+    await bob.save('First')
+    await server.prune('news', 'k-1', Date.now() + 1)
+    const lines = (await server.exportHistory('news', 'k-1')).split('\n').filter(Boolean)
+    expect(verifyHistory(lines, { keys, requireSigned: true })).toMatchObject({ ok: true })
   })
 })
 

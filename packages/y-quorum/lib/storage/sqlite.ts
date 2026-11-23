@@ -264,7 +264,9 @@ export function sqlite(file: string): Storage {
     prune: async (namespace, id, { before, upTo }) => {
       transaction(() => {
         db.prepare('DELETE FROM log WHERE namespace = ? AND id = ? AND at < ? AND seq <= ?').run(namespace, id, before, upTo)
-        db.prepare("UPDATE history SET payload = NULL WHERE namespace = ? AND id = ? AND json_extract(entry, '$.until') < ?")
+        // A signature is what proves the rest: it is never let go
+        db.prepare(`UPDATE history SET payload = NULL WHERE namespace = ? AND id = ?
+          AND json_extract(entry, '$.until') < ? AND json_extract(entry, '$.kind') <> 'signature'`)
           .run(namespace, id, before)
       })
     },
