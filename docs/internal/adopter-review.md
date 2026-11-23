@@ -28,7 +28,9 @@ Majors that are bugs, or that change a stored, sent or public shape:
 
 - **Server:**
   - M1: verification can require signatures, and pruning keeps them;
-  - M2: `onSave` answers the client and runs outside the queue;
+  - M4: `expiresAt` on `Authenticated`, `server.reauthorize(match)` and `server.disconnect(key)`.
+  Renewing ahead of expiry stays the client's job; telling it when is a 3.x addition.
+- M2: `onSave` answers the client and runs outside the queue;
   - M4: `expiresAt`, `reauthorize` and `disconnect`;
   - M5: as decided above;
   - M6: `onError`, and `close()` stops taking connections first;

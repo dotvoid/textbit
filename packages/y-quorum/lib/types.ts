@@ -25,6 +25,12 @@ export interface Authenticated {
   namespaces: string[] | '*'
   /** Whether agents may work through this connection, claiming to act for the principal. Default: `true` for people. */
   agents?: boolean
+  /**
+   * When the authentication runs out, in milliseconds since the epoch. The
+   * connection is then closed as unauthenticated, unless a fresh token came
+   * first; a client with a token function asks it for one and comes back.
+   */
+  expiresAt?: number
 }
 
 /** What the server asks a policy */
@@ -390,6 +396,18 @@ export interface QuorumServer {
    * next opening.
    */
   erasePerson(key: string): Promise<void>
+  /**
+   * Asks `authorize` again for every open document that matches: roles changed
+   * in the host take effect now, not at the next token. Openings no longer
+   * allowed to read are closed. On this node only.
+   */
+  reauthorize(match?: { namespace?: string, id?: string, principal?: string }): Promise<void>
+  /**
+   * Closes every connection of a principal, by key (`person:alice`), as
+   * unauthenticated. A client with a token function asks it for a new token
+   * and comes back if `authenticate` still lets it in. On this node only.
+   */
+  disconnect(key: string): void
   /** Deletes a document, or a namespace, everywhere it is kept */
   delete(namespace: string, id?: string): Promise<void>
   close(): Promise<void>

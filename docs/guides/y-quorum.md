@@ -98,6 +98,24 @@ documents in a namespace no longer allowed are closed. `authorize` is asked agai
 document the connection has open: clients are told their new capabilities, and documents they
 may no longer read are closed. Connections relayed to other nodes renew with it.
 
+**Sessions end.** `authenticate` may return `expiresAt`, in milliseconds since the epoch. A
+connection whose token is not renewed by then is closed as unauthenticated (close code 4401).
+A client with a token function asks it for a new one and comes back, keeping what it had open
+and unsent, so have the client renew before the session runs out to avoid the gap. A token
+that has already run out is refused.
+
+When something changes in your own system, the server can be told at once:
+
+- `server.reauthorize({ namespace?, id?, principal? })` asks `authorize` again for the open
+  documents that match, say after someone's role changed. Clients are told their new
+  capabilities, and documents they may no longer read are closed.
+- `server.disconnect('person:alice')` closes every connection of that principal, as
+  unauthenticated. Their client asks for a new token and comes back only if `authenticate`
+  still lets it in, so revoke the session in your system first.
+
+Both act on the node they are called on. With [more than one node](#more-than-one-node), call
+them on each.
+
 The other options:
 
 | Option | Default | |
@@ -768,6 +786,8 @@ const result = await server.transact('team-1', 'plan-1', importer, (content) => 
 | `send(namespace, id, message)` | Sends a message of yours to every client that has the document open, such as "saved by the publishing system" |
 | `people(namespace, id)` | The register: names for the keys the document's stored entries use |
 | `erasePerson(key)` | Removes someone from every document's register, see [Personal data](#personal-data) |
+| `reauthorize(match?)` | Asks `authorize` again for open documents, see [Starting a server](#starting-a-server) |
+| `disconnect(key)` | Closes a principal's connections, to sign them out |
 | `unreviewed(namespace, id)` | What agents wrote that no person has reviewed |
 | `exportHistory(namespace, id)` | The history as JSON Lines |
 | `prune(namespace, id, before)` | Retention |
