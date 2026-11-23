@@ -633,9 +633,21 @@ import { host, sqlite } from '@dotvoid/y-quorum'
 
 const storage = host({
   load: (namespace, id) => loadFromDatabase(namespace, id),
-  store: (namespace, id, document) => saveToDatabase(namespace, id, document)
+  store: (namespace, id, document, { seq, incarnation }) =>
+    saveToDatabase(namespace, id, document, { seq, incarnation }),
+  delete: (namespace, id) => deleteFromDatabase(namespace, id)
 }, { cache: sqlite('cache.sqlite') })
 ```
+
+`store` is told where the JSON stands: `seq`, the log position, and `incarnation`, made anew
+whenever the document is. With more than one node, a node that has just lost a document may
+still store an older copy, so keep both beside the JSON and store only what is newer: a higher
+`seq` in the same incarnation, or another incarnation. `delete` is called by `server.delete`,
+after the cache's: without it, the next read would make the document again from your JSON. An
+unload under way when a document is deleted stores first, and is deleted with the rest.
+
+Seeding is the `seed` method of `Storage`, which `host` fills in. A storage of your own wrapped
+around `host`, like `s3` is, passes it through.
 
 **When a change is stored.** A client's change is acknowledged, and `saved` fires, once it is
 in the log of the server's storage: with `host`, in the cache. So the cache decides what
@@ -792,7 +804,7 @@ const result = await server.transact('team-1', 'plan-1', importer, (content) => 
 | `unreviewed(namespace, id)` | What agents wrote that no person has reviewed |
 | `exportHistory(namespace, id)` | The history as JSON Lines |
 | `prune(namespace, id, before)` | Retention |
-| `delete(namespace, id?)` | Deletes a document, or a namespace |
+| `delete(namespace, id?)` | Deletes a document, or a namespace, everywhere it is kept: with `host`, the host's JSON too |
 | `close()` | Closes connections, stores every loaded document and lets go of its leases |
 
 `transact` suits plain fields, list items and structure. To edit text the way an editor does,

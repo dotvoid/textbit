@@ -180,6 +180,7 @@ export function s3(inner: Storage, bucket: S3Bucket, options: S3Options = {}): S
     ...passed('prune'),
     ...passed('settled'),
     ...passed('unloaded'),
+    ...passed('seed'),
     ...passed('close'),
     addPeople: (namespace, id, people) => inner.addPeople(namespace, id, people),
     people: (namespace, id) => inner.people(namespace, id),

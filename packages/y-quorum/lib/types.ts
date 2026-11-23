@@ -170,23 +170,36 @@ export interface Storage {
    * Called a while after a document's content or comments last changed, while
    * it is open: for a storage that keeps the document as JSON
    */
-  settled?(
-    namespace: string,
-    id: string,
-    json: Record<string, unknown>,
-    type: string,
-    comments: CommentThread[]
-  ): Promise<void>
+  settled?(document: SettledDocument): Promise<void>
   /** Called when a document is unloaded: a chance to store what was waiting */
-  unloaded?(
-    namespace: string,
-    id: string,
-    state: Uint8Array,
-    json: Record<string, unknown>,
-    type: string,
-    comments: CommentThread[]
-  ): Promise<void>
+  unloaded?(document: SettledDocument & { state: Uint8Array }): Promise<void>
+  /**
+   * A document this storage does not have, as JSON from elsewhere, e.g. the
+   * host's own database: the server creates it from that. A storage that
+   * wraps another passes it through.
+   */
+  seed?(namespace: string, id: string): Promise<SeedDocument | undefined>
   close?(): Promise<void>
+}
+
+/** A document as JSON at a log position, for a storage that keeps it so */
+export interface SettledDocument {
+  namespace: string
+  id: string
+  type: string
+  json: Record<string, unknown>
+  comments: CommentThread[]
+  /** The log position the JSON is at: within one incarnation, a later one is newer */
+  seq: number
+  /** Made anew when the document is: a seq from another incarnation is not comparable */
+  incarnation: string
+}
+
+/** What a document is created from when storage does not have it */
+export interface SeedDocument {
+  type: string
+  content: Record<string, unknown>
+  comments?: CommentThread[]
 }
 
 /** A server node, as other nodes reach it */

@@ -3,7 +3,7 @@ export { memory } from './storage/memory'
 export { sqlite } from './storage/sqlite'
 export { postgres, type PostgresClient, type PostgresOptions } from './storage/postgres'
 export { s3, type S3Bucket, type S3Options } from './storage/s3'
-export { host, type HostDocument, type HostStore } from './storage/host'
+export { host, type HostDocument, type HostStore, type HostVersion } from './storage/host'
 export { StaleLease } from './types'
 export { REPAIRER } from './repairs'
 export {
@@ -28,6 +28,8 @@ export type {
   ServerType,
   Storage,
   StoredDocument,
+  SettledDocument,
+  SeedDocument,
   StoredMeta
 } from './types'
 export * from '@dotvoid/y-quorum-client/model'

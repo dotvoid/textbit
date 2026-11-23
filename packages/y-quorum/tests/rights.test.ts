@@ -156,6 +156,7 @@ describe('serving', () => {
     const stored: Array<Record<string, unknown>> = []
     const kept = host({
       load: async () => undefined,
+      delete: async () => undefined,
       store: async (_namespace, _id, document) => void stored.push(document.content)
     }, { cache: memory() })
     await start({ storage: kept, settleAfter: 20 })
