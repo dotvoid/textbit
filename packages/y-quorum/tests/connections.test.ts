@@ -172,7 +172,7 @@ describe('records', () => {
 })
 
 describe('the server', () => {
-  it('judges a write again that it failed to store', async () => {
+  it('lets go of a client whose write it failed to store, and judges it again when sent again', async () => {
     const store = memory()
     let failing = true
     await start({
@@ -190,9 +190,12 @@ describe('the server', () => {
     const alice = await enter('alice')
     const a = await alice.open(1, 'news', 'm-1')
     const update = alice.change(1, a.doc, 1, () => a.doc.get('content').setAttr('status', 'embargo'))
-    await expect(alice.next(ToClient.ACK, () => true, 200)).rejects.toThrow()
-    alice.send(ToServer.UPDATE, { ref: 1, layer: 'content', seq: 2 }, update)
-    await alice.next(ToClient.ACK, (header) => header.seq === 2)
+    // Neither acknowledged nor refused: the connection is closed, to come back
+    await expect.poll(() => alice.closed?.code).toBe(1012)
+    const again = await enter('alice')
+    await again.open(1, 'news', 'm-1')
+    again.send(ToServer.UPDATE, { ref: 1, layer: 'content', seq: 1 }, update)
+    await again.next(ToClient.ACK, (header) => header.seq === 1)
     expect(await storage.log('news', 'm-1')).toHaveLength(1)
     expect((await server.read('news', 'm-1'))?.json.status).toBe('embargo')
   })

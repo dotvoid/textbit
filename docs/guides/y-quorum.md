@@ -322,6 +322,12 @@ Each document is held by one owner, which handles its writes one at a time, in o
 - **Accepted writes** are appended to the log, applied, acknowledged with their log position
   and passed on to everyone with the document open; for a type with history, who wrote them is
   sent first, so views can name the author as the change arrives.
+- **A write that could not be stored** is neither acknowledged nor refused: the storage failed,
+  not the write. The connection is closed (1012), the error goes to `onError`
+  (`during: 'append'`), and the client comes back and sends it again, to be judged afresh.
+- **The history leaves nothing out.** An entry that could not be stored is kept and stored
+  with the next, so the chain has no gap. A record once stored stands, even when its history
+  entry fails after; that failure goes to `onError` (`during: 'history'`).
 - **An update that changes nothing,** such as the deletions a reopening client sends again, is
   acknowledged and not stored. One with new items nobody sees, such as typing into a block
   someone deleted meanwhile, is stored, from whoever may write.

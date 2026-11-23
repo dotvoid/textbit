@@ -484,15 +484,29 @@ export class DocumentOwner {
       this.sendTo(opening, ToClient.ACK, { ref: opening.ref, seq: header.seq, log: this.seq })
       return 'unchanged'
     }
-    // Taken: now its new client ids are its writer's
-    for (const client of judgement.claims ?? []) {
-      if (!(await this.storage.claimClient(this.namespace, this.id, client, opening.peer.principal.id))) {
-        this.shadows.set(judgement.layer, this.copy(judgement.layer))
-        this.sendTo(opening, ToClient.REJECTED, { ref: opening.ref, seq: header.seq, code: 'not-allowed', reason: 'The update writes under a client id held by someone else' }, update)
-        return 'refused'
+    let log: number
+    try {
+      // Taken: now its new client ids are its writer's
+      for (const client of judgement.claims ?? []) {
+        if (!(await this.storage.claimClient(this.namespace, this.id, client, opening.peer.principal.id))) {
+          this.shadows.set(judgement.layer, this.copy(judgement.layer))
+          this.sendTo(opening, ToClient.REJECTED, { ref: opening.ref, seq: header.seq, code: 'not-allowed', reason: 'The update writes under a client id held by someone else' }, update)
+          return 'refused'
+        }
       }
+      log = await this.commit(actor!, judgement.layer, update, opening, judgement.kind, judgement.refs, judgement.echoed)
+    } catch (error) {
+      if (error instanceof StaleLease || this.lost) {
+        throw error
+      }
+      // Not stored, and not refused: the client is let go, comes back and
+      // sends it again, rather than wait for an answer that never comes
+      this.failed(error, 'append')
+      this.shadows.set(judgement.layer, this.copy(judgement.layer))
+      opening.held.splice(0)
+      opening.peer.drop?.()
+      return 'refused'
     }
-    const log = await this.commit(actor!, judgement.layer, update, opening, judgement.kind, judgement.refs, judgement.echoed)
     if (judgement.layer === 'suggestions') {
       const { inserts, deletes } = Y.createContentIdsFromUpdate(update)
       opening.echo = { inserts, deletes }
@@ -1344,12 +1358,19 @@ export class DocumentOwner {
     this.recordSeq = record.seq
   }
 
-  // Stored: in the history, and to everyone with the document open
+  // Stored: in the history, and to everyone with the document open. Once a
+  // record is stored, what fails after does not fail it: whoever asked would
+  // try again and store it twice
   private async recorded(record: DocumentRecord, actor: Actor, connection?: string) {
     if (this.type.history) {
       // A record is part of the history too: in the chain, beside the writes
       await this.sealAside('record', actor, connection, { record: String(record.seq), kind: record.kind },
-        new TextEncoder().encode(JSON.stringify(record)))
+        new TextEncoder().encode(JSON.stringify(record))).catch((error: unknown) => {
+        if (error instanceof StaleLease) {
+          throw error
+        }
+        this.failed(error, 'history')
+      })
     }
     this.records.push(record)
     for (const opening of this.openings) {
@@ -1509,7 +1530,7 @@ export class DocumentOwner {
       ...(connection ? { connection } : {}),
       ...(refs ? { refs } : {}),
       // Written once the time is up, even when nothing follows
-      timer: setTimeout(() => void this.serial(() => this.flushHistory()), BATCH_MS)
+      timer: this.flushLater()
     }
   }
 
@@ -1522,6 +1543,11 @@ export class DocumentOwner {
     })
   }
 
+  private flushLater() {
+    return setTimeout(() => void this.serial(() => this.flushHistory())
+      .catch((error: unknown) => this.failed(error, 'history')), BATCH_MS)
+  }
+
   /** Seals the open history entry into the chain and stores it */
   async flushHistory(): Promise<void> {
     const batch = this.batch
@@ -1530,7 +1556,16 @@ export class DocumentOwner {
     }
     this.batch = undefined
     clearTimeout(batch.timer)
-    await this.seal(batch)
+    try {
+      await this.seal(batch)
+    } catch (error) {
+      // Not stored: kept, to be sealed again, so the chain leaves out nothing
+      if (!this.lost && !this.batch) {
+        this.batch = batch
+        batch.timer = this.flushLater()
+      }
+      throw error
+    }
     // A write in the fork that nothing followed: an entry of its own
     if (batch.aside) {
       const aside = batch.aside
