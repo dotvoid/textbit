@@ -73,6 +73,8 @@ Also before 3.0:
 
 Each fix is listed here as it is merged, with its commit.
 
+- M2: `onSave` runs outside the queue; a throw goes to `onError` and rejects the client's
+  `save()`.
 - M1: `verifyHistory` takes `requireSigned` and says `signedThrough`; an export ends signed;
   retention keeps signatures.
 - T1: dropped rather than fixed. Editors no longer read or move 2.x's `properties` attribute,

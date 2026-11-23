@@ -515,6 +515,11 @@ const server = createServer({
 For a type without history, a save makes no version and takes `write`: it waits until the
 server has everything the client had, then calls `onSave`.
 
+The client's `save()` resolves once `onSave` has. `onSave` runs beside the document, not in
+its queue, so a slow one holds up no one else's writes. When it throws, the error goes to
+`onError` (`during: 'onSave'`) and the client's `save()` rejects with `unavailable`; a version
+it made is kept.
+
 **Restoring** a version, which takes `versions: 'restore'`, is a new change in the restorer's
 name, never a rewrite: what was inserted since is deleted and what was deleted since comes
 back. The server first makes a version of the content as it was, `before-restore`, so a

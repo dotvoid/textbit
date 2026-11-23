@@ -26,14 +26,19 @@ const servers: QuorumServer[] = []
 const clients: Client[] = []
 let url: string
 
-async function start(storage: Storage = memory(), onSave?: ServerOptions['onSave']) {
+async function start(
+  storage: Storage = memory(),
+  onSave?: ServerOptions['onSave'],
+  more: Partial<ServerOptions> = {}
+) {
   const server = createServer({
     types: [article],
     storage,
     authenticate: (token) => (people[token] ? { principal: people[token], namespaces: ['news'] } : null),
     authorize: ({ principal }) => roles[principal.id] ?? null,
     ...(onSave ? { onSave } : {}),
-    idle: 50
+    idle: 50,
+    ...more
   })
   servers.push(server)
   const http = await server.listen(0)
@@ -93,6 +98,41 @@ describe('versions', () => {
       body: [{ children: [{ text: 'The harbour.' }] }]
     })
     expect(words(alice)).toBe('Cold. The harbour.')
+  })
+
+  it('tells the client when onSave fails, and the host through onError', async () => {
+    const onError = vi.fn()
+    const server = await start(memory(), () => {
+      throw new Error('The archive is down')
+    }, { onError })
+    await server.create('news', 'v-fail', 'example/article', { body: [paragraph('p', 'The harbour.')] })
+    const bob = await open('bob', 'v-fail')
+    await expect(bob.save('First draft')).rejects.toMatchObject({ code: 'unavailable' })
+    expect(onError).toHaveBeenCalledWith(expect.objectContaining({ message: 'The archive is down' }),
+      { during: 'onSave', namespace: 'news', id: 'v-fail' })
+    // The version was made all the same
+    await until(() => bob.versions.some((version) => version.label === 'First draft'))
+  })
+
+  it('a slow onSave holds up no one else', async () => {
+    let release = () => {}
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const server = await start(memory(), () => gate)
+    await server.create('news', 'v-slow', 'example/article', { body: [paragraph('p', 'The harbour.')] })
+    const bob = await open('bob', 'v-slow')
+    const alice = await open('alice', 'v-slow')
+    let done = false
+    const saving = bob.save('First draft').then(() => {
+      done = true
+    })
+    await until(() => bob.versions.some((version) => version.label === 'First draft'))
+    Transforms.insertText(editorOf(alice), 'Cold. ', { at: { path: [0, 0], offset: 0 } })
+    await saved(alice)
+    expect(done).toBe(false)
+    release()
+    await saving
   })
 
   it('compares a version with the content now: what was added and removed, and by whom', async () => {

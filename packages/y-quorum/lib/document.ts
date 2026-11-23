@@ -153,6 +153,9 @@ const SAVE_TIMEOUT = 30000
 /** The root each layer's Y.Doc keeps its data in: the suggestions fork the content's */
 const ROOTS: Record<Layer, string> = { content: CONTENT, comments: COMMENTS, suggestions: CONTENT }
 
+// A save waiting for the document to hold everything the client had
+interface Save { opening: Opening, call: number, vector: Map<number, number>, actor: Actor, label?: string }
+
 export class DocumentOwner {
   readonly openings = new Set<Opening>()
   /**
@@ -207,7 +210,7 @@ export class DocumentOwner {
   /** For a storage that keeps JSON: when it is next given the document */
   private settling: ReturnType<typeof setTimeout> | undefined
   private settleFailures = 0
-  private saves: Array<{ opening: Opening, call: number, vector: Map<number, number>, actor: Actor, label?: string }> = []
+  private saves: Save[] = []
 
   constructor(
     readonly namespace: string,
@@ -1385,19 +1388,36 @@ export class DocumentOwner {
         // Saving what is already a version makes no new one: versions grow
         // only with the document, however often someone saves
         const latest = this.versions[this.versions.length - 1]
-        const version = !state
+        return !state
           ? undefined
           : latest && latest.seq === seq && !save.label
             ? latest
             : await this.addVersion({ kind: 'saved', ...(save.label ? { label: save.label } : {}) }, save.actor, seq, state)
-        await this.options.onSave?.({
-          namespace: this.namespace, id: this.id, seq, actor: save.actor, json,
-          ...(save.label ? { label: save.label } : {}),
-          ...(version ? { version } : {})
-        })
-        this.sendTo(save.opening, ToClient.SAVED, { ref: save.opening.ref, call: save.call, log: seq })
-      })
+      }).then(
+        // The host's part is outside the queue: a slow one holds up no one else
+        (version) => this.handOver(save, seq, json, version),
+        (error: unknown) => this.saveFailed(save, 'save', error, 'The save could not be stored')
+      )
     }
+  }
+
+  private async handOver(save: Save, seq: number, json: Record<string, unknown>, version?: VersionInfo) {
+    try {
+      await this.options.onSave?.({
+        namespace: this.namespace, id: this.id, seq, actor: save.actor, json,
+        ...(save.label ? { label: save.label } : {}),
+        ...(version ? { version } : {})
+      })
+    } catch (error) {
+      this.saveFailed(save, 'onSave', error, 'The save was stored, but the host could not take it')
+      return
+    }
+    this.sendTo(save.opening, ToClient.SAVED, { ref: save.opening.ref, call: save.call, log: seq })
+  }
+
+  private saveFailed(save: Save, during: string, error: unknown, reason: string) {
+    reportError(this.options, error, { during, namespace: this.namespace, id: this.id })
+    this.sendTo(save.opening, ToClient.RESULT, { call: save.call, ok: false, code: 'unavailable', reason })
   }
 
   /**
