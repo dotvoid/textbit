@@ -28,7 +28,11 @@ Majors that are bugs, or that change a stored, sent or public shape:
 
 - **Server:**
   - M1: verification can require signatures, and pruning keeps them;
-  - M8: Postgres tables carry `schema_version`, refused when another; `postgresSchema()` exports
+  - M9 and M10: a write that could not be stored closes the connection, so the client sends it
+  again; a history entry that could not be stored is kept and sealed again; a stored record is
+  not failed by its history entry. Record ids are still remembered in memory only: storing them
+  would change the records' format.
+- M8: Postgres tables carry `schema_version`, refused when another; `postgresSchema()` exports
   the SQL; `createTables: false` leaves creating them to the host.
 - M7: `HostStore.delete`, and `store` gets `{ seq, incarnation }`; a delete waits for an unload
   under way. From "decide before 3.0": `settled` and `unloaded` take one object, and seeding is
@@ -39,7 +43,11 @@ Majors that are bugs, or that change a stored, sent or public shape:
 - M4: `expiresAt` on `Authenticated`, `server.reauthorize(match)` and `server.disconnect(key)`.
   Renewing ahead of expiry stays the client's job; telling it when is a 3.x addition.
 - M2: `onSave` answers the client and runs outside the queue;
-  - M8: Postgres tables carry `schema_version`, refused when another; `postgresSchema()` exports
+  - M9 and M10: a write that could not be stored closes the connection, so the client sends it
+  again; a history entry that could not be stored is kept and sealed again; a stored record is
+  not failed by its history entry. Record ids are still remembered in memory only: storing them
+  would change the records' format.
+- M8: Postgres tables carry `schema_version`, refused when another; `postgresSchema()` exports
   the SQL; `createTables: false` leaves creating them to the host.
 - M7: `HostStore.delete`, and `store` gets `{ seq, incarnation }`; a delete waits for an unload
   under way. From "decide before 3.0": `settled` and `unloaded` take one object, and seeding is
@@ -50,7 +58,11 @@ Majors that are bugs, or that change a stored, sent or public shape:
 - M4: `expiresAt`, `reauthorize` and `disconnect`;
   - M5: as decided above;
   - M6: `onError`, and `close()` stops taking connections first;
-  - M8: Postgres tables carry `schema_version`, refused when another; `postgresSchema()` exports
+  - M9 and M10: a write that could not be stored closes the connection, so the client sends it
+  again; a history entry that could not be stored is kept and sealed again; a stored record is
+  not failed by its history entry. Record ids are still remembered in memory only: storing them
+  would change the records' format.
+- M8: Postgres tables carry `schema_version`, refused when another; `postgresSchema()` exports
   the SQL; `createTables: false` leaves creating them to the host.
 - M7: `HostStore.delete`, and `store` gets `seq` and `incarnation`;
   - M8: the Postgres schema is versioned and its SQL exported;
