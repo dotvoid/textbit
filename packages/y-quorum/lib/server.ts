@@ -59,6 +59,8 @@ interface Connection extends Peer {
   link?: boolean
   /** Its HELLO is being checked: what comes meanwhile is not answered */
   greeting?: boolean
+  /** Closes it when its authentication runs out */
+  expiry?: ReturnType<typeof setTimeout>
 }
 
 export function createServer(options: ServerOptions): QuorumServer {
@@ -408,6 +410,7 @@ export function createServer(options: ServerOptions): QuorumServer {
       })
     })
     socket.on('close', () => {
+      clearTimeout(connection.expiry)
       connections.delete(connection)
       for (const relay of connection.relays.values()) {
         void relay.then((open) => open.close(), () => undefined)
@@ -573,7 +576,7 @@ export function createServer(options: ServerOptions): QuorumServer {
     } finally {
       connection.greeting = false
     }
-    if (!auth) {
+    if (!auth || expired(auth)) {
       refuse(connection, 'unauthenticated', 'The token was refused', CloseCode.UNAUTHENTICATED)
       return
     }
@@ -582,6 +585,7 @@ export function createServer(options: ServerOptions): QuorumServer {
     connection.auth = auth
     connection.principal = auth.principal
     connection.agents = auth.agents ?? auth.principal.kind === 'person'
+    expireAt(connection, auth)
     connection.send(encodeFrame(ToClient.WELCOME, { protocol: PROTOCOL_VERSION, principal: auth.principal, namespaces: auth.namespaces, limits }))
   }
 
@@ -605,14 +609,15 @@ export function createServer(options: ServerOptions): QuorumServer {
     }
     const same = auth && auth.principal.id === connection.principal.id &&
       auth.principal.kind === connection.principal.kind
-    if (!auth || !same) {
-      refuse(connection, 'unauthenticated', auth ? 'The token is for someone else' : 'The token was refused',
-        auth ? CloseCode.PRINCIPAL_CHANGED : CloseCode.UNAUTHENTICATED)
+    if (!auth || !same || expired(auth)) {
+      refuse(connection, 'unauthenticated', auth && !same ? 'The token is for someone else' : 'The token was refused',
+        auth && !same ? CloseCode.PRINCIPAL_CHANGED : CloseCode.UNAUTHENTICATED)
       return
     }
     connection.auth = auth
     connection.principal = auth.principal
     connection.agents = auth.agents ?? auth.principal.kind === 'person'
+    expireAt(connection, auth)
     for (const [ref, { owner, opening }] of connection.openings) {
       if (!mayEnter(auth, owner.namespace)) {
         connection.openings.delete(ref)
@@ -621,18 +626,7 @@ export function createServer(options: ServerOptions): QuorumServer {
         continue
       }
       // Roles may have changed with the token: each document is asked again
-      const roles = options.authorize
-        ? await options.authorize({
-          principal: auth.principal, namespace: owner.namespace, id: owner.id, type: owner.type.name
-        })
-        : ['editor']
-      if (!roles || !owner.reauthorize(opening, roles)) {
-        connection.openings.delete(ref)
-        owner.close(opening)
-        const reason = 'No longer allowed to read this document'
-        connection.send(encodeFrame(ToClient.CLOSED, { ref, code: 'not-allowed', reason }))
-        changed(owner)
-      }
+      await recheck(connection, ref, owner, opening)
     }
     // Relays to other nodes speak with the new authentication from now on
     if (options.nodeSecret) {
@@ -641,6 +635,58 @@ export function createServer(options: ServerOptions): QuorumServer {
         void relay.then((open) => open.send(renewed), () => undefined)
       }
     }
+  }
+
+  // Asks `authorize` again for one opening; closes it when it may no longer read
+  async function recheck(connection: Connection, ref: number, owner: DocumentOwner, opening: Opening) {
+    let roles: string[] | null
+    try {
+      roles = options.authorize
+        ? await options.authorize({
+          principal: connection.principal, namespace: owner.namespace, id: owner.id, type: owner.type.name
+        })
+        : ['editor']
+    } catch (error) {
+      // Not answered: the opening goes on as it was
+      report(error, { during: 'authorize', namespace: owner.namespace, id: owner.id })
+      return
+    }
+    if (connection.openings.get(ref)?.opening !== opening) {
+      return
+    }
+    if (!roles || !owner.reauthorize(opening, roles)) {
+      connection.openings.delete(ref)
+      owner.close(opening)
+      const reason = 'No longer allowed to read this document'
+      connection.send(encodeFrame(ToClient.CLOSED, { ref, code: 'not-allowed', reason }))
+      changed(owner)
+    }
+  }
+
+  function expired(auth: Authenticated) {
+    return auth.expiresAt !== undefined && auth.expiresAt <= Date.now()
+  }
+
+  // A client's authentication runs out: it is closed, and comes back with a new token
+  function expireAt(connection: Connection, auth: Authenticated) {
+    clearTimeout(connection.expiry)
+    connection.expiry = undefined
+    if (auth.expiresAt === undefined || connection.fromNode) {
+      return
+    }
+    // Timers take at most about 24.8 days; a later expiry is looked at again then
+    const wait = Math.min(auth.expiresAt - Date.now(), 2 ** 31 - 1)
+    connection.expiry = setTimeout(() => {
+      if (connection.auth !== auth) {
+        return
+      }
+      if (expired(auth)) {
+        refuse(connection, 'unauthenticated', 'The token ran out', CloseCode.UNAUTHENTICATED)
+      } else {
+        expireAt(connection, auth)
+      }
+    }, wait)
+    connection.expiry.unref?.()
   }
 
   function mayEnter(auth: Authenticated, namespace: string) {
@@ -863,6 +909,29 @@ export function createServer(options: ServerOptions): QuorumServer {
       return read
     },
     as: (auth) => scoped(auth),
+    reauthorize: async (match = {}) => {
+      const checks: Array<Promise<void>> = []
+      for (const connection of connections) {
+        const who = actorKey(connection.principal)
+        if (!connection.auth || (match.principal !== undefined && match.principal !== who)) {
+          continue
+        }
+        for (const [ref, { owner, opening }] of connection.openings) {
+          if ((match.namespace === undefined || match.namespace === owner.namespace) &&
+            (match.id === undefined || match.id === owner.id)) {
+            checks.push(recheck(connection, ref, owner, opening))
+          }
+        }
+      }
+      await Promise.all(checks)
+    },
+    disconnect: (key) => {
+      for (const connection of connections) {
+        if (connection.auth && !connection.fromNode && actorKey(connection.principal) === key) {
+          refuse(connection, 'unauthenticated', 'Signed out by the server', CloseCode.UNAUTHENTICATED)
+        }
+      }
+    },
     exportHistory: async (namespace, id) => {
       // Loading folds what a stopped process left in the log; what is being
       // folded now goes into the chain first
