@@ -29,6 +29,47 @@ describe('deleting a held document', () => {
   )
 })
 
+describe('a lease passed on', () => {
+  const meta = { type: 'example/plan', incarnation: 'i', createdAt: 0 }
+  const by = { kind: 'person' as const, id: 'alice', name: 'Alice' }
+
+  it.each([['memory', () => memory()], ['SQLite', () => sqlite(':memory:')]] as const)(
+    'fences in %s what is written beside the log: history, versions, records, checkpoints',
+    async (_name, make) => {
+      const store = make()
+      await store.create('news', 'd-1', meta, { states: {} })
+      const old = await store.lease!('news', 'd-1', { id: 'n1', address: 'ws://n1' }, 60_000)
+      await store.releaseLease!('news', 'd-1', 'n1')
+      const taken = await store.lease!('news', 'd-1', { id: 'n2', address: 'ws://n2' }, 60_000)
+      const history = {
+        doc: 'news/d-1', seq: 1, from: 0, to: 0, layer: 'content' as const, at: 0, until: 0,
+        actor: { by: 'person:alice' }, kind: 'edit' as const, payloadHash: 'p', prevHash: 'g', hash: 'h'
+      }
+      const version = { id: 'v', seq: 0, at: 0, by, kind: 'saved' as const }
+      const record = { seq: 1, kind: 'note', at: 0, actor: alice, data: null }
+      const writes = (epoch: number) => [
+        () => store.appendHistory('news', 'd-1', [history], epoch),
+        () => store.addVersion('news', 'd-1', version, new Uint8Array([1]), epoch),
+        () => store.appendRecord('news', 'd-1', record, epoch),
+        () => store.checkpoint('news', 'd-1', { states: {} }, 5, epoch)
+      ]
+      for (const write of writes(old.epoch)) {
+        await expect(write()).rejects.toBeInstanceOf(StaleLease)
+      }
+      expect(await store.history('news', 'd-1')).toEqual([])
+      expect(await store.versionState('news', 'd-1', 'v')).toBeUndefined()
+      expect((await store.load('news', 'd-1'))?.checkpoint?.seq).toBe(0)
+      // The node holding it now writes
+      for (const write of writes(taken.epoch)) {
+        await write()
+      }
+      expect(await store.history('news', 'd-1')).toHaveLength(1)
+      expect((await store.load('news', 'd-1'))?.checkpoint?.seq).toBe(5)
+      await store.close?.()
+    }
+  )
+})
+
 describe('a lease run out', () => {
   const meta = { type: 'example/plan', incarnation: 'i', createdAt: 0 }
   const node = { id: 'n1', address: 'ws://n1' }

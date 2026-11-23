@@ -100,6 +100,27 @@ export function postgres(db: PostgresClient, options: PostgresOptions = {}): Sto
   const there = () =>
     `EXISTS (SELECT 1 FROM ${t('documents')} d WHERE d.namespace = $1 AND d.id = $2)`
 
+  // Fenced as the log is: with an epoch, the lease row is share-locked while
+  // the statement writes, and nothing is written once the lease is another's.
+  // `held` goes among the statement's WITH queries, `holds()` in its WHERE.
+  const held = (param: number) =>
+    `held AS (SELECT 1 FROM ${t('leases')} WHERE namespace = $1 AND id = $2 AND epoch = $${param} FOR SHARE)`
+  const holds = (param: number) => `($${param}::bigint IS NULL OR EXISTS (SELECT 1 FROM held))`
+
+  // Written nothing for a stale lease: told so, as the log is
+  async function fenced(namespace: string, id: string, epoch: number | undefined) {
+    if (epoch === undefined) {
+      return
+    }
+    const [row] = await query(
+      `SELECT epoch FROM ${t('leases')} WHERE namespace = $1 AND id = $2`,
+      [namespace, id]
+    )
+    if (!row || num(row.epoch) !== epoch) {
+      throw new StaleLease(namespace, id)
+    }
+  }
+
   async function query(text: string, params: Param[] = []) {
     await setup()
     return (await db.query(text, params)).rows
@@ -271,17 +292,18 @@ export function postgres(db: PostgresClient, options: PostgresOptions = {}): Sto
       }
     },
 
-    checkpoint: async (namespace, id, checkpoint, seq) => {
+    checkpoint: async (namespace, id, checkpoint, seq, epoch) => {
       // One statement, so a load sees the old checkpoint or the new one. The
       // parts kept are upserted and the others deleted: those touch different
       // rows, which is what makes it safe in one statement.
       const parts = partsOf(checkpoint)
-      const rows = values(parts, ['text', 'bytea'], 4)
+      const rows = values(parts, ['text', 'bytea'], 5)
       // The part names among the parameters, as an array
-      const names = `ARRAY[${parts.map((_, index) => `$${4 + index * 2}::text`).join(', ')}]`
+      const names = `ARRAY[${parts.map((_, index) => `$${5 + index * 2}::text`).join(', ')}]`
       await query(
-        `WITH doc AS (
-          UPDATE ${t('documents')} SET checkpoint_seq = $3 WHERE namespace = $1 AND id = $2
+        `WITH ${held(4)}, doc AS (
+          UPDATE ${t('documents')} SET checkpoint_seq = $3
+          WHERE namespace = $1 AND id = $2 AND ${holds(4)}
           RETURNING namespace, id
         ), gone AS (
           DELETE FROM ${t('checkpoint_parts')} p USING doc
@@ -292,27 +314,29 @@ export function postgres(db: PostgresClient, options: PostgresOptions = {}): Sto
         SELECT doc.namespace, doc.id, v.part, v.state
         FROM doc, (VALUES ${rows.sql}) AS v(part, state)
         ON CONFLICT (namespace, id, part) DO UPDATE SET state = excluded.state`,
-        [namespace, id, seq, ...rows.params]
+        [namespace, id, seq, epoch ?? null, ...rows.params]
       )
+      await fenced(namespace, id, epoch)
     },
 
-    appendRecord: async (namespace, id, record) => {
+    appendRecord: async (namespace, id, record, epoch) => {
       await query(
-        `INSERT INTO ${t('records')}
+        `WITH ${held(9)} INSERT INTO ${t('records')}
           SELECT $1::text, $2::text, $3::bigint, $4::text, $5::bigint, $6::jsonb, $7::jsonb,
             $8::jsonb
-          WHERE ${there()}`,
+          WHERE ${there()} AND ${holds(9)}`,
         [
           namespace, id, record.seq, record.kind, record.at, JSON.stringify(record.actor),
           record.onBehalfOf ? JSON.stringify(record.onBehalfOf) : null,
-          JSON.stringify(record.data ?? null)
+          JSON.stringify(record.data ?? null), epoch ?? null
         ]
       )
+      await fenced(namespace, id, epoch)
     },
 
     log: async (namespace, id, from = 0) => (await readLog(namespace, id, from)).map(logEntry),
 
-    appendHistory: async (namespace, id, entries) => {
+    appendHistory: async (namespace, id, entries, epoch) => {
       if (!entries.length) {
         return
       }
@@ -322,15 +346,16 @@ export function postgres(db: PostgresClient, options: PostgresOptions = {}): Sto
           return [entry.seq, JSON.stringify(rest), payload ?? null, entry.hash]
         }),
         ['bigint', 'jsonb', 'bytea', 'text'],
-        3
+        4
       )
       await query(
-        `INSERT INTO ${t('history')} (namespace, id, seq, entry, payload, hash)
+        `WITH ${held(3)} INSERT INTO ${t('history')} (namespace, id, seq, entry, payload, hash)
           SELECT $1, $2, v.seq, v.entry, v.payload, v.hash
           FROM (VALUES ${rows.sql}) AS v(seq, entry, payload, hash)
-          WHERE ${there()}`,
-        [namespace, id, ...rows.params]
+          WHERE ${there()} AND ${holds(3)}`,
+        [namespace, id, epoch ?? null, ...rows.params]
       )
+      await fenced(namespace, id, epoch)
     },
 
     prune: async (namespace, id, { before, upTo }) => {
@@ -353,13 +378,14 @@ export function postgres(db: PostgresClient, options: PostgresOptions = {}): Sto
       }))
     },
 
-    addVersion: async (namespace, id, version, state) => {
+    addVersion: async (namespace, id, version, state, epoch) => {
       await query(
-        `INSERT INTO ${t('versions')} (namespace, id, version_id, seq, info, state)
+        `WITH ${held(7)} INSERT INTO ${t('versions')} (namespace, id, version_id, seq, info, state)
           SELECT $1::text, $2::text, $3::text, $4::bigint, $5::jsonb, $6::bytea
-          WHERE ${there()}`,
-        [namespace, id, version.id, version.seq, JSON.stringify(version), state]
+          WHERE ${there()} AND ${holds(7)}`,
+        [namespace, id, version.id, version.seq, JSON.stringify(version), state, epoch ?? null]
       )
+      await fenced(namespace, id, epoch)
     },
 
     versionState: async (namespace, id, versionId) => {

@@ -107,15 +107,16 @@ export interface Storage {
    * one with a `StaleLease`, so a node that lost a document cannot write it.
    */
   append(namespace: string, id: string, entries: LogEntry[], epoch?: number): Promise<void>
-  /** Keeps the whole of a document at a log position */
-  checkpoint(namespace: string, id: string, checkpoint: Checkpoint, seq: number): Promise<void>
-  appendRecord(namespace: string, id: string, record: DocumentRecord): Promise<void>
+  /** Keeps the whole of a document at a log position; fenced by `epoch` as `append` is */
+  checkpoint(namespace: string, id: string, checkpoint: Checkpoint, seq: number, epoch?: number): Promise<void>
+  /** Keeps a record; fenced by `epoch` as `append` is */
+  appendRecord(namespace: string, id: string, record: DocumentRecord, epoch?: number): Promise<void>
   /** The log, from a position on: who changed what, kept whole whatever was checkpointed */
   log(namespace: string, id: string, from?: number): Promise<LogEntry[]>
-  /** Keeps a version: what it is, and the content's state at it */
-  addVersion(namespace: string, id: string, version: VersionInfo, state: Uint8Array): Promise<void>
-  /** Adds entries to a document's history, in order */
-  appendHistory(namespace: string, id: string, entries: HistoryEntry[]): Promise<void>
+  /** Keeps a version: what it is, and the content's state at it; fenced by `epoch` as `append` is */
+  addVersion(namespace: string, id: string, version: VersionInfo, state: Uint8Array, epoch?: number): Promise<void>
+  /** Adds entries to a document's history, in order; fenced by `epoch` as `append` is */
+  appendHistory(namespace: string, id: string, entries: HistoryEntry[], epoch?: number): Promise<void>
   /** A document's history, after an entry on */
   history(namespace: string, id: string, from?: number): Promise<HistoryEntry[]>
   /** The content's state at a version */

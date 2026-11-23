@@ -870,6 +870,21 @@ export class DocumentOwner {
     }
   }
 
+  /**
+   * A write beside the log, fenced as the log is: refused for a lease passed
+   * to another node, this one lets the document go
+   */
+  private async fenced<T>(write: Promise<T>): Promise<T> {
+    try {
+      return await write
+    } catch (error) {
+      if (error instanceof StaleLease) {
+        this.giveUp()
+      }
+      throw error
+    }
+  }
+
   private resetShadows() {
     for (const layer of [...this.shadows.keys()]) {
       this.shadows.set(layer, this.copy(layer))
@@ -1047,12 +1062,12 @@ export class DocumentOwner {
     for (const [layer, doc] of this.layers) {
       states[layer] = Y.encodeStateAsUpdate(doc)
     }
-    await this.storage.checkpoint(this.namespace, this.id, {
+    await this.fenced(this.storage.checkpoint(this.namespace, this.id, {
       states,
       ...(this.type.history
         ? { attributions: this.encodedAttributions((bytes) => bytes), people: this.people, reviewed: Y.encodeIdSet(this.reviewed) }
         : {})
-    }, this.seq)
+    }, this.seq, this.epoch))
     await this.signHead()
   }
 
@@ -1217,7 +1232,7 @@ export class DocumentOwner {
       ...(actor.onBehalfOf ? { onBehalfOf: actor.onBehalfOf } : {}),
       data
     }
-    await this.storage.appendRecord(this.namespace, this.id, record)
+    await this.fenced(this.storage.appendRecord(this.namespace, this.id, record, this.epoch))
     if (this.type.history) {
       // A record is part of the history too: in the chain, beside the writes
       await this.sealAside('record', actor, connection, { record: String(record.seq), kind },
@@ -1408,7 +1423,7 @@ export class DocumentOwner {
     }, this.historyHead.hash)
     // The head moves once the entry is stored: a failed write leaves the
     // chain as it was, and the log's writes are folded again on the next load
-    await this.storage.appendHistory(this.namespace, this.id, [entry])
+    await this.fenced(this.storage.appendHistory(this.namespace, this.id, [entry], this.epoch))
     this.historyHead = { seq: entry.seq, hash: entry.hash, to: entry.to }
   }
 
@@ -1444,7 +1459,7 @@ export class DocumentOwner {
       from: this.historyHead.to, to: this.historyHead.to, layer: 'content', at, until: at,
       actor: await this.keyed(actor), ...(connection ? { connection } : {}), kind, refs, payload
     }, this.historyHead.hash)
-    await this.storage.appendHistory(this.namespace, this.id, [entry])
+    await this.fenced(this.storage.appendHistory(this.namespace, this.id, [entry], this.epoch))
     this.historyHead = { seq: entry.seq, hash: entry.hash, to: entry.to }
   }
 
@@ -1453,7 +1468,7 @@ export class DocumentOwner {
     // A version cuts the history: what comes after it is another entry
     await this.flushHistory()
     const version: VersionInfo = { id: randomUUID(), seq, at: Date.now(), ...what }
-    await this.storage.addVersion(this.namespace, this.id, version, state)
+    await this.fenced(this.storage.addVersion(this.namespace, this.id, version, state, this.epoch))
     this.versions.push(version)
     await this.signHead()
     for (const opening of this.openings) {

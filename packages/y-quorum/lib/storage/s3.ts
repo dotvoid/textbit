@@ -189,8 +189,8 @@ export function s3(inner: Storage, bucket: S3Bucket, options: S3Options = {}): S
       checkpointAt.set(docKey(namespace, id), 0)
     },
     append: (namespace, id, entries, epoch) => inner.append(namespace, id, entries, epoch),
-    checkpoint: async (namespace, id, checkpoint, seq) => {
-      await inner.checkpoint(namespace, id, await store(namespace, id, checkpoint, seq), seq)
+    checkpoint: async (namespace, id, checkpoint, seq, epoch) => {
+      await inner.checkpoint(namespace, id, await store(namespace, id, checkpoint, seq), seq, epoch)
       // Only once the inner storage points at the new objects are the old ones
       // let go
       const key = docKey(namespace, id)
@@ -200,13 +200,13 @@ export function s3(inner: Storage, bucket: S3Bucket, options: S3Options = {}): S
         await bucket.delete(`${folder(namespace, id)}checkpoint/${before}/`)
       }
     },
-    appendRecord: (namespace, id, record) => inner.appendRecord(namespace, id, record),
+    appendRecord: (namespace, id, record, epoch) => inner.appendRecord(namespace, id, record, epoch),
     log: (namespace, id, from) => inner.log(namespace, id, from),
-    addVersion: async (namespace, id, version, state) => {
+    addVersion: async (namespace, id, version, state, epoch) => {
       const key = `${folder(namespace, id)}versions/${encodeURIComponent(version.id)}`
-      await inner.addVersion(namespace, id, version, await put(key, state))
+      await inner.addVersion(namespace, id, version, await put(key, state), epoch)
     },
-    appendHistory: (namespace, id, entries) => inner.appendHistory(namespace, id, entries),
+    appendHistory: (namespace, id, entries, epoch) => inner.appendHistory(namespace, id, entries, epoch),
     history: (namespace, id, from) => inner.history(namespace, id, from),
     versionState: async (namespace, id, versionId) => {
       const kept = await inner.versionState(namespace, id, versionId)

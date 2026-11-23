@@ -24,7 +24,7 @@ const people: Record<string, Principal> = {
 const servers: QuorumServer[] = []
 const clients: Client[] = []
 
-async function node(id: string, storage: Storage): Promise<{ server: QuorumServer, url: string }> {
+async function node(id: string, storage: Storage, leaseTtl = 300): Promise<{ server: QuorumServer, url: string }> {
   // The address is known once it listens; the server reads it when it takes a lease
   const self: Node = { id, address: '' }
   const server = createServer({
@@ -33,7 +33,7 @@ async function node(id: string, storage: Storage): Promise<{ server: QuorumServe
     authenticate: (token) => (people[token] ? { principal: people[token], namespaces: ['news'] } : null),
     node: self,
     nodeSecret: 'shared between the nodes',
-    leaseTtl: 300,
+    leaseTtl,
     idle: 50
   })
   const http = await server.listen(0)
@@ -155,6 +155,28 @@ describe('more than one node', () => {
     await storage.lease!('news', 'c-4', { id: 'b', address: 'b' }, 1000)
     const entry = { seq: 1, at: 0, layer: 'content' as const, actor: { principal: people.alice }, update: new Uint8Array() }
     await expect(storage.append('news', 'c-4', [entry], first.epoch)).rejects.toBeInstanceOf(StaleLease)
+  })
+
+  it('writes no history or checkpoint from a node whose lease passed on', async () => {
+    const storage = memory()
+    // Renewed rarely: the writes beside the log find the lease gone first
+    const a = await node('a', storage, 60_000)
+    await a.server.create('news', 'c-8', 'example/article', { body: [paragraph('p', 'Calm.')] })
+    const connection = client(a.url, 'alice')
+    const alice = await connection.open('news', 'c-8')
+    paragraphOf(alice).insert(0, 'Alice. ')
+    await until(() => !alice.hasUnsavedChanges)
+    expect(await storage.log('news', 'c-8')).toHaveLength(1)
+    const checkpoint = (await storage.load('news', 'c-8'))!.checkpoint
+
+    // Taken over while the entry for Alice's write is still open; she leaves,
+    // and unloading would seal it and checkpoint
+    await storage.releaseLease!('news', 'c-8', 'a')
+    await storage.lease!('news', 'c-8', { id: 'b', address: 'b' }, 60_000)
+    connection.close()
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    expect(await storage.history('news', 'c-8')).toEqual([])
+    expect((await storage.load('news', 'c-8'))!.checkpoint).toEqual(checkpoint)
   })
 
   it('closes a document deleted on another node, and its node writes nothing more', async () => {

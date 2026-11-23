@@ -199,6 +199,32 @@ describe('postgres storage', () => {
     expect(await storage.log('news', 'a')).toEqual([entry(1), entry(2)])
   })
 
+  it('fences what is written beside the log as it fences the log', async () => {
+    await storage.create('news', 'a', meta, { states: { content: bytes(1) } })
+    const old = await lease('n1')
+    await storage.releaseLease!('news', 'a', 'n1')
+    const taken = await lease('n2')
+    const record = { seq: 1, kind: 'note', at: 1, actor: alice, data: null }
+    const writes = (epoch: number) => [
+      () => storage.appendHistory('news', 'a', [historyEntry(1, 0)], epoch),
+      () => storage.addVersion('news', 'a', version('v', 0), bytes(7), epoch),
+      () => storage.appendRecord('news', 'a', record, epoch),
+      () => storage.checkpoint('news', 'a', { states: { content: bytes(9) } }, 5, epoch)
+    ]
+    for (const write of writes(old.epoch)) {
+      await expect(write()).rejects.toBeInstanceOf(StaleLease)
+    }
+    expect(await storage.history('news', 'a')).toEqual([])
+    expect(await storage.versionState('news', 'a', 'v')).toBeUndefined()
+    expect((await storage.load('news', 'a'))!.checkpoint).toMatchObject({ seq: 0, states: { content: bytes(1) } })
+    for (const write of writes(taken.epoch)) {
+      await write()
+    }
+    expect(await storage.history('news', 'a')).toHaveLength(1)
+    expect(await storage.versionState('news', 'a', 'v')).toEqual(bytes(7))
+    expect((await storage.load('news', 'a'))!.checkpoint).toMatchObject({ seq: 5, states: { content: bytes(9) } })
+  })
+
   it('deletes a document, or a whole namespace, and nothing else', async () => {
     for (const [namespace, id] of [['news', 'a'], ['news', 'b'], ['sport', 'a']]) {
       const states = { content: bytes(1), comments: bytes(2) }

@@ -90,8 +90,16 @@ export function sqlite(file: string): Storage {
 
   // Writes beside a document only while it is there: what a node that has not
   // noticed it was deleted writes is not kept
-  function whileThere(namespace: string, id: string, work: () => void) {
+  // Fenced: a node whose lease passed to another writes nothing
+  function fence(namespace: string, id: string, epoch: number | undefined) {
+    if (epoch !== undefined && (findLease.get(namespace, id) as Lease | undefined)?.epoch !== epoch) {
+      throw new StaleLease(namespace, id)
+    }
+  }
+
+  function whileThere(namespace: string, id: string, epoch: number | undefined, work: () => void) {
     transaction(() => {
+      fence(namespace, id, epoch)
       if (loadDocument.get(namespace, id)) {
         work()
       }
@@ -177,17 +185,14 @@ export function sqlite(file: string): Storage {
     },
     append: async (namespace, id, entries, epoch) => {
       transaction(() => {
-        // Fenced: a node whose lease passed to another writes nothing
-        if (epoch !== undefined && (findLease.get(namespace, id) as Lease | undefined)?.epoch !== epoch) {
-          throw new StaleLease(namespace, id)
-        }
+        fence(namespace, id, epoch)
         for (const entry of entries) {
           insertEntry.run(namespace, id, entry.seq, entry.at, entry.layer, JSON.stringify(entry.actor), entry.update)
         }
       })
     },
-    checkpoint: async (namespace, id, checkpoint, seq) => {
-      whileThere(namespace, id, () => {
+    checkpoint: async (namespace, id, checkpoint, seq, epoch) => {
+      whileThere(namespace, id, epoch, () => {
         updateCheckpoint.run(checkpoint.states.content ?? new Uint8Array(), seq, namespace, id)
         putParts(namespace, id, checkpoint)
       })
@@ -201,8 +206,8 @@ export function sqlite(file: string): Storage {
           actor: JSON.parse(entry.actor) as Actor,
           update: new Uint8Array(entry.update_)
         })),
-    appendHistory: async (namespace, id, entries) => {
-      whileThere(namespace, id, () => {
+    appendHistory: async (namespace, id, entries, epoch) => {
+      whileThere(namespace, id, epoch, () => {
         for (const entry of entries) {
           const { payload, ...rest } = entry
           insertHistory.run(namespace, id, entry.seq, JSON.stringify(rest), payload ?? null, entry.hash)
@@ -214,8 +219,8 @@ export function sqlite(file: string): Storage {
         ...(JSON.parse(row.entry) as Omit<HistoryEntry, 'payload'>),
         ...(row.payload ? { payload: new Uint8Array(row.payload) } : {})
       })),
-    addVersion: async (namespace, id, version, state) => {
-      whileThere(namespace, id, () => {
+    addVersion: async (namespace, id, version, state, epoch) => {
+      whileThere(namespace, id, epoch, () => {
         insertVersion.run(namespace, id, version.id, version.seq, JSON.stringify(version), state)
       })
     },
@@ -223,8 +228,8 @@ export function sqlite(file: string): Storage {
       const row = loadVersionState.get(namespace, id, versionId) as { state: Uint8Array } | undefined
       return row ? new Uint8Array(row.state) : undefined
     },
-    appendRecord: async (namespace, id, record) => {
-      whileThere(namespace, id, () => {
+    appendRecord: async (namespace, id, record, epoch) => {
+      whileThere(namespace, id, epoch, () => {
         insertRecord.run(
           namespace, id, record.seq, record.kind, record.at, JSON.stringify(record.actor),
           record.onBehalfOf ? JSON.stringify(record.onBehalfOf) : null,
@@ -264,7 +269,7 @@ export function sqlite(file: string): Storage {
       })
     },
     addPeople: async (namespace, id, people) => {
-      whileThere(namespace, id, () => {
+      whileThere(namespace, id, undefined, () => {
         const put = db.prepare('INSERT OR REPLACE INTO people VALUES (?, ?, ?, ?)')
         for (const [key, person] of Object.entries(people)) {
           put.run(namespace, id, key, JSON.stringify(person))
@@ -283,7 +288,7 @@ export function sqlite(file: string): Storage {
         return row.principal === principal
       }
       let claimed = false
-      whileThere(namespace, id, () => {
+      whileThere(namespace, id, undefined, () => {
         insertClaim.run(namespace, id, client, principal)
         claimed = true
       })
