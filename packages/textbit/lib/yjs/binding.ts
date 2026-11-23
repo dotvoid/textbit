@@ -285,15 +285,18 @@ export function bindField(editor: Editor, field: Y.Node, options: TBBindOptions 
       if (key === 'properties') {
         const was = attrsOf({ properties: old.properties })
         const now = attrsOf({ properties: next.properties })
+        // Written by textbit 2, all in one attribute: every property goes to
+        // its own, not only the changed ones, before that attribute goes
+        const legacy = y.hasAttr('properties')
         for (const name of keysOf(was, now)) {
           if (now[name] === undefined) {
             y.deleteAttr(name)
-          } else if (canonical(now[name]) !== canonical(was[name])) {
+          } else if (legacy || canonical(now[name]) !== canonical(was[name])) {
             y.setAttr(name, now[name])
           }
         }
-        if (y.hasAttr('properties')) {
-          y.deleteAttr('properties') // written by textbit 2: its properties now one by one
+        if (legacy) {
+          y.deleteAttr('properties')
         }
         continue
       }

@@ -1,0 +1,75 @@
+# The adopter review: what lands before 3.0
+
+On 23 November 2026 a project moving from textbit 2, Y.js 13 and Hocuspocus reviewed the `v3`
+branch at `85acad4`. Its findings are kept here by their labels: S for the server and the
+write pipeline, C for the client, T for core, and M for the majors.
+
+The rule for sorting them: after 3.0 only additions are allowed. So everything that is wrong,
+and everything whose shape would change later, lands before 3.0. Pure additions come in 3.x.
+
+## Decided
+
+- **The 2.x break stays clean.** No `fromV2Plugin`, deprecated aliases or codemod. T1 is
+  fixed, and `migrateField()` brings stored 2.x elements along.
+- **`host()` needs its cache given.** `sqlite(path)` for one node, `postgres` for several,
+  `memory()` only when chosen. Storing the host's JSON is retried and its failures reported.
+  `close()` goes on past a document that fails.
+- **Stored entries name people by key.** Log entries, records and versions hold `kind:id`.
+  Names live only in the register, `server.erasePerson(key)` empties a person's entry, and
+  presence sends only the fields the host chooses. Whether history stays attributable after
+  erasure is each host's call.
+
+## Before 3.0
+
+Blockers: S1 to S7, C1, C2 and T1.
+
+Majors that are bugs, or that change a stored, sent or public shape:
+
+- **Server:**
+  - M1: verification can require signatures, and pruning keeps them;
+  - M2: `onSave` answers the client and runs outside the queue;
+  - M4: `expiresAt`, `reauthorize` and `disconnect`;
+  - M5: as decided above;
+  - M6: `onError`, and `close()` stops taking connections first;
+  - M7: `HostStore.delete`, and `store` gets `seq` and `incarnation`;
+  - M8: the Postgres schema is versioned and its SQL exported;
+  - M9 and M10: failed appends;
+  - M11 and M12: a closed schema and `optional` enforced;
+  - M14: debounces with a maximum wait;
+  - M13, in part: held updates only from writers.
+- **Client:**
+  - M16: `flush()`, kept apart from versions;
+  - M17 and M18: records counted as unsaved, and an `unsaved` event;
+  - M19: `signal` and `timeout`;
+  - M20 and M21: rebuilding aside, and the shape of a rejection;
+  - M22: no presence until an editor sets it;
+  - M24: MCP results once the server accepts;
+  - from M23, timers `unref`'d.
+- **Core:**
+  - M25, in part: the anchor fallback searches the following blocks, a split keeps the larger
+    half's node, and the limits are documented;
+  - M26 to M29: binding a wrapped editor, blocks without ids, composition, undo's selection;
+  - M31: agent runs' UndoManagers.
+
+Also before 3.0:
+
+- the whole "decide before 3.0" list;
+- the documentation that does not match the code;
+- the smaller things that are bugs.
+
+## 3.x, as additions
+
+- M13, the rest: id sets kept as the document changes, claim holders cached and capabilities
+  memoized.
+- M15: new model kinds (`set`, `nullable`, `json`, maps, `variant`, constraints, validators
+  for records). The `date` and `oneOf` fixes are not additions and land before 3.0.
+- M23: an open mode for writing, and pools.
+- M30: reconciling only the range a remote change names.
+- The "make adopting easy" list: local copies in IndexedDB, a React package, inferred types,
+  events with an outbox, `stats()`, and a minimal-diff `writeFieldValue`.
+
+## Done
+
+Each fix is listed here as it is merged, with its commit.
+
+- T1: a 2.x element's properties all move when one changes; `migrateField()`.
