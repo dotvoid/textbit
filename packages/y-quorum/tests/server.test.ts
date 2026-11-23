@@ -138,7 +138,7 @@ describe('writes', () => {
     const rejected = await bob.next(ToClient.REJECTED)
     expect(rejected.header.code).toBe('not-allowed')
     expect(rejected.payload).toEqual(sent)
-    expect(await server.read('news', 'plan-1')).toMatchObject({ title: [{ children: [{ text: 'Harbour feature' }] }] })
+    expect((await server.read('news', 'plan-1'))?.json).toMatchObject({ title: [{ children: [{ text: 'Harbour feature' }] }] })
   })
 
   it('decides per field: a meta-editor may change the slug, not the title', async () => {
@@ -243,12 +243,12 @@ describe('writes', () => {
     const accepted = await server.transact('news', 'plan-1', { principal: people.ingest }, (content) => {
       content.setAttr('due', '2026-12-24')
     })
-    expect(accepted).toBe(true)
+    expect(accepted).toMatchObject({ ok: true, seq: 1, records: [] })
     const update = await bob.next(ToClient.UPDATE)
     Y.applyUpdate(b.doc, update.payload)
     expect(b.doc.get('content').getAttr('due')).toBe('2026-12-24')
     const refused = await server.transact('news', 'plan-1', { principal: people.bob }, (content) => content.setAttr('due', 'never'))
-    expect(refused).toBe(false)
+    expect(refused).toMatchObject({ ok: false, code: 'not-allowed' })
   })
 })
 

@@ -143,7 +143,7 @@ describe('agents over MCP', () => {
     const alice = await connect('alice:copy')
     const set = await call(alice, 'document_set_field', { doc: 'news/a-1', path: 'status', value: 'ready' })
     expect(set.error).toBe(false)
-    await expect.poll(async () => (await server.read('news', 'a-1'))?.status).toBe('ready')
+    await expect.poll(async () => (await server.read('news', 'a-1'))?.json.status).toBe('ready')
 
     const read = await call(alice, 'document_read', { doc: 'news/a-1' })
     const revision = read.text.match(/revision: (\S+)/)![1]
@@ -155,7 +155,7 @@ describe('agents over MCP', () => {
 
     expect((await call(alice, 'document_suggest', { doc: 'news/a-1', revision, operations })).error).toBe(false)
     await expect.poll(async () => (await call(alice, 'suggestions_list', { doc: 'news/a-1' })).text).toContain('agent:copy')
-    expect(JSON.stringify((await server.read('news', 'a-1'))?.title)).toContain('"Harbour"')
+    expect(JSON.stringify((await server.read('news', 'a-1'))?.json.title)).toContain('"Harbour"')
   })
 
   it('never does more than the person may: a suggester’s agent suggests and comments, but does not edit', async () => {

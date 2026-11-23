@@ -203,9 +203,9 @@ describe('agents and code', () => {
     await start([p('a', 'One')])
     const set = (status: string) => server.transact('news', 'p-1', importer,
       (content) => content.setAttr('status', status))
-    expect(await set('lost')).toBe(false)
-    expect(await set('ready')).toBe(true)
-    expect((await server.read('news', 'p-1'))?.status).toBe('ready')
+    expect(await set('lost')).toMatchObject({ ok: false, code: 'invalid' })
+    expect(await set('ready')).toMatchObject({ ok: true })
+    expect((await server.read('news', 'p-1'))?.json.status).toBe('ready')
   })
 })
 

@@ -188,7 +188,7 @@ export function s3(inner: Storage, bucket: S3Bucket, options: S3Options = {}): S
       await inner.create(namespace, id, meta, await store(namespace, id, checkpoint, 0))
       checkpointAt.set(docKey(namespace, id), 0)
     },
-    append: (namespace, id, entries, epoch) => inner.append(namespace, id, entries, epoch),
+    append: (namespace, id, entries, epoch, records) => inner.append(namespace, id, entries, epoch, records),
     checkpoint: async (namespace, id, checkpoint, seq, epoch) => {
       await inner.checkpoint(namespace, id, await store(namespace, id, checkpoint, seq), seq, epoch)
       // Only once the inner storage points at the new objects are the old ones

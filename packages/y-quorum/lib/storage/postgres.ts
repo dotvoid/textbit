@@ -256,38 +256,56 @@ export function postgres(db: PostgresClient, options: PostgresOptions = {}): Sto
       )
     },
 
-    append: async (namespace, id, entries, epoch) => {
-      if (!entries.length) {
+    append: async (namespace, id, entries, epoch, records = []) => {
+      if (!entries.length && !records.length) {
         return
       }
-      const rows = (first: number) => values(
+      // $1 and $2 name the document, $3 the epoch; the log's rows, then the records'
+      const log = values(
         entries.map((entry) => [
           entry.seq, entry.at, entry.layer, JSON.stringify(entry.actor), entry.update
         ]),
         ['bigint', 'bigint', 'text', 'jsonb', 'bytea'],
-        first
+        4
       )
-      const insert = (sql: string) => `
-        INSERT INTO ${t('log')} (namespace, id, seq, at, layer, actor, body)
-        SELECT $1, $2, v.seq, v.at, v.layer, v.actor, v.body
-        FROM (VALUES ${sql}) AS v(seq, at, layer, actor, body)`
-      if (epoch === undefined) {
-        const { sql, params } = rows(3)
-        await query(insert(sql), [namespace, id, ...params])
-        return
-      }
+      const kept = values(
+        records.map((record) => [
+          record.seq, record.kind, record.at, JSON.stringify(record.actor),
+          record.onBehalfOf ? JSON.stringify(record.onBehalfOf) : null,
+          JSON.stringify(record.data ?? null)
+        ]),
+        ['bigint', 'text', 'bigint', 'jsonb', 'jsonb', 'jsonb'],
+        4 + log.params.length
+      )
       // The lease row is share-locked while the log is written: a node taking the
       // document over waits for this write, and a write after the takeover sees
-      // the new epoch and inserts nothing
-      const { sql, params } = rows(4)
-      const inserted = await query(
-        `WITH held AS (
-          SELECT 1 FROM ${t('leases')} WHERE namespace = $1 AND id = $2 AND epoch = $3 FOR SHARE
-        )
-        ${insert(sql)} WHERE EXISTS (SELECT 1 FROM held) RETURNING seq`,
-        [namespace, id, epoch, ...params]
+      // the new epoch and inserts nothing. The records go in the same statement,
+      // so they are kept with the writes or not at all.
+      const statements = [`${held(3)}`]
+      if (entries.length) {
+        statements.push(`logged AS (
+          INSERT INTO ${t('log')} (namespace, id, seq, at, layer, actor, body)
+          SELECT $1, $2, v.seq, v.at, v.layer, v.actor, v.body
+          FROM (VALUES ${log.sql}) AS v(seq, at, layer, actor, body)
+          WHERE ${holds(3)}
+          RETURNING seq
+        )`)
+      }
+      if (records.length) {
+        statements.push(`recorded AS (
+          INSERT INTO ${t('records')}
+          SELECT $1::text, $2::text, v.seq, v.kind, v.at, v.actor, v.on_behalf_of, v.data
+          FROM (VALUES ${kept.sql}) AS v(seq, kind, at, actor, on_behalf_of, data)
+          WHERE ${holds(3)}
+          RETURNING seq
+        )`)
+      }
+      const [row] = await query(
+        `WITH ${statements.join(', ')}
+        SELECT ${holds(3)} AS held`,
+        [namespace, id, epoch ?? null, ...log.params, ...kept.params]
       )
-      if (!inserted.length) {
+      if (!row?.held) {
         throw new StaleLease(namespace, id)
       }
     },

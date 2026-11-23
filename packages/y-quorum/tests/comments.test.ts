@@ -118,7 +118,7 @@ describe('comments', () => {
     // Stored as comments, not as a change to the content
     const log = await storage.log('news', 'c-1')
     expect(log.map((entry) => entry.layer)).toEqual(['comments', 'comments'])
-    expect(await server.read('news', 'c-1')).not.toHaveProperty(COMMENTS)
+    expect((await server.read('news', 'c-1'))?.json).not.toHaveProperty(COMMENTS)
   })
 
   it('a reader may not comment', async () => {

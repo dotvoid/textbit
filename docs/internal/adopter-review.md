@@ -79,3 +79,6 @@ Each fix is listed here as it is merged, with its commit.
 - S2: `host()` needs its cache; a failing store is retried and reported; unloading retries;
   `close()` stops taking connections and goes on past a failing document; `listen()` rejects
   on a port in use.
+- S3, S7: `transact` returns a result, refuses what `authorize` turns away, takes `records`
+  (judged before, stored in one append) and `ifSeq`; `read` gives `seq` and `incarnation`;
+  `rpc` handlers get `server.as(auth)`.
