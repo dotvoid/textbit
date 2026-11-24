@@ -15,7 +15,9 @@ const figure: PluginDefinition = {
       description: 'A picture',
       properties: {
         src: { type: 'string', required: true },
-        fit: { type: 'string', enum: ['cover', 'contain'] }
+        fit: { type: 'string', enum: ['cover', 'contain'] },
+        crop: { type: 'object', description: 'What of the picture is shown' },
+        tags: { type: 'array' }
       }
     },
     children: [
@@ -94,6 +96,13 @@ describe('validate', () => {
       paragraph('p', [{ text: 'Hi ' }, { text: 'there', 'test/bold': true }]),
       picture()
     ], PLUGINS)).toEqual([])
+  })
+
+  test('takes JSON in properties: an object or an array where the schema says so', () => {
+    const crop = { x: 0.1, y: 0, w: 0.8, h: 1 }
+    expect(codes([picture({ properties: { src: 'a.png', crop, tags: ['harbour'] } })])).toEqual([])
+    expect(codes([picture({ properties: { src: 'a.png', crop: [crop], tags: 'harbour' } })]))
+      .toEqual(['invalid-property@0', 'invalid-property@0'])
   })
 
   test('names a missing required property, a wrong value and an undeclared one', () => {
@@ -181,7 +190,12 @@ describe('toJsonSchema', () => {
     expect(JSON.stringify(json.items)).toContain('#/$defs/test~1figure')
     expect(defs['test/figure'].required).toEqual(['type', 'class', 'children', 'id', 'properties'])
     expect((defs['test/figure'].properties as Record<string, { properties?: unknown }>).properties.properties)
-      .toEqual({ src: { type: 'string' }, fit: { type: 'string', enum: ['cover', 'contain'] } })
+      .toEqual({
+        src: { type: 'string' },
+        fit: { type: 'string', enum: ['cover', 'contain'] },
+        crop: { type: 'object', description: 'What of the picture is shown' },
+        tags: { type: 'array' }
+      })
   })
 
   test('every reference resolves', () => {

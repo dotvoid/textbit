@@ -6,6 +6,7 @@ export type {
   TextbitElement as TBElement,
   TextbitText as TBText,
   TextbitRange as TBRange,
+  JsonValue as TBJsonValue,
   PluginInitFunction as TBPluginInitFunction,
   Resource as TBResource,
   Plugin as TBPlugin,

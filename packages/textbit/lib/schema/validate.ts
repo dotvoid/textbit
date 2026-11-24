@@ -291,12 +291,16 @@ function normalizationChanges(document: Descendant[], plugins?: PluginDefinition
 }
 
 function fits(property: PropertySchema, value: unknown): boolean {
-  return typeof value === property.type
+  const kind = Array.isArray(value) ? 'array' : value === null ? 'null' : typeof value
+  return kind === property.type
     && (!property.enum || property.enum.includes(value as string | number))
 }
 
 function expected(property: PropertySchema): string {
-  return property.enum ? `one of ${property.enum.map((v) => JSON.stringify(v)).join(', ')}` : `a ${property.type}`
+  if (property.enum) {
+    return `one of ${property.enum.map((v) => JSON.stringify(v)).join(', ')}`
+  }
+  return property.type === 'array' || property.type === 'object' ? `an ${property.type}` : `a ${property.type}`
 }
 
 function issue(

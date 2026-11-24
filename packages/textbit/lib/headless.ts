@@ -96,5 +96,6 @@ export type {
   TextbitEditor as TBEditor,
   TextbitElement as TBElement,
   TextbitText as TBText,
-  TextbitRange as TBRange
+  TextbitRange as TBRange,
+  JsonValue as TBJsonValue
 } from './types/slate'
