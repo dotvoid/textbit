@@ -48,7 +48,8 @@ const editor = createTextbitEditor({ plugins, shared: body })
 - **`client.open` resolves once the document has arrived,** so the editor shows it from the
   start. The editor is bound at once: there is nothing to connect.
 - **When the agent leaves,** release the editor's binding with `sharedOf(editor)?.release()`,
-  then `handle.release()` and `client.close()`.
+  then `handle.release()` and `await client.close({ flush: true })`, so what it wrote last
+  is stored before the connection goes.
 
 Anything a server writes to a shared document should go through such an editor rather than
 into the Y.js nodes directly: the editor repairs what it writes, by the plugins' rules, before

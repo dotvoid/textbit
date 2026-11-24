@@ -132,3 +132,8 @@ Each fix is listed here as it is merged, with its commit.
   than five times their delay after the first, so steady writes no longer put them off.
 - From M15, the fixes: `date()` is a day alone; `dateTime()` is a moment and needs its zone;
   `oneOf` takes numbers too.
+- M16, M17, M18: `handle.flush()` resolves once everything so far is stored and rejects on a
+  refusal or a close; `client.close({ flush, timeout })`; `save()` stays the version. Records
+  count as unsaved, so a released document with a record waiting is kept until it is stored.
+  An `unsaved` event, and `client.hasUnsavedChanges` and `client.unsaved()`, released
+  documents included.
