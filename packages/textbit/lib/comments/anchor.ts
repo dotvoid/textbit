@@ -3,7 +3,7 @@
 // editor also stores the quote within its block, which serves where positions
 // cannot, such as a document restored from JSON.
 import * as Y from '@y/y'
-import { Editor, Element, Node, Point, Range, Text, type Path } from 'slate'
+import { Editor, Element, Node, Path, Point, Range, Text } from 'slate'
 import { sharedOf } from '../yjs/binding'
 import { pointToRelativePosition, relativePositionToPoint } from '../yjs/positions'
 import type { CommentAnchor } from './types'
@@ -85,7 +85,9 @@ function toPoint(editor: Editor, encoded: string): Point | undefined {
 // the one nearest where it was. With the text around it known, one side at
 // least must still match: another occurrence elsewhere is other text, and a
 // comment never moves to it. A quote that went on into the blocks after its
-// own, as a selection across blocks does, is found there too.
+// own, as a selection across blocks does, is found there too. Not in its
+// block, it is looked for in the few blocks after it: where the end of a
+// paragraph goes when someone presses Enter before the quote.
 function findQuote(editor: Editor, anchor: CommentAnchor): Range | undefined {
   if (!anchor.quote || !anchor.block) {
     return undefined
@@ -97,24 +99,48 @@ function findQuote(editor: Editor, anchor: CommentAnchor): Range | undefined {
   if (!entry) {
     return undefined
   }
-  const [block, path] = entry
-  const text = Node.string(block)
+  const [, path] = entry
+  const own = quoteIn(editor, path, anchor, anchor.offset ?? 0)
+  if (own) {
+    return own
+  }
+  let next = path
+  for (let k = 0; k < FOLLOWING_BLOCKS; k++) {
+    next = Path.next(next)
+    if (!Node.has(editor, next)) {
+      return undefined
+    }
+    const found = quoteIn(editor, next, anchor, 0)
+    if (found) {
+      return found
+    }
+  }
+  return undefined
+}
+
+/** How many blocks after its own a quote is looked for in */
+const FOLLOWING_BLOCKS = 5
+
+// The quote in one block, starting there: the best occurrence by the text
+// around it, then by how near it is to `wanted`
+function quoteIn(editor: Editor, path: Path, anchor: CommentAnchor, wanted: number): Range | undefined {
+  const quote = anchor.quote!
+  const text = Node.string(Node.get(editor, path))
   // From the start of the block on, as Editor.string joins blocks: with nothing between
   const onwards = Editor.string(editor,
     { anchor: Editor.start(editor, path), focus: Editor.end(editor, []) })
   const found: number[] = []
-  let at = onwards.indexOf(anchor.quote)
+  let at = onwards.indexOf(quote)
   while (at !== -1 && at < text.length) {
     found.push(at)
-    at = onwards.indexOf(anchor.quote, at + 1)
+    at = onwards.indexOf(quote, at + 1)
   }
   if (!found.length) {
     return undefined
   }
-  const wanted = anchor.offset ?? 0
   // An empty side is the edge of the block, not any text at all
   const sides = (at: number) => {
-    const end = at + anchor.quote.length
+    const end = at + quote.length
     const { prefix, suffix } = anchor
     return {
       before: prefix !== undefined && (prefix === '' ? at === 0 : text.slice(0, at).endsWith(prefix)),
@@ -136,7 +162,7 @@ function findQuote(editor: Editor, anchor: CommentAnchor): Range | undefined {
     return order < 0 || (order === 0 && Math.abs(a - wanted) <= Math.abs(b - wanted)) ? a : b
   })
   const start = pointFrom(editor, path, best)
-  const end = pointFrom(editor, path, best + anchor.quote.length)
+  const end = pointFrom(editor, path, best + quote.length)
   return start && end ? { anchor: start, focus: end } : undefined
 }
 

@@ -279,11 +279,26 @@ export function bindField(editor: Editor, field: Y.Node, options: TBBindOptions 
         const element = node as Element
         const from = yOffset(element, op.position)
         const length = yOffset(element, element.children.length) - from
-        if (length) {
-          write(yNodeAt(op.path), at(from).delete(length).done())
-        }
         const sibling = { ...(op.properties as Partial<Element>), children: element.children.slice(op.position) } as Element
         const { parent, offset } = locate(op.path)
+        const original = yNodeAt(op.path)
+        if (length > from) {
+          // The larger half keeps the Y.js node, and with it what others type
+          // in it at the same time and the positions anchored there. It takes
+          // the new element's attributes; the smaller half before it is new.
+          const was = withoutChildren(element)
+          const will = withoutChildren(sibling)
+          const head = { ...was, children: element.children.slice(0, op.position) } as Element
+          if (from) {
+            write(original, at(0).delete(from).done())
+          }
+          setAttributes(original, was, will)
+          write(parent, at(offset).insert([elementDelta(head)]).done())
+          return
+        }
+        if (length) {
+          write(original, at(from).delete(length).done())
+        }
         write(parent, at(offset + 1).insert([elementDelta(sibling)]).done())
         return
       }
@@ -819,6 +834,11 @@ function changedBlocks(change: delta.DeltaAny): number[] | undefined {
 function at(offset: number): delta.DeltaBuilderAny {
   const d: delta.DeltaBuilderAny = delta.create()
   return offset ? d.retain(offset) : d
+}
+
+// An element's attributes alone
+function withoutChildren(element: Element): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(element).filter(([key]) => key !== 'children'))
 }
 
 // Everything of a leaf but its text, shown-only marks included

@@ -165,3 +165,7 @@ Each fix is listed here as it is merged, with its commit.
   `Textbit.Root`) and applied when it ends; an own operation made meanwhile is moved through
   them. Others' formatting splits, marks and joins leaves instead of reinserting the block.
   Not yet tried with a real input method in a browser.
+- M25, in part: Enter keeps the Y.js node for the larger half, so typing and positions there
+  survive; a comment's quote is looked for in the five blocks after its own; the collaboration
+  guide says what joins, splits and moves can lose, and recommends id plus quote beside a
+  position. Joins and moves as they were.
