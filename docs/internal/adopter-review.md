@@ -144,3 +144,6 @@ Each fix is listed here as it is merged, with its commit.
   `typed`. A rejection has `layer`, `updates` of that layer only, `dropped` for others (the
   fork's suggestions with the content) and `previous`, frozen copies. `paths` and a write-back
   helper wait: the first changes the REJECTED frame, the second is an addition.
+- M22: a document's awareness starts as `null`; the cursor, pending drops and an agent's
+  presence set it through core's `setPresenceField`, which makes the state when there is none.
+  `AwarenessLike` is now `getLocalState` and `setLocalState`.

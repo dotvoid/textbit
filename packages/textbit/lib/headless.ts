@@ -25,6 +25,8 @@ export {
   relativePositionsToRange,
   withSharedCursor,
   remoteCursors,
+  setPresenceField,
+  type TBPresenceTarget,
   type TBBindOptions,
   type TBSharedField,
   type TBRepairOptions,

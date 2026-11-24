@@ -167,6 +167,11 @@ provider. The server stamps each state with who it belongs to, so nobody appears
 else: their kind, id and what the server's `presence` option shows, by default their name.
 Presence entries carry the same.
 
+A document's awareness starts with no local state, so a document open only to be listed or
+read sends no presence. An editor's cursor sets it once bound. To set a field yourself, use
+`setPresenceField(handle.awareness, field, value)` from `@dotvoid/textbit`, or `setLocalState`:
+Y.js's `setLocalStateField` does nothing while there is no state.
+
 ## Many documents and many views
 
 One connection holds as many documents as the server's limits allow (`limits.open` and

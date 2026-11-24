@@ -1,10 +1,14 @@
-import { AGENT_PRESENCE_FIELD, type TBAgentChange as AgentChange, type TBAgentPresence as AgentPresenceState, type TBAgentStatus as AgentStatus } from '@dotvoid/textbit/headless'
+import {
+  AGENT_PRESENCE_FIELD, setPresenceField, type TBAgentChange as AgentChange,
+  type TBAgentPresence as AgentPresenceState, type TBAgentStatus as AgentStatus,
+  type TBPresenceTarget
+} from '@dotvoid/textbit/headless'
 
-/** What presence needs of a Y.js awareness: setting a field of the local state */
-export interface AwarenessLike {
-  /** Set a field of the local state, as Y.js awareness does */
-  setLocalStateField(field: string, value: unknown): void
-}
+/**
+ * What presence needs of a Y.js awareness: its local state, which is none
+ * until something shows itself
+ */
+export type AwarenessLike = TBPresenceTarget
 
 /**
  * The agent's presence in a shared document, from `createAgentPresence`. Give
@@ -56,7 +60,7 @@ export function createAgentPresence(awareness: AwarenessLike, identity: { name: 
     const next = JSON.stringify(state)
     if (next !== last) {
       last = next
-      awareness.setLocalStateField(AGENT_PRESENCE_FIELD, state)
+      setPresenceField(awareness, AGENT_PRESENCE_FIELD, state)
     }
   }
 
