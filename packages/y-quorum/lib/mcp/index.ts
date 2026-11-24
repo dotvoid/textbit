@@ -441,6 +441,9 @@ export function createMcpModule(options: McpModuleOptions): McpModule {
       handler: async (caller, input) => {
         const document = await documentOf(caller, String(input.doc ?? ''))
         require(document, 'read')
+        if (!document.handle.layers.includes('comments')) {
+          return 'This document has no comments.'
+        }
         const threads = document.handle.comments.threads.map((thread) => ({
           id: thread.id,
           field: thread.anchor.path.join('.'),

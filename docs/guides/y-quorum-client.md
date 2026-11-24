@@ -293,7 +293,10 @@ the id is stored with the record (`record.id`), so this holds across restarts an
 
 ## Comments
 
-For a type with comments, `handle.comments` reads and writes the threads:
+For a type with comments, `handle.comments` reads and writes the threads. For a type without,
+it throws; `handle.layers` says which of `comments` and `suggestions` the type has.
+`handle.commentsDoc` and `handle.suggestionsDoc` exist for every type, empty where it has no
+such layer, and the server refuses what is written there.
 
 ```ts
 const stop = handle.comments.subscribe((threads) => show(threads))

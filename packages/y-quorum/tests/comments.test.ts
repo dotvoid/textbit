@@ -295,17 +295,21 @@ describe('comments', () => {
     }
   })
 
-  it('a type without comments takes none', async () => {
+  it('a type without comments takes none, and says so before anything is written', async () => {
     await start()
     await seed('c-5', 'example/note')
     const alice = await open('alice', 'c-5')
+    expect(alice.layers).toEqual([])
+    expect(() => alice.comments).toThrow(/no comments/)
+
+    // Written past that, into the empty Y.Doc, it is refused all the same
     const refused = rejection(alice)
-
-    expect(alice.comments.rights).toBe('none')
-    alice.comments.create(anchor('c-5'), 'Hm')
-
-    // The document has no comments layer at all
+    alice.commentsDoc.get('comments').setAttr('t1', 'Hm')
     expect((await refused).code).toBe('invalid')
+
+    await seed('c-1')
+    const article = await open('alice', 'c-1')
+    expect(article.layers).toEqual(['comments'])
   })
 
   it('an agent comments as itself, for the person it works for', async () => {

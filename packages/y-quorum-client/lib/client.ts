@@ -288,7 +288,13 @@ export interface DocumentHandle {
    * version: `save` makes one.
    */
   flush(): Promise<number | undefined>
-  /** The comment threads beside the content, for a type with comments */
+  /**
+   * The layers the document's type has beside the content, `comments` and
+   * `suggestions`. `commentsDoc` and `suggestionsDoc` are there for every type,
+   * empty for one without them, and the server refuses what is written there.
+   */
+  readonly layers: Layer[]
+  /** The comment threads beside the content; throws for a type without comments */
   readonly comments: Comments
   /** An origin whose transactions are sent in frames of their own, carrying the claim */
   claimOrigin(claim: ActorClaim): object
@@ -422,6 +428,8 @@ interface DocState extends Opening {
   suggestionsDoc: Y.Doc
   /** Whether the document's type has suggestions, so its fork is kept */
   forked: boolean
+  /** The layers the type has beside the content, as the server said at opening */
+  layers: Layer[]
   awareness: Awareness
   /** Stops sending the layers' changes and the presence; the awareness lives on */
   detach: () => void
@@ -1159,6 +1167,7 @@ class QuorumClient implements Client {
       commentsDoc: new Y.Doc(),
       suggestionsDoc: newFork(),
       forked: false,
+      layers: [],
       awareness: noPresence(new Awareness(doc)),
       detach: () => undefined,
       type: '',
@@ -1337,6 +1346,7 @@ class QuorumClient implements Client {
       }
     }
     state.type = header.type
+    state.layers = (['comments', 'suggestions'] as const).filter((layer) => header.layers?.[layer])
     state.incarnation = header.incarnation
     state.capabilities = header.capabilities
     state.records = header.records ?? state.records
@@ -1874,7 +1884,12 @@ class Handle extends Listeners<DocumentEvents> implements DocumentHandle {
     return this.client.flush(this.state)
   }
 
+  get layers(): Layer[] { return [...this.state.layers] }
+
   get comments(): Comments {
+    if (!this.state.layers.includes('comments')) {
+      throw new QuorumError('invalid', `y-quorum: documents of type ${this.state.type} have no comments`)
+    }
     this.commentsOfHandle ??= new CommentsOfHandle(this, () => this.client.principal)
     return this.commentsOfHandle
   }
