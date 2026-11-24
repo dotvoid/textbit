@@ -1,7 +1,7 @@
 // The Postgres adapter against PGlite, Postgres in this process: the same
 // round trips the memory and SQLite adapters make, leases and fencing, and a
 // server writing through it and a second server reading it back
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PGlite } from '@electric-sql/pglite'
 import type { AddressInfo } from 'node:net'
 import * as Y from '@y/y'
@@ -33,6 +33,9 @@ const lease = (holder: string) => storage.lease!('news', 'a', node(holder), 60_0
 
 let pg: PGlite
 let storage: Storage
+
+// PGlite starts a whole Postgres in WebAssembly: slow when every package's tests run at once
+vi.setConfig({ testTimeout: 30_000 })
 
 beforeEach(() => {
   pg = new PGlite()
