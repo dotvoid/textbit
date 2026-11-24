@@ -510,3 +510,20 @@ describe('Enter in a paragraph someone is typing in', () => {
     expect((a.children[0] as SlateElement).id).toBe('p')
   })
 })
+
+describe('properties', () => {
+  it('keep JSON as it is, through the field and to another editor', () => {
+    const one = new Y.Doc()
+    const crop = { x: 0.1, y: 0, w: 0.8, h: 1, marks: [1, 2] }
+    seedField(one.get('f'), [{ id: 'i', type: 'base/text', class: 'text', properties: { crop }, children: [{ text: 'Pic' }] }] as never)
+    const other = new Y.Doc()
+    Y.applyUpdate(other, Y.encodeStateAsUpdate(one))
+    const a = makeEditor()
+    bindField(a, one.get('f'))
+    const b = makeEditor()
+    bindField(b, other.get('f'))
+    Transforms.setNodes(a, { properties: { crop: { ...crop, w: 0.5 } } } as never, { at: [0] })
+    Y.applyUpdate(other, Y.encodeStateAsUpdate(one, Y.encodeStateVector(other)))
+    expect((b.children[0] as unknown as { properties: unknown }).properties).toEqual({ crop: { ...crop, w: 0.5 } })
+  })
+})

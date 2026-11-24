@@ -160,8 +160,8 @@ export interface ChildConstraints extends BaseConstraints {
 
 /** A property an element stores in `properties` */
 export interface PropertySchema {
-  /** The kind of value */
-  type: 'string' | 'number' | 'boolean'
+  /** The kind of value: a plain one, or JSON's `object` or `array` for structured data */
+  type: 'string' | 'number' | 'boolean' | 'object' | 'array'
   /** What it holds, for people and models reading the schema */
   description?: string
   /** Whether every element of the type must have it */

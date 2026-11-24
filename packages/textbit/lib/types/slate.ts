@@ -98,6 +98,12 @@ export type TextbitEditor = BaseEditor & ReactEditor & {
   pendingDrops?: PendingDropsController
 }
 
+/**
+ * A value as JSON holds it: what an element's `properties` keep, which the
+ * editor stores and shares as it is
+ */
+export type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue }
+
 /** @inline */
 type BaseTextbitElement = BaseElement & {
   /** What the element is; see {@link TextbitElement} */
@@ -147,7 +153,7 @@ export type TextbitElement =
       properties?: {
         /** A variant of the text, such as `heading-1` or `preamble`; none for plain text */
         role?: string
-        [key: string]: string | number | boolean | undefined
+        [key: string]: JsonValue | undefined
       }
     })
   | (BaseTextbitElement & {
@@ -159,7 +165,7 @@ export type TextbitElement =
       type: string
       /** What the plugin stores */
       properties?: {
-        [key: string]: string | number | boolean | undefined
+        [key: string]: JsonValue | undefined
       }
     })
 

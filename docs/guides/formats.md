@@ -20,7 +20,7 @@ text field of a Y.js 14 document, laid out as in [Shared documents](#shared-docu
 | `id` | string | Unique in the document. Required on every element except those of class `text`, where it is optional, though the editor gives every element it creates one. |
 | `type` | string | `<namespace>/<name>`, e.g. `base/image`; a child's type is its parent's followed by its own, e.g. `base/image/caption` |
 | `class` | `text`, `block`, `void` or `inline` | What the element is |
-| `properties` | object of strings, numbers and booleans | What its plugin stores; optional |
+| `properties` | object of JSON values | What its plugin stores, plain values or structured data such as a crop; optional |
 | `lang` | string | The element's language, when not the document's; optional |
 | `children` | array | Elements, or text nodes |
 

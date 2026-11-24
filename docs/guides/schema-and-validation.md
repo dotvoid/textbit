@@ -50,7 +50,7 @@ export const Factbox = (): TBPluginDefinition => ({
 | Schema field | |
 |---|---|
 | `description` | What the element is for, for people and models |
-| `properties` | What it stores in `properties`. Each has a `type` (`'string'`, `'number'` or `'boolean'`), and optionally `description`, `required` and `enum`. |
+| `properties` | What it stores in `properties`. Each has a `type` (`'string'`, `'number'`, `'boolean'`, or `'object'` and `'array'` for structured data), and optionally `description`, `required` and `enum`. |
 | `marks` | Marks its text may carry: a list of mark names, `'all'` or `'none'`. Default: all. |
 | `inlines` | Inline element types its text may hold: a list, `'all'` or `'none'`. Default: all. |
 

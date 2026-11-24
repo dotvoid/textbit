@@ -3,6 +3,7 @@ import { componentConstraints } from './componentConstraints'
 import { TextbitEditor } from './textbit-editor'
 import { normalizeWhitespace } from './normalizeWhitespace'
 import type { PluginRegistryComponent } from '../contexts/PluginRegistry/lib/types'
+import type { JsonValue } from '../types/slate'
 import { TEXT_TYPE } from './textType'
 
 
@@ -51,7 +52,7 @@ export function pasteToParagraphs(
   // new nodes should be of the same type then
   let nodeType = TEXT_TYPE
   let properties: {
-    [key: string]: string | number | boolean | undefined
+    [key: string]: JsonValue | undefined
     role?: string
   } | undefined
 
