@@ -28,48 +28,24 @@ Majors that are bugs, or that change a stored, sent or public shape:
 
 - **Server:**
   - M1: verification can require signatures, and pruning keeps them;
-  - M9 and M10: a write that could not be stored closes the connection, so the client sends it
-  again; a history entry that could not be stored is kept and sealed again; a stored record is
-  not failed by its history entry. The client's record id is stored with the record
-  (`DocumentRecord.id`, a `record_id` column), so a record sent again is stored once across
-  restarts and nodes.
-- M8: Postgres tables carry `schema_version`, refused when another; `postgresSchema()` exports
-  the SQL; `createTables: false` leaves creating them to the host.
-- M7: `HostStore.delete`, and `store` gets `{ seq, incarnation }`; a delete waits for an unload
-  under way. From "decide before 3.0": `settled` and `unloaded` take one object, and seeding is
-  `Storage.seed`, which wrappers pass through. Records and versions to the host are 3.x.
-- M6: checkpoints, repairs, leases and `send` report to `onError`; a failing checkpoint no
-  longer fails the write it follows; a handshake finishing after `close()` began is turned
-  away. `stats()` and a health route are 3.x.
-- M4: `expiresAt` on `Authenticated`, `server.reauthorize(match)` and `server.disconnect(key)`.
-  Renewing ahead of expiry stays the client's job; telling it when is a 3.x addition.
-- M2: `onSave` answers the client and runs outside the queue;
-  - M9 and M10: a write that could not be stored closes the connection, so the client sends it
-  again; a history entry that could not be stored is kept and sealed again; a stored record is
-  not failed by its history entry. The client's record id is stored with the record
-  (`DocumentRecord.id`, a `record_id` column), so a record sent again is stored once across
-  restarts and nodes.
-- M8: Postgres tables carry `schema_version`, refused when another; `postgresSchema()` exports
-  the SQL; `createTables: false` leaves creating them to the host.
-- M7: `HostStore.delete`, and `store` gets `{ seq, incarnation }`; a delete waits for an unload
-  under way. From "decide before 3.0": `settled` and `unloaded` take one object, and seeding is
-  `Storage.seed`, which wrappers pass through. Records and versions to the host are 3.x.
-- M6: checkpoints, repairs, leases and `send` report to `onError`; a failing checkpoint no
-  longer fails the write it follows; a handshake finishing after `close()` began is turned
-  away. `stats()` and a health route are 3.x.
-- M4: `expiresAt`, `reauthorize` and `disconnect`;
+  - M2: `onSave` answers the client and runs outside the queue;
+  - M4: `expiresAt` on `Authenticated`, `server.reauthorize(match)` and `server.disconnect(key)`.
+    Renewing ahead of expiry stays the client's job; telling it when is a 3.x addition;
   - M5: as decided above;
-  - M6: `onError`, and `close()` stops taking connections first;
+  - M6: checkpoints, repairs, leases and `send` report to `onError`; a failing checkpoint no
+    longer fails the write it follows; a handshake finishing after `close()` began is turned
+    away. `stats()` and a health route are 3.x;
+  - M7: `HostStore.delete`, and `store` gets `{ seq, incarnation }`; a delete waits for an
+    unload under way. From "decide before 3.0": `settled` and `unloaded` take one object, and
+    seeding is `Storage.seed`, which wrappers pass through. Records and versions to the host
+    are 3.x;
+  - M8: Postgres tables carry `schema_version`, refused when another; `postgresSchema()`
+    exports the SQL; `createTables: false` leaves creating them to the host;
   - M9 and M10: a write that could not be stored closes the connection, so the client sends it
-  again; a history entry that could not be stored is kept and sealed again; a stored record is
-  not failed by its history entry. The client's record id is stored with the record
-  (`DocumentRecord.id`, a `record_id` column), so a record sent again is stored once across
-  restarts and nodes.
-- M8: Postgres tables carry `schema_version`, refused when another; `postgresSchema()` exports
-  the SQL; `createTables: false` leaves creating them to the host.
-- M7: `HostStore.delete`, and `store` gets `seq` and `incarnation`;
-  - M8: the Postgres schema is versioned and its SQL exported;
-  - M9 and M10: failed appends;
+    again; a history entry that could not be stored is kept and sealed again; a stored record
+    is not failed by its history entry. The client's record id is stored with the record
+    (`DocumentRecord.id`, a `record_id` column), so a record sent again is stored once across
+    restarts and nodes;
   - M11 and M12: a closed schema and `optional` enforced;
   - M14: debounces with a maximum wait;
   - M13, in part: held updates only from writers.
@@ -129,3 +105,24 @@ Each fix is listed here as it is merged, with its commit.
   only in the register, for every type, sent as `people` with the document and a `PEOPLE`
   frame as it grows; `server.erasePerson(key)` and `Storage.erasePerson`; the `presence`
   option, default the name, for presence entries and awareness alike.
+- M4: `expiresAt` on `Authenticated` closes the connection when it passes;
+  `server.reauthorize(match)` and `server.disconnect(key)`, on this node.
+- M6: checkpoints, repairs, leases and `send` report to `onError`; a failing checkpoint no
+  longer fails the write it follows; a handshake finishing after `close()` began is turned
+  away.
+- M7: `HostStore.delete`, and `store` gets `{ seq, incarnation }`; a delete waits for an unload
+  under way; `settled` and `unloaded` take one object; seeding is `Storage.seed`.
+- M8: Postgres tables carry `schema_version`, refused when another; `postgresSchema()` exports
+  the SQL; `createTables: false` leaves creating them to the host.
+- M9, M10: a write that could not be stored closes the connection, so the client sends it
+  again; a history entry that could not be stored is kept and sealed again; a stored record is
+  not failed by its history entry. The client's record id is stored with the record
+  (`DocumentRecord.id`, a `record_id` column), so a record sent again is stored once across
+  restarts and nodes.
+- M11, M12: the type is closed. An attribute it does not have, a text field, object or list
+  replaced or removed, or a change it cannot place is refused as `invalid`, from anyone, in the
+  content and the suggestions; the policy never sees empty `paths`. `writeField` refuses a
+  node that is there. A value not `optional` is required: `fieldIssues` finds it missing, a
+  person's removal is repaired, and `createContent`, `addItem` and `writeField` check their
+  JSON (`valueIssue`). Content seeded from a host opens unchecked, so a changed type never
+  locks a document out.
