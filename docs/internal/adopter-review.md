@@ -137,3 +137,5 @@ Each fix is listed here as it is merged, with its commit.
   count as unsaved, so a released document with a record waiting is kept until it is stored.
   An `unsaved` event, and `client.hasUnsavedChanges` and `client.unsaved()`, released
   documents included.
+- M19: `open`, `watch` and `rpc` take `{ signal, timeout, offline: 'reject' }`, letting go of
+  what they waited for when they give up. `ready` stays a promise.

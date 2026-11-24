@@ -133,6 +133,20 @@ export interface WatchEvents {
   closed: Refusal
 }
 
+/** How long to wait for an answer that may never come, offline or with the server down */
+export interface WaitOptions {
+  /** Gives up when aborted, rejecting with the signal's reason */
+  signal?: AbortSignal
+  /** Milliseconds before giving up, rejecting with `unavailable` */
+  timeout?: number
+  /**
+   * `reject`: rejects with `unavailable` at once when the connection is down,
+   * rather than wait for it to come back. A client still making its first
+   * connection waits. Default: `wait`.
+   */
+  offline?: 'wait' | 'reject'
+}
+
 export interface Client {
   /** Resolves at the first WELCOME, rejects when the connection is refused */
   readonly ready: Promise<Welcome>
@@ -140,10 +154,10 @@ export interface Client {
   readonly status: Status
   on<K extends keyof ClientEvents>(event: K, fn: (arg: ClientEvents[K]) => void): void
   off<K extends keyof ClientEvents>(event: K, fn: (arg: ClientEvents[K]) => void): void
-  open(namespace: string, id: string): Promise<DocumentHandle>
-  watch(namespace: string, id: string, paths: string[]): Promise<WatchHandle>
+  open(namespace: string, id: string, options?: WaitOptions): Promise<DocumentHandle>
+  watch(namespace: string, id: string, paths: string[], options?: WaitOptions): Promise<WatchHandle>
   presence(namespace: string, listener: (entries: PresenceEntry[]) => void): () => void
-  rpc(name: string, args?: unknown): Promise<unknown>
+  rpc(name: string, args?: unknown, options?: WaitOptions): Promise<unknown>
   /**
    * A fresh token for this connection, for the same principal. A function
    * replaces the one the client asks; a string is used now, and a token
@@ -483,7 +497,7 @@ class QuorumClient implements Client {
     this.events.off(event, fn)
   }
 
-  open(namespace: string, id: string): Promise<DocumentHandle> {
+  open(namespace: string, id: string, options: WaitOptions = {}): Promise<DocumentHandle> {
     if (this.status === 'closed') {
       return Promise.reject(new QuorumError('unavailable', 'y-quorum: the client is closed'))
     }
@@ -504,10 +518,10 @@ class QuorumClient implements Client {
       this.docs.set(key, state)
       this.sendOpen(state)
     }
-    return opened
+    return this.bounded(opened, options, () => handle.release())
   }
 
-  watch(namespace: string, id: string, paths: string[]): Promise<WatchHandle> {
+  watch(namespace: string, id: string, paths: string[], options: WaitOptions = {}): Promise<WatchHandle> {
     if (this.status === 'closed') {
       return Promise.reject(new QuorumError('unavailable', 'y-quorum: the client is closed'))
     }
@@ -541,7 +555,7 @@ class QuorumClient implements Client {
       this.watches.set(key, state)
       this.sendOpen(state)
     }
-    return opened
+    return this.bounded(opened, options, () => handle.release())
   }
 
   presence(namespace: string, listener: Fn<PresenceEntry[]>): () => void {
@@ -562,10 +576,56 @@ class QuorumClient implements Client {
     }
   }
 
-  rpc(name: string, args?: unknown): Promise<unknown> {
+  rpc(name: string, args?: unknown, options: WaitOptions = {}): Promise<unknown> {
     const call = this.nextCall++
-    return this.call(call, () => {
+    const answered = this.call(call, () => {
       this.send(encodeFrame(ToServer.RPC, { call, name, args }))
+    })
+    // Given up: an answer that still comes is dropped. The server may have run it.
+    return this.bounded(answered, options, () => this.calls.delete(call))
+  }
+
+  /**
+   * A wait that gives up as the options say, letting go of what it waited
+   * for: `giveUp` runs once, only when it does
+   */
+  private bounded<T>(waiting: Promise<T>, options: WaitOptions, giveUp: () => void): Promise<T> {
+    const { signal, timeout, offline } = options
+    const down = this.status === 'disconnected' || this.status === 'unauthenticated'
+    if (signal?.aborted || (offline === 'reject' && down)) {
+      giveUp()
+      waiting.catch(() => undefined)
+      return Promise.reject(signal?.aborted
+        ? signal.reason
+        : new QuorumError('unavailable', 'y-quorum: offline'))
+    }
+    if (!signal && timeout === undefined) {
+      return waiting
+    }
+    return new Promise<T>((resolve, reject) => {
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const done = () => {
+        clearTimeout(timer)
+        signal?.removeEventListener('abort', aborted)
+      }
+      const stop = (reason: unknown) => {
+        done()
+        giveUp()
+        reject(reason)
+      }
+      const aborted = () => stop(signal!.reason)
+      signal?.addEventListener('abort', aborted, { once: true })
+      if (timeout !== undefined) {
+        timer = setTimeout(() => stop(new QuorumError('unavailable',
+          `y-quorum: no answer within ${timeout} ms`)), timeout)
+      }
+      waiting.then((value) => {
+        done()
+        resolve(value)
+      }, (error: unknown) => {
+        done()
+        reject(error)
+      })
     })
   }
 

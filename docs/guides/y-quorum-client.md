@@ -61,6 +61,23 @@ const { principal, namespaces, limits } = await client.ready
 Errors from the client are `QuorumError`s, with a `code`: the server's reason code, such as
 `not-allowed`, `not-found` or `over-limit`.
 
+Offline, or with the server down, `open`, `watch` and `rpc` wait until it answers. Each takes
+`{ signal, timeout, offline }` to wait less:
+
+```ts
+const handle = await client.open('team-1', 'plan-1', { timeout: 10_000 })
+const result = await client.rpc('lookup', { q }, { signal: controller.signal })
+const row = await client.watch('team-1', 'plan-1', ['status'], { offline: 'reject' })
+```
+
+- **`timeout`** gives up after that many milliseconds, with `unavailable`.
+- **`signal`** gives up when aborted, rejecting with the signal's reason.
+- **`offline: 'reject'`** gives up at once while the connection is down, with `unavailable`.
+  A client still making its first connection waits.
+
+Giving up lets go of the handle it would have resolved with. An `rpc` given up on may still
+run on the server. `ready` is a promise and takes none of these; race it with a timer.
+
 ## Opening a document
 
 ```ts
