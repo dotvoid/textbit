@@ -26,7 +26,8 @@ import {
   relativePositionToPoint,
   resolveAnchor
 } from '@dotvoid/textbit/headless'
-import { createServer, host, memory, sqlite, type HostDocument, type QuorumServer, type ServerType, type Storage } from '../lib'
+import { createServer, host, memory, type HostDocument, type QuorumServer, type ServerType, type Storage } from '../lib'
+import { sqlite } from '../lib/sqlite'
 
 const paragraph = (id: string, words: string) => ({ id, type: 'base/text', class: 'text', children: [{ text: words }] })
 

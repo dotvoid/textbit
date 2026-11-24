@@ -406,7 +406,8 @@ hand over its value:
 ```ts
 import * as Y from '@y/y'
 import { fieldToValue } from '@dotvoid/textbit/headless'
-import { host, sqlite, type HostStore } from '@dotvoid/y-quorum'
+import { host, type HostStore } from '@dotvoid/y-quorum'
+import { sqlite } from '@dotvoid/y-quorum/sqlite'
 
 const articles: HostStore = {
   async load(_namespace, id) {

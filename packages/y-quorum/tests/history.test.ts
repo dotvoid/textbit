@@ -10,10 +10,8 @@ import { defineType, object, text } from '@dotvoid/y-quorum-client/model'
 import type { Principal } from '@dotvoid/y-quorum-client/protocol'
 import { generateKeyPairSync, sign } from 'node:crypto'
 import { PGlite } from '@electric-sql/pglite'
-import {
-  createServer, memory, postgres, sqlite, verifyHistory, type QuorumServer, type ServerOptions, type ServerType,
-  type Storage
-} from '../lib'
+import { createServer, memory, postgres, verifyHistory, type QuorumServer, type ServerOptions, type ServerType, type Storage } from '../lib'
+import { sqlite } from '../lib/sqlite'
 
 const paragraph = (id: string, words: string) => ({ id, type: 'base/text', class: 'text', children: [{ text: words }] })
 const article: ServerType = defineType('example/article', { content: object({ body: text() }), history: true, records: { 'status.changed': {} } })

@@ -1,6 +1,5 @@
 export { createServer } from './server'
 export { memory } from './storage/memory'
-export { sqlite } from './storage/sqlite'
 export {
   postgres, postgresSchema, POSTGRES_SCHEMA_VERSION, type PostgresClient, type PostgresOptions
 } from './storage/postgres'

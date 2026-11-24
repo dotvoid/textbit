@@ -14,8 +14,9 @@ import { mkdirSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  createServer, defineType, number, object, oneOf, sqlite, text, type QuorumServer
+  createServer, defineType, number, object, oneOf, text, type QuorumServer
 } from '@dotvoid/y-quorum'
+import { sqlite } from '@dotvoid/y-quorum/sqlite'
 import { document as article } from '../../demo/src/document.ts'
 import { plugins } from './plugins.ts'
 

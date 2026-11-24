@@ -8,7 +8,8 @@ import { join } from 'node:path'
 import { PGlite } from '@electric-sql/pglite'
 import { ToClient, ToServer, type Principal } from '@dotvoid/y-quorum-client/protocol'
 import { defineType, object, text } from '@dotvoid/y-quorum-client/model'
-import { createServer, memory, postgres, sqlite, type QuorumServer, type ServerType, type Storage } from '../lib'
+import { createServer, memory, postgres, type QuorumServer, type ServerType, type Storage } from '../lib'
+import { sqlite } from '../lib/sqlite'
 import { RawClient } from './_raw'
 
 const memo: ServerType = defineType('example/memo', {

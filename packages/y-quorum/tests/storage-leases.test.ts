@@ -1,7 +1,8 @@
 // Leases in the storages without a server of their own: deleting a document
 // ends its lease, so the node holding it writes nothing more
 import { describe, expect, it } from 'vitest'
-import { memory, sqlite, StaleLease } from '../lib'
+import { memory, StaleLease } from '../lib'
+import { sqlite } from '../lib/sqlite'
 
 
 describe('deleting a held document', () => {

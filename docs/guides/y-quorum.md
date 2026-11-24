@@ -26,7 +26,8 @@ npm install @dotvoid/y-quorum @dotvoid/textbit @dotvoid/textbit-plugins @y/y @y/
 ## Starting a server
 
 ```ts
-import { createServer, defineType, object, oneOf, sqlite, text } from '@dotvoid/y-quorum'
+import { createServer, defineType, object, oneOf, text } from '@dotvoid/y-quorum'
+import { sqlite } from '@dotvoid/y-quorum/sqlite'
 
 const article = defineType('example/article', {
   content: object({
@@ -617,12 +618,15 @@ Otherwise `appendRecord` throws.
 ## Storage
 
 A storage keeps each document's log, checkpoints, records, versions, history, register of
-people and client id claims. Only the register holds names.
+people and client id claims. Only the register holds names. `sqlite` comes from its own entry,
+`@dotvoid/y-quorum/sqlite`: it loads Node's `node:sqlite`, which warns that it is experimental,
+so a server that does not use it never does.
 
 ```ts
 import { Pool } from 'pg'
 import { PGlite } from '@electric-sql/pglite'
-import { memory, postgres, s3, sqlite } from '@dotvoid/y-quorum'
+import { memory, postgres, s3 } from '@dotvoid/y-quorum'
+import { sqlite } from '@dotvoid/y-quorum/sqlite'
 
 const inMemory = memory()
 const oneFile = sqlite('documents.sqlite')
@@ -660,7 +664,8 @@ later than five times that after the first of them. A store that fails is report
 to `onError` and given the document again, waiting longer each time, up to a minute.
 
 ```ts
-import { host, sqlite } from '@dotvoid/y-quorum'
+import { host } from '@dotvoid/y-quorum'
+import { sqlite } from '@dotvoid/y-quorum/sqlite'
 
 const storage = host({
   load: (namespace, id) => loadFromDatabase(namespace, id),
