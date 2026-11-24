@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from '@y/y'
 import { TEXTBIT_2_DOCUMENT } from './_textbit2'
-import { Editor, Node, Path, Text, Transforms } from 'slate'
-import { bindField } from '../../lib/yjs/binding'
+import { Editor, Node, Path, Text, Transforms, createEditor } from 'slate'
+import { bindField, prepareBinding } from '../../lib/yjs/binding'
 import { blocksOf, canonical, comparable, seedField, fieldToValue as toSlateValue } from '../../lib/yjs/model'
 import { hashNode } from '../../lib/utils/hashNode'
 import type { Element as SlateElement } from 'slate'
@@ -399,5 +399,20 @@ describe('an empty properties', () => {
     Transforms.insertNodes(editor, { ...block, id: 'f' } as SlateElement, { at: [1] })
     expect(binding.check()).toBe(true)
     expect(hashNode(toSlateValue(field)[0])).toBe(hashNode(block))
+  })
+})
+
+describe('an editor of your own', () => {
+  it('bound after its plugins, at the place prepareBinding kept: the field gets what they make', () => {
+    const { field } = seeded()
+    const editor = createEditor()
+    prepareBinding(editor)
+    // A plugin that changes what is typed, as it is applied
+    const { apply } = editor
+    editor.apply = (op) => apply(op.type === 'insert_text' ? { ...op, text: op.text.toUpperCase() } : op)
+    bindField(editor, field)
+    Transforms.insertText(editor, 'x', { at: Editor.start(editor, [0]) })
+    expect(Node.string(toSlateValue(field)[0])).toBe(Node.string(editor.children[0]))
+    expect(Node.string(editor.children[0]).startsWith('X')).toBe(true)
   })
 })

@@ -175,7 +175,19 @@ content from the client in Node. See [Without a user interface](./headless.md).
 | `reread()` | Brings the editor to what the field holds; returns whether anything differed |
 | `release()` | Unbinds the editor. It keeps its content and stops following the field. |
 
-`bindField(editor, field, options)` binds a Slate editor of your own the same way.
+`bindField(editor, field, options)` binds a Slate editor of your own the same way. Bind it at
+its core, before any plugin wraps it (`withReact`, `withHistory`, your own): bound outside a
+plugin that changes operations as they are applied, the field gets them as they were before the
+plugin changed them. To bind later, as in a React effect, call `prepareBinding(editor)` first,
+before the plugins; `bindField` then binds at that place.
+
+```ts
+const editor = createEditor()
+prepareBinding(editor)
+const wrapped = withReact(withMyPlugin(editor))
+// later
+const shared = bindField(wrapped, field)
+```
 
 ## Undo
 

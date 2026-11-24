@@ -154,3 +154,6 @@ Each fix is listed here as it is merged, with its commit.
   the process only while something waits to be stored. The write mode and pools are 3.x.
 - M31: `run.release()`, and an agent keeps the twenty latest finished runs undoable, letting
   older ones' UndoManagers go.
+- M26: `prepareBinding(editor)` is public, for binding an editor of your own after its plugins
+  wrap it; the guide says to bind at the core or prepare first. A wrapped `apply` cannot be
+  told from Slate's own, so it is documented rather than detected.
