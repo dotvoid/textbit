@@ -184,3 +184,5 @@ Each fix is listed here as it is merged, with its commit.
   exact until Y.js 14 is final; the package versions become 3.0.0 at the release.
 - The client's main entry is the client alone, with the model's and the protocol's types; the
   model's functions are in `/model`, so a worker loads no Slate. `./protocol` is internal.
+- Layers a type lacks: `handle.layers` says which it has; `handle.comments` throws for a type
+  without comments; the empty Y.Docs stay, and writes there are refused as before.
