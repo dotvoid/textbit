@@ -201,3 +201,4 @@ Each fix is listed here as it is merged, with its commit.
   claim; `version()` and `compare()` say to destroy what they give; `save`, `restore` and
   `review` refuse a released handle; watch paths may be segments, field names hold no dot or
   leading `#`; `rpc<T>`.
+- Smaller, server: presence names to a follower only documents it may read.

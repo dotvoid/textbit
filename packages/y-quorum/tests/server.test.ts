@@ -63,7 +63,8 @@ async function start(store: Storage = memory(), limits?: { open?: number }) {
     types: [plan],
     storage,
     authenticate: (token) => (people[token] ? { principal: people[token], namespaces: ['news'] } : null),
-    authorize: ({ principal }) => roles[principal.id] ?? null,
+    // `secret` is hidden from Bob
+    authorize: ({ principal, id }) => (id === 'secret' && principal.id === 'bob' ? null : roles[principal.id] ?? null),
     rpc: { echo: (args) => args },
     ...(limits ? { limits } : {}),
     idle: 50
@@ -390,6 +391,19 @@ describe('presence, records, watching and saving', () => {
     alice.send(ToServer.MODE, { ref: 1, mode: 'editing', visible: false })
     const editing = await bob.next(ToClient.PRESENCE, (h) => h.entries[0]?.mode === 'editing')
     expect(editing.header.entries[0].visible).toBe(false)
+  })
+
+  it('names to a follower only the documents it may read', async () => {
+    await start()
+    await server.create('news', 'secret', 'example/plan', { status: 'draft', meta: { slug: 'secret' } })
+    const alice = await enter('alice')
+    const bob = await enter('bob')
+    bob.send(ToServer.PRESENCE, { namespace: 'news', follow: true })
+    await bob.next(ToClient.PRESENCE)
+    await alice.open(1, 'news', 'secret')
+    await alice.open(2, 'news', 'plan-1')
+    const seen = await bob.next(ToClient.PRESENCE, (h) => h.entries.length > 0)
+    expect(seen.header.entries.map((entry) => entry.id)).toEqual(['plan-1'])
   })
 
   it('saves once the server holds everything the client had', async () => {
