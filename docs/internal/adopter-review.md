@@ -139,3 +139,8 @@ Each fix is listed here as it is merged, with its commit.
   documents included.
 - M19: `open`, `watch` and `rpc` take `{ signal, timeout, offline: 'reject' }`, letting go of
   what they waited for when they give up. `ready` stays a promise.
+- M20, M21: a rebuild builds the new Y.Docs aside and swaps once the server's state is in
+  them, `handle.rebuilding` meanwhile; what is typed into the old one comes with `rebuilt` as
+  `typed`. A rejection has `layer`, `updates` of that layer only, `dropped` for others (the
+  fork's suggestions with the content) and `previous`, frozen copies. `paths` and a write-back
+  helper wait: the first changes the REJECTED frame, the second is an addition.

@@ -120,6 +120,37 @@ describe('the client', () => {
     expect(server.framesOf(ToServer.OPEN)).toHaveLength(2)
   })
 
+  it('shows the old document until the rebuilt one is in step, and hands over what was typed meanwhile', async () => {
+    const client = connect()
+    const handle = await client.open('plans', 'one')
+    const old = handle.doc
+    let during: { rebuilding: boolean, doc: Y.Doc, status: unknown } | undefined
+    let rejection: Rejection | undefined
+    handle.on('rejected', (event) => {
+      rejection = event
+      during = { rebuilding: handle.rebuilding, doc: handle.doc, status: handle.content.getAttr('status') }
+      // Typed before the editor heard: not sent, handed over with `rebuilt`
+      handle.content.setAttr('late', 'typed meanwhile')
+    })
+    const rebuilt = new Promise<{ doc: Y.Doc, typed: Uint8Array[] }>((resolve) => handle.on('rebuilt', resolve))
+    server.refuseNextUpdate = true
+    handle.content.setAttr('status', 'refused')
+    const { doc, typed } = await rebuilt
+
+    expect(during).toEqual({ rebuilding: true, doc: old, status: 'refused' })
+    expect(rejection?.layer).toBe('content')
+    expect(rejection?.previous?.content?.get('content').getAttr('status')).toBe('refused')
+    expect(handle.rebuilding).toBe(false)
+    expect(doc).toBe(handle.doc)
+    expect(handle.content.getAttr('title')).toBe('From the server')
+    expect(handle.content.getAttr('late')).toBeUndefined()
+    const kept = new Y.Doc()
+    Y.applyUpdate(kept, Y.encodeStateAsUpdate(rejection!.previous!.content!))
+    typed.forEach((update) => Y.applyUpdate(kept, update))
+    expect(kept.get('content').getAttr('late')).toBe('typed meanwhile')
+    expect(server.doc.get('content').getAttr('late')).toBeUndefined()
+  })
+
   it('rebuilds a document under a new client id when a change is refused', async () => {
     const client = connect()
     const handle = await client.open('plans', 'one')
@@ -258,6 +289,19 @@ describe('the fork and its renderers', () => {
   const fork = (handle: DocumentHandle) => handle.suggestionsDoc.get('content')
   const suggested = () => server.framesOf(ToServer.UPDATE)
     .filter((frame) => frame.header.layer === 'suggestions')
+
+  it('hands back the suggestions a content rebuild drops, by layer', async () => {
+    const handle = await forked()
+    const refused = new Promise<Rejection>((resolve) => handle.on('rejected', resolve))
+    server.refuseNextUpdate = true
+    handle.content.setAttr('status', 'refused')
+    fork(handle).setAttr('idea', 'suggested')
+    const rejection = await refused
+    expect(rejection.layer).toBe('content')
+    expect(rejection.updates).toHaveLength(1)
+    expect(rejection.dropped?.suggestions).toHaveLength(1)
+    expect(Object.keys(rejection.previous ?? {}).sort()).toEqual(['content', 'suggestions'])
+  })
 
   it('keeps the presence and the renderers when only the comments are rebuilt', async () => {
     const handle = await forked()
