@@ -186,6 +186,19 @@ describe('the server’s own names', () => {
   })
 })
 
+describe('opening with a copy', () => {
+  it('is refused when the copy does not say which incarnation it is of', async () => {
+    await start()
+    const alice = await enter('alice')
+    const copy = new Y.Doc()
+    copy.get('content').setAttr('status', 'from another time')
+    alice.send(ToServer.OPEN, { ref: 1, namespace: 'news', id: 'm-1', mode: 'open', clientId: copy.clientID },
+      Y.encodeStateVector(copy))
+    const closed = await alice.next(ToClient.CLOSED)
+    expect(closed.header).toMatchObject({ ref: 1, code: 'invalid' })
+  })
+})
+
 describe('held updates', () => {
   it('are a writer’s only: a reader’s early update is refused, never held', async () => {
     await start()

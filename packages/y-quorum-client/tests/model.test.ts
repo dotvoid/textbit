@@ -64,6 +64,40 @@ describe('a typed document', () => {
   })
 })
 
+describe('positions', () => {
+  it('always go between, stay short when appended, and two at one place rarely meet', () => {
+    // Inserts at random places: the order holds, every key unique
+    const keys: string[] = []
+    let seed = 7
+    const random = () => {
+      seed = (seed * 16807) % 2147483647
+      return seed / 2147483647
+    }
+    for (let n = 0; n < 2000; n++) {
+      const at = Math.floor(random() * (keys.length + 1))
+      const key = between(keys[at - 1], keys[at])
+      expect(key > (keys[at - 1] ?? '')).toBe(true)
+      if (keys[at] !== undefined) {
+        expect(key < keys[at]).toBe(true)
+      }
+      keys.splice(at, 0, key)
+    }
+    expect(new Set(keys).size).toBe(keys.length)
+
+    // A thousand appends: short keys still
+    let last: string | undefined
+    for (let n = 0; n < 1000; n++) {
+      last = between(last, undefined)
+    }
+    expect(last!.length).toBeLessThan(10)
+
+    // Two people inserting between the same two at once
+    expect(between('a0', 'a1')).not.toBe(between('a0', 'a1'))
+    // Two at one place already: after both
+    expect(between('a1', 'a1') > 'a1').toBe(true)
+  })
+})
+
 describe('field names', () => {
   it('hold no dot and start with no #, which paths use', () => {
     expect(() => defineType('x', { content: object({ 'a.b': string() }) })).toThrow(/a\.b/)

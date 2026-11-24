@@ -208,3 +208,7 @@ Each fix is listed here as it is merged, with its commit.
 - Smaller, server: `s3` deletes what it put when the inner storage refuses a checkpoint or a
   version, and keeps trying to delete old checkpoints the bucket failed to delete.
 - Smaller, server: `nodeTls` for nodes that reach each other over `wss`.
+- Smaller, model: list positions are a standard fractional index with a random tail (short when
+  appended, two inserts at one place apart); `itemsOf` sorts only when out of order;
+  `keyInParent` reads the parent's attributes, not Y.js's private item; `repairCounts` are
+  pruned; an OPEN bringing state without its incarnation is refused.

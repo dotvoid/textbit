@@ -158,10 +158,10 @@ describe('repairs', () => {
     // Both add the task `check`, each with what they think of it; Bob also
     // sets a status the type does not have
     alice.client.change(1, alice.doc, 1, () => {
-      addItem(tasks(alice.doc), field, { id: 'check', done: 'no' }, 'm')
+      addItem(tasks(alice.doc), field, { id: 'check', done: 'no' }, 'a0')
     })
     bob.client.change(1, bob.doc, 1, () => {
-      addItem(tasks(bob.doc), field, { id: 'check', done: 'yes' }, 'n')
+      addItem(tasks(bob.doc), field, { id: 'check', done: 'yes' }, 'a1')
       bob.doc.get('content').setAttr('status', 'lost')
     })
     await expect.poll(async () => (await storage.log('news', 'p-1')).length).toBe(3)
@@ -175,8 +175,8 @@ describe('repairs', () => {
     await start([p('a', 'One')])
     const tasks = plan.content.fields.tasks as ListField
     await server.transact('news', 'p-1', importer, (content) => {
-      addItem(content.getAttr('tasks') as Y.Node, tasks, { id: 'a', done: 'no', title: [p('ta', 'First')] }, 'm')
-      addItem(content.getAttr('tasks') as Y.Node, tasks, { id: 'b', done: 'no', title: [p('tb', 'Second')] }, 'n')
+      addItem(content.getAttr('tasks') as Y.Node, tasks, { id: 'a', done: 'no', title: [p('ta', 'First')] }, 'a0')
+      addItem(content.getAttr('tasks') as Y.Node, tasks, { id: 'b', done: 'no', title: [p('tb', 'Second')] }, 'a1')
     })
     const alice = await open('alice')
     const list = () => alice.doc.get('content').getAttr('tasks') as Y.Node

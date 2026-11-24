@@ -11,6 +11,7 @@
 import * as Y from '@y/y'
 import * as delta from 'lib0/delta'
 import { fieldToValue, seedField } from '@dotvoid/textbit/headless'
+import { positionBetween } from './positions'
 import type { Descendant } from 'slate'
 
 export * from './comments'
@@ -209,14 +210,22 @@ export function itemsOf(listNode: Y.Node, schema?: ListField): Y.Node[] {
     }
   }
   const keyOf = (item: Y.Node) => String(item.getAttr(schema?.key ?? 'id') ?? '')
-  return items.sort((a, b) => {
+  const order = (a: Y.Node, b: Y.Node) => {
     const pa = String(a.getAttr(POSITION) ?? '')
     const pb = String(b.getAttr(POSITION) ?? '')
     if (pa !== pb) {
       return pa < pb ? -1 : 1
     }
     return keyOf(a) < keyOf(b) ? -1 : keyOf(a) > keyOf(b) ? 1 : 0
-  })
+  }
+  // Items are mostly added at the end, so they are mostly in order already:
+  // sorted only when they are not
+  for (let i = 1; i < items.length; i++) {
+    if (order(items[i - 1], items[i]) > 0) {
+      return items.sort(order)
+    }
+  }
+  return items
 }
 
 function lastPosition(listNode: Y.Node): string | undefined {
@@ -225,19 +234,13 @@ function lastPosition(listNode: Y.Node): string | undefined {
   return last ? String(last.getAttr(POSITION)) : undefined
 }
 
-/** A position between two others, for ordering list items without moving them */
+/**
+ * A position between two others, for ordering list items without moving
+ * them: a fractional index, with a random tail so two people inserting at one
+ * place at once get two positions. Given two at one place, it is after both.
+ */
 export function between(before?: string, after?: string): string {
-  const low = before ?? ''
-  const high = after ?? ''
-  let result = ''
-  for (let i = 0; ; i++) {
-    const a = i < low.length ? low.charCodeAt(i) - 96 : 0
-    const b = i < high.length ? high.charCodeAt(i) - 96 : 27
-    if (b - a > 1) {
-      return result + String.fromCharCode(96 + Math.floor((a + b) / 2))
-    }
-    result += String.fromCharCode(96 + a)
-  }
+  return positionBetween(before, after)
 }
 
 /** A document's content as JSON: text fields as textbit values, lists as arrays in order */
@@ -580,11 +583,19 @@ export function writeField(node: Y.Node, key: string, field: Field, value: unkno
   }
 }
 
-// The attribute a node is held in, or null when it is a child in a list. Y.js
-// keeps it on the node's item; there is no public way to read it yet.
+// The attribute a node is held in, or null when it is a child in a list:
+// found among its parent's attributes, as Y.js has no public way to ask
 function keyInParent(node: Y.Node): string | null {
-  const item = (node as unknown as { _item?: { parentSub: string | null } | null })._item
-  return item?.parentSub ?? null
+  const parent = node.parent
+  if (!parent) {
+    return null
+  }
+  for (const [key, value] of Object.entries(parent.getAttrs() as Record<string, unknown>)) {
+    if (value === node) {
+      return key
+    }
+  }
+  return null
 }
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
