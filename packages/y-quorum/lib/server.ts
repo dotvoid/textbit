@@ -38,6 +38,7 @@ import { reportError } from './errors'
 import { presenceOf as shownOf } from './presence'
 import { toJSONLine } from './history'
 import { nodeToken, openRelay, readNodeToken, type Relay } from './cluster'
+import { isReserved } from './reserved'
 
 const DEFAULT_LIMITS: Limits = { open: 500, watch: 2000, frame: 4 * 1024 * 1024 }
 
@@ -591,6 +592,13 @@ export function createServer(options: ServerOptions): QuorumServer {
       refuse(connection, 'unauthenticated', 'The token was refused', CloseCode.UNAUTHENTICATED)
       return
     }
+    // The server's own names are its own: a client is never one
+    if (!fromNode && isReserved(auth.principal)) {
+      report(new Error(`authenticate gave service:${auth.principal.id}, a principal the server keeps for itself`),
+        { during: 'authenticate' })
+      refuse(connection, 'unauthenticated', 'The token was refused', CloseCode.UNAUTHENTICATED)
+      return
+    }
     connection.fromNode = Boolean(fromNode)
     connection.link = fromNode?.link === true
     connection.auth = auth
@@ -903,8 +911,16 @@ export function createServer(options: ServerOptions): QuorumServer {
         resolve(http!)
       })
     }),
-    create: (namespace, id, type, initial, actor) => create(namespace, id, type, initial, [], actor),
+    create: async (namespace, id, type, initial, actor) => {
+      if (actor && isReserved(actor.principal)) {
+        throw new Error(`y-quorum: service:${actor.principal.id} is the server's own; create with another actor`)
+      }
+      await create(namespace, id, type, initial, [], actor)
+    },
     transact: async (namespace, id, actor, change, transactOptions) => {
+      if (isReserved(actor.principal)) {
+        return { ok: false, code: 'not-allowed', reason: `service:${actor.principal.id} is the server's own` }
+      }
       const owner = await localOwner(namespace, id)
       const roles = owner && await rolesOf(owner, actor)
       if (!owner || !roles) {

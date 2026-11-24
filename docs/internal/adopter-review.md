@@ -171,3 +171,5 @@ Each fix is listed here as it is merged, with its commit.
   position. Joins and moves as they were.
 - Claims keyed by `kind:id`: a person and a service with the same id no longer share client
   ids. Stored claims change; reset stores made before.
+- Reserved actor ids: `service:system`, `server`, `y-quorum` and `node:*` are refused from
+  `authenticate`, `create` and `transact`, and documented.

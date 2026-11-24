@@ -1,7 +1,7 @@
 // What a connection may and may not do to the server: say who it is once,
 // reuse a ref, leave while a document opens, and what the server keeps right
 // when its store fails, a document is deleted or unloads as it is opened again
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as Y from '@y/y'
 import type { AddressInfo } from 'node:net'
 import { PROTOCOL_VERSION, ToClient, ToServer, type Principal } from '@dotvoid/y-quorum-client/protocol'
@@ -36,7 +36,9 @@ const people: Record<string, Principal> = {
   alice: { kind: 'person', id: 'alice', name: 'Alice' },
   bob: { kind: 'person', id: 'bob', name: 'Bob' },
   // A service that happens to have a person's id
-  feed: { kind: 'service', id: 'alice', name: 'Feed' }
+  feed: { kind: 'service', id: 'alice', name: 'Feed' },
+  // One the server keeps for itself
+  system: { kind: 'service', id: 'system', name: 'Not the server' }
 }
 const roles: Record<string, string[]> = { alice: ['editor'], bob: ['reader'] }
 const claim = { agent: 'helper', name: 'Helper' }
@@ -165,6 +167,21 @@ describe('client ids', () => {
     const { frame } = await feed.open(1, 'news', 'm-1', copy)
     expect(frame.type).toBe(ToClient.CLOSED)
     expect(frame.header).toMatchObject({ code: 'client-id-taken' })
+  })
+})
+
+describe('the server’s own names', () => {
+  it('are nobody else’s: a token for one is refused, and code may not act as one', async () => {
+    const onError = vi.fn()
+    await start({ onError })
+    const impostor = await RawClient.connect(port)
+    clients.push(impostor)
+    impostor.send(ToServer.HELLO, { protocol: PROTOCOL_VERSION, token: 'system' })
+    expect((await impostor.next(ToClient.REFUSED)).header.code).toBe('unauthenticated')
+    expect(onError).toHaveBeenCalledWith(expect.any(Error), { during: 'authenticate' })
+    const result = await server.transact('news', 'm-1', { principal: people.system },
+      (content) => content.setAttr('status', 'embargo'))
+    expect(result).toMatchObject({ ok: false, code: 'not-allowed' })
   })
 })
 
