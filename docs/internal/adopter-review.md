@@ -157,3 +157,5 @@ Each fix is listed here as it is merged, with its commit.
 - M26: `prepareBinding(editor)` is public, for binding an editor of your own after its plugins
   wrap it; the guide says to bind at the core or prepare first. A wrapped `apply` cannot be
   told from Slate's own, so it is documented rather than detected.
+- M27: blocks without ids are matched by place and type, so a remote change updates them in
+  place and the caret stays; `repairField` gives every element without an id one.

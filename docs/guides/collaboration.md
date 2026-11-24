@@ -125,6 +125,8 @@ repairs only what its own edits leave behind. That has consequences:
   writes is repaired before it reaches the document.
 - **Remote changes keep their ids.** An editor gives a new id to a block it inserts when the id
   is taken, but never rewrites what arrives from someone else.
+- **Blocks without an id** are matched to others' copies by their place and type, and changed
+  where they are. `repairField` gives each one an id, as an editor gives every element it makes.
 
 Content no plugin knows is never repaired; see
 [Objects whose plugin is missing](./the-editor.md#objects-whose-plugin-is-missing). An editor

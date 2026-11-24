@@ -85,3 +85,29 @@ describe('repairing a shared text field', () => {
     expect(texts(other.get('f'))).toEqual(['Three', 'One!', 'Three', 'Two?'])
   })
 })
+
+describe('blocks without an id', () => {
+  const plain = (text: string): Descendant =>
+    ({ class: 'text', type: 'base/text', children: [{ text }] }) as Descendant
+
+  it('are changed where they are by others’ typing: the caret stays in its block', () => {
+    const { a, b, sync } = two([plain('One'), plain('Two')])
+    Transforms.select(b, { path: [1, 0], offset: 2 })
+    const before = b.children[1]
+    Transforms.insertText(a, ' more', { at: Editor.end(a, [1]) })
+    sync()
+    expect(Node.string(b.children[1])).toBe('Two more')
+    expect(b.selection).toEqual({ anchor: { path: [1, 0], offset: 2 }, focus: { path: [1, 0], offset: 2 } })
+    // Updated in place, not replaced by a copy
+    expect((b.children[1] as { type: string }).type).toBe((before as { type: string }).type)
+  })
+
+  it('are given one by the repair', () => {
+    const doc = new Y.Doc()
+    seedField(doc.get('f'), [plain('One'), p('b', 'Two')])
+    expect(repairField(doc.get('f'))).toBe(true)
+    const [first, second] = fieldToValue(doc.get('f'))
+    expect(typeof first.id).toBe('string')
+    expect(second.id).toBe('b')
+  })
+})

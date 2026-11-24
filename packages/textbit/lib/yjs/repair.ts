@@ -28,8 +28,8 @@ const ROUNDS = 20
 
 /**
  * Puts a text field right by textbit's rules: every element normalized as an
- * editor normalizes its own changes, and elements that share an id made
- * unique. Of elements with the same id the first in the field stays; a later
+ * editor normalizes its own changes, elements without an id given one, and
+ * elements that share an id made unique. Of elements with the same id the first in the field stays; a later
  * exact copy is removed (a block two people moved at once, as Y.js moves by
  * copying), a later one that differs gets an id of its own, so nothing anyone
  * wrote is lost. Writes only what it changes; returns whether it changed
@@ -53,6 +53,7 @@ export function repairField(field: Y.Node, options: TBRepairOptions = {}): boole
     for (let round = 0; round < ROUNDS; round++) {
       const before = operations
       Editor.withoutNormalizing(editor, () => {
+        giveIds(editor)
         while (makeIdsUnique(editor)) {
           // one at a time: paths move with each
         }
@@ -67,6 +68,15 @@ export function repairField(field: Y.Node, options: TBRepairOptions = {}): boole
     sharedOf(editor)?.release()
   }
   return operations > 0
+}
+
+// Every element an id, as the editor gives every element it makes one: an
+// element without is matched to others' copies by its place alone
+function giveIds(editor: Editor) {
+  const missing = [...Node.elements(editor)].filter(([node]) => typeof node.id !== 'string')
+  for (const [, path] of missing) {
+    Transforms.setNodes(editor, { id: crypto.randomUUID() }, { at: path })
+  }
 }
 
 /** Puts right the first element whose id an earlier one has; returns whether there was one */

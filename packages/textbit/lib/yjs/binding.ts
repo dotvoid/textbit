@@ -400,9 +400,15 @@ export function bindField(editor: Editor, field: Y.Node, options: TBBindOptions 
     })
   }
 
+  // Whether two elements are one: by id, or without ids by their place and
+  // type, so a change inside a block without an id updates it rather than
+  // replacing it, and the caret stays where it was
   function same(a: Descendant, b: Descendant): boolean {
     if (Element.isElement(a) && Element.isElement(b)) {
-      return a.id !== undefined ? a.id === b.id : canonical(a) === canonical(b)
+      if (a.id !== undefined || b.id !== undefined) {
+        return a.id === b.id
+      }
+      return a.type === b.type && a.class === b.class
     }
     return false
   }
