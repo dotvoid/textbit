@@ -16,12 +16,12 @@ import type { Descendant } from 'slate'
 export * from './comments'
 export * from './attributions'
 
-export type ScalarKind = 'string' | 'number' | 'boolean' | 'date' | 'id'
+export type ScalarKind = 'string' | 'number' | 'boolean' | 'date' | 'dateTime' | 'id'
 
 export interface ScalarField {
   kind: ScalarKind | 'oneOf'
   /** For `oneOf`: the values allowed */
-  values?: readonly string[]
+  values?: readonly (string | number)[]
   optional?: boolean
 }
 
@@ -48,9 +48,17 @@ export type Field = ScalarField | TextField | ObjectField | ListField
 export const string = (options: { optional?: boolean } = {}): ScalarField => ({ kind: 'string', ...options })
 export const number = (options: { optional?: boolean } = {}): ScalarField => ({ kind: 'number', ...options })
 export const boolean = (options: { optional?: boolean } = {}): ScalarField => ({ kind: 'boolean', ...options })
+/** A day, as `2026-12-01` */
 export const date = (options: { optional?: boolean } = {}): ScalarField => ({ kind: 'date', ...options })
+/** A moment, as `2026-12-01T09:30Z` or `2026-12-01T10:30:00+01:00`: always with its zone */
+export const dateTime = (options: { optional?: boolean } = {}): ScalarField =>
+  ({ kind: 'dateTime', ...options })
 export const id = (): ScalarField => ({ kind: 'id' })
-export const oneOf = (values: readonly string[], options: { optional?: boolean } = {}): ScalarField => ({ kind: 'oneOf', values, ...options })
+/** One of the values given: strings or numbers */
+export const oneOf = (
+  values: readonly (string | number)[],
+  options: { optional?: boolean } = {}
+): ScalarField => ({ kind: 'oneOf', values, ...options })
 export const text = (options: { plugins?: string } = {}): TextField => ({ kind: 'text', ...options })
 export const object = (fields: Record<string, Field>): ObjectField => ({ kind: 'object', fields })
 export const list = (of: ObjectField, options: { key: string }): ListField => ({ kind: 'list', of, key: options.key })
@@ -339,16 +347,22 @@ export function valueFits(field: ScalarField, value: unknown): boolean {
     case 'boolean':
       return typeof value === 'boolean'
     case 'date':
-      return typeof value === 'string' && isDate(value)
+      return typeof value === 'string' && DAY.test(value) && isDate(value)
+    case 'dateTime':
+      return typeof value === 'string' && MOMENT.test(value) && isDate(value)
     case 'id':
       return typeof value === 'string' && value.length > 0
     case 'oneOf':
-      return typeof value === 'string' && (field.values ?? []).includes(value)
+      return (typeof value === 'string' || typeof value === 'number') &&
+        (field.values ?? []).includes(value)
   }
 }
 
 // An ISO 8601 date, with a time or without
 const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})(T(\d{2}):(\d{2})(:(\d{2})(\.\d+)?)?(Z|[+-]\d{2}:\d{2})?)?$/
+// A day alone, and a moment: a time is never without its zone
+const DAY = /^\d{4}-\d{2}-\d{2}$/
+const MOMENT = /T.*(Z|[+-]\d{2}:\d{2})$/
 
 // A day the calendar has, at a time the clock has: not 31 February
 function isDate(value: string): boolean {
@@ -433,7 +447,10 @@ function expected(field: ScalarField): string {
     return `one of ${(field.values ?? []).map((value) => JSON.stringify(value)).join(', ')}`
   }
   if (field.kind === 'date') {
-    return 'an ISO 8601 date'
+    return 'a date, such as 2026-12-01'
+  }
+  if (field.kind === 'dateTime') {
+    return 'a date and time with its zone, such as 2026-12-01T09:30Z'
   }
   return field.kind === 'id' ? 'an id' : `a ${field.kind}`
 }
