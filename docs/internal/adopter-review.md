@@ -147,3 +147,6 @@ Each fix is listed here as it is merged, with its commit.
 - M22: a document's awareness starts as `null`; the cursor, pending drops and an agent's
   presence set it through core's `setPresenceField`, which makes the state when there is none.
   `AwarenessLike` is now `getLocalState` and `setLocalState`.
+- M24: the MCP module's writing tools answer once the server stored the change (`flush`), a
+  refusal as an error; the connection asks for the caller's latest token; a rebuilt document's
+  editors and handle are released. `document_set_field` checks values with `valueFits`.
