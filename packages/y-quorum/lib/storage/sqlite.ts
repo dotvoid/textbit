@@ -29,6 +29,7 @@ export function sqlite(file: string): Storage {
     CREATE TABLE IF NOT EXISTS records (
       namespace TEXT NOT NULL, id TEXT NOT NULL, seq INTEGER NOT NULL,
       kind TEXT NOT NULL, at INTEGER NOT NULL, actor TEXT NOT NULL, on_behalf_of TEXT, data TEXT NOT NULL,
+      record_id TEXT,
       PRIMARY KEY (namespace, id, seq)
     );
     CREATE TABLE IF NOT EXISTS versions (
@@ -57,7 +58,7 @@ export function sqlite(file: string): Storage {
   `)
   const loadDocument = db.prepare('SELECT type, incarnation, created_at, checkpoint, checkpoint_seq FROM documents WHERE namespace = ? AND id = ?')
   const loadLog = db.prepare('SELECT seq, at, layer, actor, update_ FROM log WHERE namespace = ? AND id = ? AND seq > ? ORDER BY seq')
-  const loadRecords = db.prepare('SELECT seq, kind, at, actor, on_behalf_of, data FROM records WHERE namespace = ? AND id = ? ORDER BY seq')
+  const loadRecords = db.prepare('SELECT seq, kind, at, actor, on_behalf_of, data, record_id FROM records WHERE namespace = ? AND id = ? ORDER BY seq')
   const insertDocument = db.prepare('INSERT INTO documents VALUES (?, ?, ?, ?, ?, ?, 0)')
   // The content's state is in documents; the rest of a checkpoint beside it,
   // by key: another layer's state, `attributions:<layer>`, or `reviewed`
@@ -65,7 +66,7 @@ export function sqlite(file: string): Storage {
   const putLayer = db.prepare('INSERT OR REPLACE INTO layer_checkpoints VALUES (?, ?, ?, ?)')
   const insertEntry = db.prepare('INSERT INTO log VALUES (?, ?, ?, ?, ?, ?, ?)')
   const updateCheckpoint = db.prepare('UPDATE documents SET checkpoint = ?, checkpoint_seq = ? WHERE namespace = ? AND id = ?')
-  const insertRecord = db.prepare('INSERT INTO records VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+  const insertRecord = db.prepare('INSERT INTO records VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
   const insertHistory = db.prepare('INSERT INTO history VALUES (?, ?, ?, ?, ?, ?)')
   const loadHistory = db.prepare('SELECT entry, payload FROM history WHERE namespace = ? AND id = ? AND seq > ? ORDER BY seq')
   const loadHistoryHead = db.prepare('SELECT seq, hash, entry FROM history WHERE namespace = ? AND id = ? ORDER BY seq DESC LIMIT 1')
@@ -101,7 +102,7 @@ export function sqlite(file: string): Storage {
     insertRecord.run(
       namespace, id, record.seq, record.kind, record.at, JSON.stringify(record.actor),
       record.onBehalfOf ? JSON.stringify(record.onBehalfOf) : null,
-      JSON.stringify(record.data ?? null)
+      JSON.stringify(record.data ?? null), record.id ?? null
     )
   }
 
@@ -159,14 +160,16 @@ export function sqlite(file: string): Storage {
         }
       }
       const records = (loadRecords.all(namespace, id) as Array<{
-        seq: number, kind: string, at: number, actor: string, on_behalf_of: string | null, data: string
+        seq: number, kind: string, at: number, actor: string, on_behalf_of: string | null, data: string,
+        record_id: string | null
       }>).map((record): DocumentRecord => ({
         seq: record.seq,
         kind: record.kind,
         at: record.at,
         actor: JSON.parse(record.actor) as DocumentRecord['actor'],
         ...(record.on_behalf_of ? { onBehalfOf: JSON.parse(record.on_behalf_of) as DocumentRecord['actor'] } : {}),
-        data: JSON.parse(record.data) as unknown
+        data: JSON.parse(record.data) as unknown,
+        ...(record.record_id !== null ? { id: record.record_id } : {})
       }))
       const versions = (loadVersions.all(namespace, id) as Array<{ info: string }>)
         .map((version) => JSON.parse(version.info) as VersionInfo)

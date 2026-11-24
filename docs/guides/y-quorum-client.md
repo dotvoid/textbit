@@ -257,7 +257,8 @@ handle.on('message', (message) => console.log('from the host', message))
 `appendRecord` asks the server, which checks the kind against `capabilities.records`, stamps
 the actor and time, and sends the record to everyone with the document open, the sender too.
 A refused record is emitted as `rejected`, with `record` set. A record sent again after a
-lost acknowledgement carries the id it was first sent with, and the server stores it once.
+lost acknowledgement carries the id it was first sent with, and the server stores it once:
+the id is stored with the record (`record.id`), so this holds across restarts and nodes too.
 `message` is what the host sends with `server.send`.
 
 ## Comments

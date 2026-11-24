@@ -55,7 +55,7 @@ export function postgresSchema(options: Pick<PostgresOptions, 'schema'> = {}): s
     `CREATE TABLE IF NOT EXISTS ${t('records')} (
       namespace text NOT NULL, id text NOT NULL, seq bigint NOT NULL,
       kind text NOT NULL, at bigint NOT NULL, actor jsonb NOT NULL, on_behalf_of jsonb,
-      data jsonb NOT NULL,
+      data jsonb NOT NULL, record_id text,
       PRIMARY KEY (namespace, id, seq))`,
     // `position` keeps the order versions were added in, for versions at one seq
     `CREATE TABLE IF NOT EXISTS ${t('versions')} (
@@ -236,7 +236,7 @@ export function postgres(db: PostgresClient, options: PostgresOptions = {}): Sto
         readLog(namespace, id, seq),
         query(
           `SELECT seq, kind, at, actor::text AS actor, on_behalf_of::text AS on_behalf_of,
-            data::text AS data
+            data::text AS data, record_id
             FROM ${t('records')} WHERE namespace = $1 AND id = $2 ORDER BY seq`,
           [namespace, id]
         ),
@@ -272,7 +272,8 @@ export function postgres(db: PostgresClient, options: PostgresOptions = {}): Sto
           ...(row.on_behalf_of !== null
             ? { onBehalfOf: json<DocumentRecord['actor']>(row.on_behalf_of) }
             : {}),
-          data: json<unknown>(row.data)
+          data: json<unknown>(row.data),
+          ...(row.record_id !== null ? { id: str(row.record_id) } : {})
         }))
       }
     },
@@ -308,9 +309,9 @@ export function postgres(db: PostgresClient, options: PostgresOptions = {}): Sto
         records.map((record) => [
           record.seq, record.kind, record.at, JSON.stringify(record.actor),
           record.onBehalfOf ? JSON.stringify(record.onBehalfOf) : null,
-          JSON.stringify(record.data ?? null)
+          JSON.stringify(record.data ?? null), record.id ?? null
         ]),
-        ['bigint', 'text', 'bigint', 'jsonb', 'jsonb', 'jsonb'],
+        ['bigint', 'text', 'bigint', 'jsonb', 'jsonb', 'jsonb', 'text'],
         4 + log.params.length
       )
       // The lease row is share-locked while the log is written: a node taking the
@@ -330,8 +331,8 @@ export function postgres(db: PostgresClient, options: PostgresOptions = {}): Sto
       if (records.length) {
         statements.push(`recorded AS (
           INSERT INTO ${t('records')}
-          SELECT $1::text, $2::text, v.seq, v.kind, v.at, v.actor, v.on_behalf_of, v.data
-          FROM (VALUES ${kept.sql}) AS v(seq, kind, at, actor, on_behalf_of, data)
+          SELECT $1::text, $2::text, v.seq, v.kind, v.at, v.actor, v.on_behalf_of, v.data, v.record_id
+          FROM (VALUES ${kept.sql}) AS v(seq, kind, at, actor, on_behalf_of, data, record_id)
           WHERE ${holds(3)}
           RETURNING seq
         )`)
@@ -375,14 +376,14 @@ export function postgres(db: PostgresClient, options: PostgresOptions = {}): Sto
 
     appendRecord: async (namespace, id, record, epoch) => {
       await query(
-        `WITH ${held(9)} INSERT INTO ${t('records')}
+        `WITH ${held(10)} INSERT INTO ${t('records')}
           SELECT $1::text, $2::text, $3::bigint, $4::text, $5::bigint, $6::jsonb, $7::jsonb,
-            $8::jsonb
-          WHERE ${there()} AND ${holds(9)}`,
+            $8::jsonb, $9::text
+          WHERE ${there()} AND ${holds(10)}`,
         [
           namespace, id, record.seq, record.kind, record.at, JSON.stringify(record.actor),
           record.onBehalfOf ? JSON.stringify(record.onBehalfOf) : null,
-          JSON.stringify(record.data ?? null), epoch ?? null
+          JSON.stringify(record.data ?? null), record.id ?? null, epoch ?? null
         ]
       )
       await fenced(namespace, id, epoch)
