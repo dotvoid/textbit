@@ -62,8 +62,8 @@ describe('s3 storage', () => {
 
   it('loads the latest checkpoint and the log after it, and lets the old objects go', async () => {
     await storage.create('news', 'a', meta, { states: { content: bytes(1) } })
-    await storage.append('news', 'a', [entry(1), entry(2), entry(3)])
-    await storage.checkpoint('news', 'a', { states: { content: bytes(9) } }, 2)
+    await storage.append('news', 'a', [entry(1), entry(2), entry(3)], undefined)
+    await storage.checkpoint('news', 'a', { states: { content: bytes(9) } }, 2, undefined)
     const loaded = await storage.load('news', 'a')
     expect(loaded?.checkpoint).toEqual({ seq: 2, states: { content: bytes(9) } })
     expect(loaded?.entries).toEqual([entry(3)])
@@ -73,7 +73,7 @@ describe('s3 storage', () => {
 
   it('keeps version states in the bucket', async () => {
     await storage.create('news', 'a', meta, { states: { content: bytes(1) } })
-    await storage.addVersion('news', 'a', version('v1', 0), bytes(5, 5))
+    await storage.addVersion('news', 'a', version('v1', 0), bytes(5, 5), undefined)
     expect(objects.get('docs/news/a/versions/v1')).toEqual(bytes(5, 5))
     expect(await storage.versionState('news', 'a', 'v1')).toEqual(bytes(5, 5))
     expect(await storage.versionState('news', 'a', 'v2')).toBeUndefined()
@@ -84,7 +84,7 @@ describe('s3 storage', () => {
     await storage.create('news', 'a', meta, { states: { content: bytes(1) } })
     // As another node would: a new checkpoint, and the old objects deleted
     const reference = (await inner.load('news', 'a'))!.checkpoint!.states.content!
-    await storage.checkpoint('news', 'a', { states: { content: bytes(2) } }, 1)
+    await storage.checkpoint('news', 'a', { states: { content: bytes(2) } }, 1, undefined)
     const read = inner.load.bind(inner)
     let first = true
     inner.load = async (namespace, id) => {
@@ -101,7 +101,7 @@ describe('s3 storage', () => {
   it('deletes a document’s objects with it, or a namespace’s', async () => {
     for (const [namespace, id] of [['news', 'a'], ['news', 'ab'], ['sport', 'a']]) {
       await storage.create(namespace, id, meta, { states: { content: bytes(1) } })
-      await storage.addVersion(namespace, id, version('v1', 0), bytes(1))
+      await storage.addVersion(namespace, id, version('v1', 0), bytes(1), undefined)
     }
     await storage.delete('news', 'a')
     expect(await storage.load('news', 'a')).toBeUndefined()

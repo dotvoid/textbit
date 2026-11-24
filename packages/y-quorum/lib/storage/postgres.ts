@@ -495,6 +495,7 @@ export function postgres(db: PostgresClient, options: PostgresOptions = {}): Sto
       return row ? str(row.principal) : undefined
     },
 
+    fencing: true,
     lease: async (namespace, id, node, ttl) => {
       // Taken when free or run out, with the next epoch, even by the node that
       // had it; kept, with its epoch, by the node holding it.

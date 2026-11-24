@@ -166,7 +166,7 @@ export function s3(inner: Storage, bucket: S3Bucket, options: S3Options = {}): S
     }
   }
 
-  const passed = <K extends keyof Storage>(name: K) => {
+  const passed = <K extends Exclude<keyof Storage, 'fencing'>>(name: K) => {
     const method = inner[name]
     return method ? { [name]: method.bind(inner) } as Pick<Storage, K> : {}
   }
@@ -177,6 +177,7 @@ export function s3(inner: Storage, bucket: S3Bucket, options: S3Options = {}): S
     ...passed('lease'),
     ...passed('leaseOf'),
     ...passed('releaseLease'),
+    ...(inner.fencing ? { fencing: true } : {}),
     ...passed('prune'),
     ...passed('settled'),
     ...passed('unloaded'),

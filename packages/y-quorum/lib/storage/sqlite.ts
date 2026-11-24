@@ -240,6 +240,7 @@ export function sqlite(file: string): Storage {
     appendRecord: async (namespace, id, record, epoch) => {
       whileThere(namespace, id, epoch, () => putRecord(namespace, id, record))
     },
+    fencing: true,
     lease: async (namespace, id, node, ttl) => {
       let lease: Lease | undefined
       transaction(() => {
