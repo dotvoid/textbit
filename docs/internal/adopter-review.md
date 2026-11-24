@@ -130,3 +130,5 @@ Each fix is listed here as it is merged, with its commit.
   else's is refused at once, so a reader cannot make every write retry what it parked.
 - M14: settling, repairs and watcher projections wait for a pause in the writes, but never more
   than five times their delay after the first, so steady writes no longer put them off.
+- From M15, the fixes: `date()` is a day alone; `dateTime()` is a moment and needs its zone;
+  `oneOf` takes numbers too.

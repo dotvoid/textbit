@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from '@y/y'
 import {
-  addItem, between, createContent, fieldIssues, itemsOf, pathOf, projection, resolvePath, toJSON,
-  writeField
+  addItem, between, createContent, date, dateTime, fieldIssues, itemsOf, oneOf, pathOf, projection,
+  resolvePath, toJSON, valueFits, writeField, type ScalarField
 } from '../lib/model'
 import { paragraph, plan } from './_plan'
 
@@ -117,8 +117,23 @@ describe('what a type does not allow', () => {
       content.setAttr('due', due)
       expect(fieldIssues(content, plan.content).map((issue) => issue.code)).toEqual(['value'])
     }
-    content.setAttr('due', '2024-02-29T23:59:59Z')
+    content.setAttr('due', '2024-02-29')
     expect(fieldIssues(content, plan.content)).toEqual([])
+  })
+
+  it('tells a day from a moment, and a moment always has its zone', () => {
+    const fits = (field: ScalarField, values: unknown[]) => values.map((value) => valueFits(field, value))
+    expect(fits(date(), ['2026-12-01', '2026-12-01T09:30Z', '2026-12-01T09:30']))
+      .toEqual([true, false, false])
+    expect(fits(dateTime(), [
+      '2026-12-01T09:30Z', '2026-12-01T10:30:00.5+01:00', '2026-12-01T09:30', '2026-12-01',
+      '2026-12-01T24:30Z'
+    ])).toEqual([true, true, false, false, false])
+  })
+
+  it('takes numbers as one of the values too, never one as the other', () => {
+    const fits = (values: unknown[]) => values.map((value) => valueFits(oneOf([1, 2, 'three']), value))
+    expect(fits([1, 2, 'three', '1', 3])).toEqual([true, true, true, false, false])
   })
 
   it('finds attributes the type does not have, and required values missing', () => {

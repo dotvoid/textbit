@@ -167,8 +167,10 @@ export const plan = defineType('example/plan', {
 
 The client exports the same functions from `@dotvoid/y-quorum-client`.
 
-- **Plain values:** `string()`, `number()`, `boolean()`, `date()`, `id()` and
-  `oneOf([...])`, each `optional` or not. A plain value is held as a Y.js attribute: two people
+- **Plain values:** `string()`, `number()`, `boolean()`, `date()`, `dateTime()`, `id()` and
+  `oneOf([...])`, each `optional` or not. `date()` is a day, `2026-12-01`; `dateTime()` is a
+  moment, always with its zone, `2026-12-01T09:30Z` or `2026-12-01T10:30+01:00`. `oneOf` takes
+  strings or numbers, and `1` is not `'1'`. A plain value is held as a Y.js attribute: two people
   setting it at once end with one value, the same on every client. One that is not optional is
   required: `server.create` refuses a document without it, and a person who removes it gets
   it back.
