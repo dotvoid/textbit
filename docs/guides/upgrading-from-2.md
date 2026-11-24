@@ -207,7 +207,13 @@ they are. The console names each field to move: `componentEntry`, `events` and a
 before; an object typed as a whole `TBLabels` must name the new ones too.
 
 Every type now carries the `TB` prefix, keeping them apart from Slate's `Element`, `Text` and
-`Editor`. Values keep plain names. The props of the components and what the hooks give are
+`Editor`. Values keep plain names. Slate's own (`Element`, `Text`, `Editor`, `Node`, `Range`,
+`Transforms`, and types such as `Descendant`) are no longer exported from `@dotvoid/textbit`:
+import them from `slate`, which has textbit's types once textbit is imported.
+
+`TBEditor` has `undo()`, `redo()` and an optional `history`, rather than slate-history's
+`HistoryEditor`: a shared editor keeps its undo in Y.js. An element's `class` is `text`,
+`block`, `void` or `inline`; `leaf` is for mark plugins only. The props of the components and what the hooks give are
 exported too, such as `TBRootProps`, `TBEditableProps` and `TBPluginRegistry`.
 
 ## The registry
