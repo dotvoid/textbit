@@ -20,7 +20,7 @@ any Y.js server does. What it adds is the reason it exists:
 [y-quorum, the client](./y-quorum-client.md). Both are built on Y.js 14 (`@y/y`).
 
 ```bash
-npm install @dotvoid/y-quorum @dotvoid/textbit @dotvoid/textbit-plugins @y/y @y/protocols slate
+npm install @dotvoid/y-quorum @dotvoid/textbit @dotvoid/textbit-plugins @y/y @y/protocols lib0 slate
 ```
 
 ## Starting a server

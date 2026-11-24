@@ -7,7 +7,7 @@ page. Textbit editors bind to a document's text fields; comments, suggestions, w
 versions and records come with it.
 
 ```bash
-npm install @dotvoid/y-quorum-client @dotvoid/textbit @y/y @y/protocols slate
+npm install @dotvoid/y-quorum-client @dotvoid/textbit @y/y @y/protocols lib0 slate
 ```
 
 ## In short

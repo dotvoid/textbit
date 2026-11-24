@@ -34,7 +34,7 @@ candidate of Y.js 14, `@y/y` 14.0.0-rc.30.
 
 ```bash
 npm install @dotvoid/textbit@3 @dotvoid/textbit-plugins@1 @dotvoid/textbit-styles@1 \
-  @y/y@14 @y/protocols
+  @y/y@14 @y/protocols lib0
 npm uninstall yjs @slate-yjs/core @slate-yjs/react y-protocols
 ```
 
@@ -44,7 +44,7 @@ The editor's peer dependencies:
 |---|---|
 | `react`, `react-dom` 18 or 19 | unchanged |
 | `slate`, `slate-react` 0.147 | unchanged |
-| `yjs` 13, `@slate-yjs/core`, `@slate-yjs/react` | `@y/y` 14 and `@y/protocols` |
+| `yjs` 13, `@slate-yjs/core`, `@slate-yjs/react` | `@y/y` 14, `@y/protocols` and `lib0`, the one Y.js uses |
 
 The Y.js packages are needed even by an app that does not edit together, as in 2.x. The
 plugins need `@dotvoid/textbit` 3.
