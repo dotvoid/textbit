@@ -1,4 +1,6 @@
-// The y-quorum wire protocol, shared by the client and the server.
+// The y-quorum wire protocol, shared by the client and the server. Internal:
+// its frames change without a major version. Apps take the types they need,
+// such as `Principal` and `Capabilities`, from the client's main entry.
 //
 // One WebSocket carries any number of documents. Every frame is binary:
 //

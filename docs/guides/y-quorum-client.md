@@ -9,10 +9,15 @@ editable, and the server sees one client. Textbit editors bind to a document's t
 npm install @dotvoid/y-quorum-client @dotvoid/textbit @y/y @y/protocols lib0 slate
 ```
 
-The client exports the type functions too (`defineType`, `text`, `list` and so on, see
-[Document types](./y-quorum.md#document-types)), so a module of types can be shared by server
-and client without the server's code. `@dotvoid/y-quorum-client/model` holds the document
-model alone, `@dotvoid/y-quorum-client/protocol` the wire protocol.
+`@dotvoid/y-quorum-client` is the client alone: at run time it needs Y.js, not Slate or
+textbit, so a worker that sets plain fields stays small. The document model, the type
+functions (`defineType`, `text`, `list` and so on, see
+[Document types](./y-quorum.md#document-types)) and the helpers that read and write content
+(`toJSON`, `addItem`, `resolvePath`) are in `@dotvoid/y-quorum-client/model`, which a module of
+types can share between server and client. Their types, and the protocol's (`Principal`,
+`Capabilities`, `ReasonCode`), come from the main entry too.
+`@dotvoid/y-quorum-client/protocol` is the wire format, for the server: it is internal, and
+changes without a major version.
 
 ## Connecting
 
@@ -82,7 +87,7 @@ run on the server. `ready` is a promise and takes none of these; race it with a 
 
 ```ts
 import * as Y from '@y/y'
-import { toJSON } from '@dotvoid/y-quorum-client'
+import { toJSON } from '@dotvoid/y-quorum-client/model'
 import { plan } from './types'
 
 const handle = await client.open('team-1', 'plan-1')
@@ -121,7 +126,7 @@ with `addItem`, read items in order with `itemsOf`, and move one by giving it a 
 `between` two others:
 
 ```ts
-import { addItem, between, itemsOf, POSITION, type ListField } from '@dotvoid/y-quorum-client'
+import { addItem, between, itemsOf, POSITION, type ListField } from '@dotvoid/y-quorum-client/model'
 
 const tasks = handle.content.getAttr('tasks')
 const schema = plan.content.fields.tasks as ListField
@@ -258,7 +263,7 @@ import * as Y from '@y/y'
 import { Transforms } from 'slate'
 import { createTextbitEditor } from '@dotvoid/textbit/headless'
 import { Text, Bold, Italic } from '@dotvoid/textbit-plugins/definitions'
-import { resolvePath } from '@dotvoid/y-quorum-client'
+import { resolvePath } from '@dotvoid/y-quorum-client/model'
 
 const plugins = [Text(), Bold(), Italic()]
 const notes = resolvePath(handle.content, plan.content, ['tasks', '#check', 'notes'])?.value

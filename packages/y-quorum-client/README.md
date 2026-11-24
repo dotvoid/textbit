@@ -35,9 +35,10 @@ export const Note = () => body instanceof Y.Node && (
 - `handle.claimOrigin({ agent })` lets an agent work through the person's connection, its
   changes recorded as the agent's, for the person.
 
-The document model (`defineType` and the field kinds) is in `@dotvoid/y-quorum-client/model`,
-and exported from the package itself too; the wire protocol is in
-`@dotvoid/y-quorum-client/protocol`.
+The document model (`defineType`, the field kinds, `toJSON` and the content helpers) is in
+`@dotvoid/y-quorum-client/model`; the package itself is the client alone, and needs neither
+Slate nor textbit at run time. `@dotvoid/y-quorum-client/protocol` is the wire format, internal
+to the server.
 
 ## Documentation
 
