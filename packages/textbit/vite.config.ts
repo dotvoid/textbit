@@ -1,9 +1,10 @@
 import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { defineConfig } from 'vite'
+import { defineConfig, type UserConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import dts from 'vite-plugin-dts'
+import { freePort } from '../../scripts/free-port'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 
@@ -14,7 +15,9 @@ const pkg = JSON.parse(readFileSync(resolve(__dirname, 'package.json'), 'utf-8')
 const packages = Object.keys({ ...pkg.dependencies, ...pkg.peerDependencies })
 const isExternal = (id: string) => packages.some((name) => id === name || id.startsWith(`${name}/`))
 
-export default defineConfig({
+export default defineConfig(async ({ command }): Promise<UserConfig> => ({
+  // The first free port from 5173, also when another project holds it
+  ...(command === 'serve' ? { server: { port: await freePort(5173), strictPort: true } } : {}),
   plugins: [
     react(),
     dts({
@@ -52,4 +55,4 @@ export default defineConfig({
       external: isExternal
     }
   }
-})
+}))
