@@ -578,6 +578,10 @@ The client works the same in Node 22 or later, which has `WebSocket` built in. A
 documents connects with a token for a `service` principal and binds headless editors to the
 fields it edits, as above.
 
+The client's own timers do not keep a process running: a worker that is done exits once its
+connection closes. While changes wait to be stored, coming back after a lost connection does
+keep it running. End with `await client.close({ flush: true })`.
+
 ## Limits
 
 - **Unsent changes live in memory.** A page closed before they are acknowledged loses them;

@@ -150,3 +150,5 @@ Each fix is listed here as it is merged, with its commit.
 - M24: the MCP module's writing tools answer once the server stored the change (`flush`), a
   refusal as an error; the connection asks for the caller's latest token; a rebuilt document's
   editors and handle are released. `document_set_field` checks values with `valueFits`.
+- From M23: the client's ping, grace and awareness timers are `unref`'d; reconnecting holds
+  the process only while something waits to be stored. The write mode and pools are 3.x.

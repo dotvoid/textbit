@@ -59,6 +59,22 @@ describe('the client', () => {
     expect(handle.awareness.getLocalState()).toEqual({ selection: { anchor: 1 } })
   })
 
+  it('keeps a Node process running only while something waits to be stored', async () => {
+    type Timer = { hasRef(): boolean }
+    const client = connect()
+    const handle = await client.open('plans', 'one')
+    const timers = () => client as unknown as { pingTimer?: Timer, reconnectTimer?: Timer }
+    const awareness = handle.awareness as unknown as { _checkInterval: Timer }
+    expect(timers().pingTimer?.hasRef()).toBe(false)
+    expect(awareness._checkInterval.hasRef()).toBe(false)
+
+    await server.close()
+    await waitFor(() => client.status === 'disconnected')
+    expect(timers().reconnectTimer?.hasRef()).toBe(false)
+    handle.content.setAttr('status', 'offline')
+    expect(timers().reconnectTimer?.hasRef()).toBe(true)
+  })
+
   it('opens a document with what the server has', async () => {
     const client = connect()
     const handle = await client.open('plans', 'one')
