@@ -126,3 +126,5 @@ Each fix is listed here as it is merged, with its commit.
   person's removal is repaired, and `createContent`, `addItem` and `writeField` check their
   JSON (`valueIssue`). Content seeded from a host opens unchecked, so a changed type never
   locks a document out.
+- M13, in part: an update that arrives early is held only for who may write its layer; anyone
+  else's is refused at once, so a reader cannot make every write retry what it parked.

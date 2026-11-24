@@ -682,7 +682,11 @@ export class DocumentOwner {
     const store = (shadow as unknown as { store: { pendingStructs: unknown, pendingDs: unknown } }).store
     if (store.pendingStructs || store.pendingDs) {
       reset()
-      return 'pending'
+      // Only a writer waits for the rest: what one who may not write sends
+      // could never be stored, and held it would be tried on every write
+      return this.mayWriteLayer(actor, roles, layer)
+        ? 'pending'
+        : { code: 'not-allowed', reason: `Not allowed to change the ${layer}` }
     }
     const refuse = (reason: string): Judgement => {
       reset()

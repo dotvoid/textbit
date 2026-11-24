@@ -327,7 +327,7 @@ Each document is held by one owner, which handles its writes one at a time, in o
   place for is refused as `invalid`, whoever sent it. The same holds in the suggestions.
 - **Updates that arrive early are held.** An update that depends on one not here yet waits
   until it can be applied, up to 64 updates or 4 MiB per opening, after which they are refused
-  with `conflict`.
+  with `conflict`. Only from who may write that layer: anyone else's is refused at once.
 - **Refused writes are handed back.** The client is told why, with a reason code, and gets the
   refused update back. It starts that layer again from the server's state under a new client
   id, because every later change of the old one would depend on what the server will never
