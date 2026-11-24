@@ -778,6 +778,11 @@ await server.listen(1234)
   node whose lease has passed to another, so a node that lost a document, paused or cut off,
   writes nothing more of it and sends its clients away to reconnect. A lease that ran out is
   taken with a new epoch, even by the node that had it.
+- **Only on a store that fences.** A node needs a storage with leases that says it refuses
+  stale writes, `fencing: true`: `sqlite`, `postgres` and `memory` do, and `s3` and `host` pass
+  it on from what they wrap. A server given `node` with any other storage will not start. An
+  adapter of your own takes `epoch` on every write (`undefined` on a single node), refuses an
+  older one with a `StaleLease`, and then says `fencing: true`.
 - **A deleted document takes nothing more.** Deleting ends its lease with the next epoch, and
   the stores keep nothing written beside it afterwards: history, records, versions, claims.
 

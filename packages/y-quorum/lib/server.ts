@@ -77,7 +77,13 @@ export function createServer(options: ServerOptions): QuorumServer {
   let sockets: WebSocketServer | undefined
   let http: HttpServer | undefined
   // More than one node: documents held by lease, renewed while they are here
-  const node = options.node && options.storage.lease ? options.node : undefined
+  // More than one node only on a store that keeps leases and refuses stale writes:
+  // otherwise two nodes could write one document, and nothing would say so
+  if (options.node && (!options.storage.lease || options.storage.fencing !== true)) {
+    throw new Error('y-quorum: a node needs a storage with leases that refuses stale writes ' +
+      '(lease and fencing: true), such as sqlite or postgres')
+  }
+  const node = options.node
   if (node && !options.nodeSecret) {
     throw new Error('y-quorum: a node needs `nodeSecret`, the secret the nodes share')
   }
@@ -204,7 +210,7 @@ export function createServer(options: ServerOptions): QuorumServer {
     if (type.history) {
       await options.storage.addVersion(namespace, id, {
         id: randomUUID(), seq: 0, at: createdAt, kind: 'created', label: 'Created', by: actorKey(by)
-      }, Y.encodeStateAsUpdate(doc))
+      }, Y.encodeStateAsUpdate(doc), undefined)
     }
   }
 

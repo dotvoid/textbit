@@ -57,6 +57,7 @@ export function memory(): Storage {
       get(namespace, id).entries.push(...entries)
       get(namespace, id).records.push(...records)
     },
+    fencing: true,
     lease: async (namespace, id, node, ttl) => {
       const key = keyOf(namespace, id)
       const now = Date.now()

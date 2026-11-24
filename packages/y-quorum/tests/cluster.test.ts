@@ -69,6 +69,21 @@ afterEach(async () => {
   }
 })
 
+describe('a node', () => {
+  it('needs a storage that refuses stale writes: otherwise two nodes could write one document', () => {
+    const unfenced: Storage = { ...memory(), fencing: false }
+    const options = {
+      types: [article],
+      authenticate: () => null,
+      node: { id: 'a', address: 'ws://localhost:1' } as Node,
+      nodeSecret: 'shared'
+    }
+    expect(() => createServer({ ...options, storage: unfenced })).toThrow(/fencing/)
+    const leaseless: Storage = { ...memory(), lease: undefined }
+    expect(() => createServer({ ...options, storage: leaseless })).toThrow(/leases/)
+  })
+})
+
 describe('more than one node', () => {
   it('passes a document’s frames to the node holding it, both ways', async () => {
     const storage = memory()

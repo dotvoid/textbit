@@ -93,8 +93,8 @@ describe('a deleted document', () => {
     await store.delete('news', 'd-1')
     await store.appendHistory('news', 'd-1', [
       { seq: 1, from: 1, to: 1, at: 0, kind: 'edit', actor: { by: 'person:alice' }, hash: 'h' }
-    ] as never)
-    await store.appendRecord('news', 'd-1', { seq: 1, kind: 'k', at: 0, actor: 'person:alice', data: {} })
+    ] as never, undefined)
+    await store.appendRecord('news', 'd-1', { seq: 1, kind: 'k', at: 0, actor: 'person:alice', data: {} }, undefined)
     expect(await store.claimClient('news', 'd-1', 7, 'alice')).toBe(false)
     await store.create('news', 'd-1', meta, { states: {} })
     const made = await store.load('news', 'd-1')

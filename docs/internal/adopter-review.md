@@ -173,3 +173,5 @@ Each fix is listed here as it is merged, with its commit.
   ids. Stored claims change; reset stores made before.
 - Reserved actor ids: `service:system`, `server`, `y-quorum` and `node:*` are refused from
   `authenticate`, `create` and `transact`, and documented.
+- `epoch`: a required argument on every write, `undefined` on a single node; `Storage.fencing`
+  says a store refuses stale writes, and a node will not start without it and `lease`.

@@ -71,8 +71,8 @@ describe('postgres storage', () => {
 
   it('appends to the log and reads it from a position', async () => {
     await storage.create('news', 'a', meta, { states: { content: bytes(1) } })
-    await storage.append('news', 'a', [entry(1), entry(2, 'comments')])
-    await storage.append('news', 'a', [entry(3)])
+    await storage.append('news', 'a', [entry(1), entry(2, 'comments')], undefined)
+    await storage.append('news', 'a', [entry(3)], undefined)
     const all = [entry(1), entry(2, 'comments'), entry(3)]
     expect(await storage.log('news', 'a')).toEqual(all)
     expect(await storage.log('news', 'a', 2)).toEqual([entry(3)])
@@ -84,8 +84,8 @@ describe('postgres storage', () => {
       states: { content: bytes(1), comments: bytes(2) },
       attributions: { comments: bytes(5) }
     })
-    await storage.append('news', 'a', [entry(1), entry(2), entry(3)])
-    await storage.checkpoint('news', 'a', { states: { content: bytes(7) }, reviewed: bytes(8) }, 2)
+    await storage.append('news', 'a', [entry(1), entry(2), entry(3)], undefined)
+    await storage.checkpoint('news', 'a', { states: { content: bytes(7) }, reviewed: bytes(8) }, 2, undefined)
     const loaded = await storage.load('news', 'a')
     // What the new checkpoint leaves out is gone, as in the memory adapter
     expect(loaded?.checkpoint).toEqual({ seq: 2, states: { content: bytes(7) }, reviewed: bytes(8) })
@@ -100,16 +100,16 @@ describe('postgres storage', () => {
       { seq: 2, kind: 'note', at: 6, actor: 'agent:copy', onBehalfOf: 'person:alice', data: 'plain' }
     ]
     for (const record of records) {
-      await storage.appendRecord('news', 'a', record)
+      await storage.appendRecord('news', 'a', record, undefined)
     }
     expect((await storage.load('news', 'a'))?.records).toEqual(records)
   })
 
   it('keeps versions in order, and their states', async () => {
     await storage.create('news', 'a', meta, { states: { content: bytes(1) } })
-    await storage.addVersion('news', 'a', version('v2', 4), bytes(4))
-    await storage.addVersion('news', 'a', version('v1', 0), bytes(0))
-    await storage.addVersion('news', 'a', version('v3', 4), bytes(5))
+    await storage.addVersion('news', 'a', version('v2', 4), bytes(4), undefined)
+    await storage.addVersion('news', 'a', version('v1', 0), bytes(0), undefined)
+    await storage.addVersion('news', 'a', version('v3', 4), bytes(5), undefined)
     const versions = (await storage.load('news', 'a'))?.versions
     expect(versions?.map(({ id }) => id)).toEqual(['v1', 'v2', 'v3'])
     expect(await storage.versionState('news', 'a', 'v3')).toEqual(bytes(5))
@@ -120,7 +120,7 @@ describe('postgres storage', () => {
     await storage.create('news', 'a', meta, { states: { content: bytes(1) } })
     expect((await storage.load('news', 'a'))?.historyHead).toBeUndefined()
     const entries = [historyEntry(1, 3, bytes(9)), historyEntry(2, 7)]
-    await storage.appendHistory('news', 'a', entries)
+    await storage.appendHistory('news', 'a', entries, undefined)
     expect(await storage.history('news', 'a')).toEqual(entries)
     expect(await storage.history('news', 'a', 1)).toEqual([historyEntry(2, 7)])
     expect((await storage.load('news', 'a'))?.historyHead).toEqual({ seq: 2, hash: 'h2', to: 7 })
@@ -164,9 +164,9 @@ describe('postgres storage', () => {
   it('keeps nothing written beside a document once it is deleted', async () => {
     await storage.create('news', 'a', meta, { states: { content: bytes(1) } })
     await storage.delete('news', 'a')
-    await storage.appendHistory('news', 'a', [historyEntry(1, 1)])
-    await storage.addVersion('news', 'a', version('v', 1), bytes(2))
-    await storage.appendRecord('news', 'a', { seq: 1, kind: 'k', at: 0, actor: 'person:alice', data: {} })
+    await storage.appendHistory('news', 'a', [historyEntry(1, 1)], undefined)
+    await storage.addVersion('news', 'a', version('v', 1), bytes(2), undefined)
+    await storage.appendRecord('news', 'a', { seq: 1, kind: 'k', at: 0, actor: 'person:alice', data: {} }, undefined)
     expect(await storage.claimClient('news', 'a', 7, 'alice')).toBe(false)
     await storage.addPeople('news', 'a', { 'person:alice': alice })
     await storage.create('news', 'a', meta, { states: { content: bytes(1) } })
@@ -226,11 +226,11 @@ describe('postgres storage', () => {
     for (const [namespace, id] of [['news', 'a'], ['news', 'b'], ['sport', 'a']]) {
       const states = { content: bytes(1), comments: bytes(2) }
       await storage.create(namespace, id, meta, { states })
-      await storage.append(namespace, id, [entry(1)])
+      await storage.append(namespace, id, [entry(1)], undefined)
       const record = { seq: 1, kind: 'k', at: 1, actor: 'person:alice', data: null }
-      await storage.appendRecord(namespace, id, record)
-      await storage.addVersion(namespace, id, version('v1', 1), bytes(1))
-      await storage.appendHistory(namespace, id, [historyEntry(1, 1)])
+      await storage.appendRecord(namespace, id, record, undefined)
+      await storage.addVersion(namespace, id, version('v1', 1), bytes(1), undefined)
+      await storage.appendHistory(namespace, id, [historyEntry(1, 1)], undefined)
       await storage.claimClient(namespace, id, 1, 'alice')
       await storage.lease!(namespace, id, node('n1'), 60_000)
     }

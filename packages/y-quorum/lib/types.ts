@@ -109,23 +109,30 @@ export interface Storage {
   /** Creates a document from its first checkpoint; fails when it exists */
   create(namespace: string, id: string, meta: StoredMeta, checkpoint: Checkpoint): Promise<void>
   /**
-   * Adds writes to the log. With more than one node, `epoch` is the lease the
-   * writing node holds: a store that keeps leases refuses a write from an older
-   * one with a `StaleLease`, so a node that lost a document cannot write it.
+   * Adds writes to the log. `epoch` is the lease the writing node holds, or
+   * nothing on a single node: a store that keeps leases must refuse a write
+   * from an older one with a `StaleLease`, so a node that lost a document
+   * cannot write it. Such a store says so with `fencing`.
    * `records` belong with the writes, e.g. the record of a status change: kept
    * with them or not at all.
    */
-  append(namespace: string, id: string, entries: LogEntry[], epoch?: number, records?: DocumentRecord[]): Promise<void>
+  append(
+    namespace: string,
+    id: string,
+    entries: LogEntry[],
+    epoch: number | undefined,
+    records?: DocumentRecord[]
+  ): Promise<void>
   /** Keeps the whole of a document at a log position; fenced by `epoch` as `append` is */
-  checkpoint(namespace: string, id: string, checkpoint: Checkpoint, seq: number, epoch?: number): Promise<void>
+  checkpoint(namespace: string, id: string, checkpoint: Checkpoint, seq: number, epoch: number | undefined): Promise<void>
   /** Keeps a record; fenced by `epoch` as `append` is */
-  appendRecord(namespace: string, id: string, record: DocumentRecord, epoch?: number): Promise<void>
+  appendRecord(namespace: string, id: string, record: DocumentRecord, epoch: number | undefined): Promise<void>
   /** The log, from a position on: who changed what, kept whole whatever was checkpointed */
   log(namespace: string, id: string, from?: number): Promise<LogEntry[]>
   /** Keeps a version: what it is, and the content's state at it; fenced by `epoch` as `append` is */
-  addVersion(namespace: string, id: string, version: VersionInfo, state: Uint8Array, epoch?: number): Promise<void>
+  addVersion(namespace: string, id: string, version: VersionInfo, state: Uint8Array, epoch: number | undefined): Promise<void>
   /** Adds entries to a document's history, in order; fenced by `epoch` as `append` is */
-  appendHistory(namespace: string, id: string, entries: HistoryEntry[], epoch?: number): Promise<void>
+  appendHistory(namespace: string, id: string, entries: HistoryEntry[], epoch: number | undefined): Promise<void>
   /** A document's history, after an entry on */
   history(namespace: string, id: string, from?: number): Promise<HistoryEntry[]>
   /** The content's state at a version */
@@ -162,6 +169,12 @@ export interface Storage {
    * keeps a document by asking again before its lease runs out.
    */
   lease?(namespace: string, id: string, node: Node, ttl: number): Promise<Lease>
+  /**
+   * That every write refuses an older `epoch` with a `StaleLease`. Required,
+   * with `lease`, for more than one node: without it two nodes could both
+   * write one document.
+   */
+  fencing?: boolean
   /** Who holds a document now, without taking it: nothing when nobody ever has */
   leaseOf?(namespace: string, id: string): Promise<Lease | undefined>
   /** Lets a document go, for another node to take at once */
