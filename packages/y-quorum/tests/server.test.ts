@@ -342,7 +342,7 @@ describe('presence, records, watching and saving', () => {
 
   it('keeps to its limits, with a reason of its own', async () => {
     await start(memory(), { open: 1 })
-    await server.create('news', 'plan-2', 'example/plan', {})
+    await server.create('news', 'plan-2', 'example/plan', { status: 'draft', meta: { slug: 'two' } })
     const alice = await enter('alice')
     await alice.open(1, 'news', 'plan-1')
     const { frame } = await alice.open(2, 'news', 'plan-2')

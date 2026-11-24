@@ -174,8 +174,8 @@ describe('repairs', () => {
     await start([p('a', 'One')])
     const tasks = plan.content.fields.tasks as ListField
     await server.transact('news', 'p-1', importer, (content) => {
-      addItem(content.getAttr('tasks') as Y.Node, tasks, { id: 'a', title: [p('ta', 'First')] }, 'm')
-      addItem(content.getAttr('tasks') as Y.Node, tasks, { id: 'b', title: [p('tb', 'Second')] }, 'n')
+      addItem(content.getAttr('tasks') as Y.Node, tasks, { id: 'a', done: 'no', title: [p('ta', 'First')] }, 'm')
+      addItem(content.getAttr('tasks') as Y.Node, tasks, { id: 'b', done: 'no', title: [p('tb', 'Second')] }, 'n')
     })
     const alice = await open('alice')
     const list = () => alice.doc.get('content').getAttr('tasks') as Y.Node
@@ -270,3 +270,57 @@ describe('agents and code', () => {
   })
 })
 
+
+describe('the type’s shape', () => {
+  const rejected = async (person: Person) => (await person.client.next(ToClient.REJECTED)).header
+
+  it('refuses an attribute the type does not have, from a person too', async () => {
+    await start([p('a', 'One')])
+    const alice = await open('alice')
+    alice.client.change(1, alice.doc, 1, () => alice.doc.get('content').setAttr('colour', 'red'))
+    expect(await rejected(alice)).toMatchObject({ code: 'invalid', reason: expect.stringMatching(/colour/) })
+    expect((await server.read('news', 'p-1'))?.json).not.toHaveProperty('colour')
+  })
+
+  it('refuses replacing or removing a text field or a list, which would lose others’ typing', async () => {
+    await start([p('a', 'One')])
+    const alice = await open('alice')
+    alice.client.change(1, alice.doc, 1, () =>
+      alice.doc.get('content').setAttr('body', new Y.Node('text')))
+    expect(await rejected(alice)).toMatchObject({ code: 'invalid', reason: expect.stringMatching(/body/) })
+    const bob = await open('bob')
+    bob.client.change(1, bob.doc, 1, () => bob.doc.get('content').deleteAttr('tasks'))
+    expect(await rejected(bob)).toMatchObject({ code: 'invalid', reason: expect.stringMatching(/tasks/) })
+    expect((await server.read('news', 'p-1'))?.json.body).toEqual([p('a', 'One')])
+  })
+
+  it('puts back a required value a person removes', async () => {
+    await start([p('a', 'One')])
+    const alice = await open('alice')
+    alice.client.change(1, alice.doc, 1, () => alice.doc.get('content').deleteAttr('status'))
+    await settled(alice.doc, alice.client, () => alice.doc.get('content').getAttr('status') === 'draft')
+  })
+
+  it('refuses a change it cannot place in the type, rather than ask the policy about no paths', async () => {
+    // A field the type had when the document was made, and has no more
+    storage = memory()
+    const before: ServerType = defineType('example/plan', {
+      content: object({ ...plan.content.fields, notes: text() })
+    })
+    const first = createServer({ types: [before], storage, authenticate: () => null })
+    await first.create('news', 'p-1', 'example/plan', { body: [p('a', 'One')], status: 'draft' })
+    await first.close()
+    server = createServer({
+      types: [plan],
+      storage,
+      authenticate: (token) =>
+        (people[token] ? { principal: people[token], namespaces: ['news'] } : null)
+    })
+    port = ((await server.listen(0)).address() as AddressInfo).port
+    const alice = await open('alice')
+    const notes = alice.doc.get('content').getAttr('notes') as Y.Node
+    alice.client.change(1, alice.doc, 1, () =>
+      notes.insert(0, [new Y.Node('paragraph')]))
+    expect(await rejected(alice)).toMatchObject({ code: 'invalid', reason: 'Changes what the type does not have' })
+  })
+})

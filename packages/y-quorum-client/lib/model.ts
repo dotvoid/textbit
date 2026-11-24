@@ -79,8 +79,20 @@ export const POSITION = '_pos'
 /**
  * Fills a new document's content from initial values: every field of the
  * schema is created, text fields included, empty where no value is given.
+ * Throws, writing nothing, when a value does not fit its field, a required
+ * one is missing or a key is not a field of the type. With `check: false`,
+ * for content kept from before the type changed, what fits is written and
+ * what does not is left out or kept as it is, for `fieldIssues` to find.
  */
-export function createContent(root: Y.Node, schema: ObjectField, initial: Record<string, unknown> = {}): void {
+export function createContent(
+  root: Y.Node,
+  schema: ObjectField,
+  initial: Record<string, unknown> = {},
+  options: { check?: boolean } = {}
+): void {
+  if (options.check !== false) {
+    refuse(valueIssue(schema, initial))
+  }
   const doc = root.doc
   const fill = () => fillObject(root, schema, initial)
   if (doc) {
@@ -124,7 +136,7 @@ function fillObject(node: Y.Node, schema: ObjectField, values: Record<string, un
       for (const item of value) {
         if (isRecord(item) && typeof item[field.key] === 'string' && item[field.key] !== '') {
           previous = between(previous, undefined)
-          addItem(child, field, item, previous)
+          insertItem(child, field, item, previous)
         }
       }
     }
@@ -137,6 +149,12 @@ export function addItem(listNode: Y.Node, schema: ListField, values: Record<stri
   if (typeof key !== 'string' || !key) {
     throw new Error(`y-quorum: a list item needs its key, ${schema.key}`)
   }
+  refuse(valueIssue(schema.of, values))
+  return insertItem(listNode, schema, values, position)
+}
+
+// An item as given, its values unchecked
+function insertItem(listNode: Y.Node, schema: ListField, values: Record<string, unknown>, position?: string): Y.Node {
   const at = position ?? between(lastPosition(listNode), undefined)
   let item: Y.Node | undefined
   const add = () => {
@@ -297,20 +315,21 @@ export function pathOf(node: Y.Node, root: Y.Node, schema: ObjectField): Path | 
 export interface FieldIssue {
   path: Path
   /**
-   * `value`: a plain value of the wrong kind; `slot`: no text field, object or
-   * list where the type has one; `key`: a list item without its key, or with
-   * the key of an item before it
+   * `value`: a plain value of the wrong kind, or none where one is required;
+   * `slot`: no text field, object or list where the type has one; `key`: a
+   * list item without its key, or with the key of an item before it;
+   * `unknown`: an attribute that is not a field of the type
    */
-  code: 'value' | 'slot' | 'key'
+  code: 'value' | 'slot' | 'key' | 'unknown'
   message: string
   /** For `key`: the item */
   item?: Y.Node
 }
 
-/** Whether a plain value fits its field. Nothing fits any field: a value not given. */
+/** Whether a plain value fits its field. Nothing given fits an optional field only. */
 export function valueFits(field: ScalarField, value: unknown): boolean {
   if (value === undefined) {
-    return true
+    return field.optional === true
   }
   switch (field.kind) {
     case 'string':
@@ -358,7 +377,19 @@ export function fieldIssues(root: Y.Node, schema: ObjectField): FieldIssue[] {
   return issues
 }
 
-function checkObject(node: Y.Node, schema: ObjectField, path: Path, issues: FieldIssue[]) {
+function checkObject(
+  node: Y.Node,
+  schema: ObjectField,
+  path: Path,
+  issues: FieldIssue[],
+  item = false
+) {
+  for (const key of Object.keys(node.getAttrs())) {
+    if (!(key in schema.fields) && !(item && key === POSITION)) {
+      const at = [...path, key]
+      issues.push({ path: at, code: 'unknown', message: `${at.join('.')} is not a field of the type` })
+    }
+  }
   for (const [key, field] of Object.entries(schema.fields)) {
     const value = node.getAttr(key)
     const at = [...path, key]
@@ -389,7 +420,7 @@ function checkList(node: Y.Node, schema: ListField, path: Path, issues: FieldIss
       continue
     }
     seen.add(key)
-    checkObject(item, schema.of, [...path, `#${key}`], issues)
+    checkObject(item, schema.of, [...path, `#${key}`], issues, true)
   }
 }
 
@@ -408,11 +439,85 @@ function expected(field: ScalarField): string {
 }
 
 /**
+ * Why a JSON value does not fit its field, or nothing when it does: a plain
+ * value of the wrong kind, a required one missing, a key that is not a field,
+ * a list item without its key or with one an item before it has. Text is
+ * checked to be a list of blocks; what is in it is textbit's to judge.
+ */
+export function valueIssue(field: Field, value: unknown, path: Path = []): string | undefined {
+  const at = path.length ? path.join('.') : 'the value'
+  if (field.kind === 'text') {
+    return value === undefined || Array.isArray(value) ? undefined : `${at} must be a list of blocks`
+  }
+  if (field.kind === 'object') {
+    if (value === undefined) {
+      return valueIssue(field, {}, path)
+    }
+    if (!isRecord(value)) {
+      return `${at} must be an object`
+    }
+    const unknown = Object.keys(value).find((key) => !(key in field.fields))
+    if (unknown !== undefined) {
+      return `${[...path, unknown].join('.')} is not a field of the type`
+    }
+    for (const [key, inner] of Object.entries(field.fields)) {
+      const issue = valueIssue(inner, value[key], [...path, key])
+      if (issue) {
+        return issue
+      }
+    }
+    return undefined
+  }
+  if (field.kind === 'list') {
+    if (value === undefined) {
+      return undefined
+    }
+    if (!Array.isArray(value)) {
+      return `${at} must be a list`
+    }
+    const seen = new Set<string>()
+    for (const item of value) {
+      const key = isRecord(item) ? item[field.key] : undefined
+      if (typeof key !== 'string' || !key) {
+        return `${at} has an item without its ${field.key}`
+      }
+      if (seen.has(key)) {
+        return `${at} has more than one item ${key}`
+      }
+      seen.add(key)
+      const issue = valueIssue(field.of, item, [...path, `#${key}`])
+      if (issue) {
+        return issue
+      }
+    }
+    return undefined
+  }
+  if (value === undefined && !field.optional) {
+    return `${at} is required`
+  }
+  return valueFits(field, value) ? undefined : `${at} must be ${expected(field)}`
+}
+
+function refuse(issue: string | undefined) {
+  if (issue) {
+    throw new Error(`y-quorum: ${issue}`)
+  }
+}
+
+/**
  * Writes one field of an object from JSON, as `createContent` fills it: a text
  * field, object or list as a new node holding the value, a plain value as it
- * is, nothing given removing it
+ * is, nothing given removing an optional one. Throws, writing nothing, when
+ * the value does not fit, or when the field is a text field, object or list
+ * that is there already: replacing it would lose what others write in it at
+ * the same time. Change what it holds instead.
  */
 export function writeField(node: Y.Node, key: string, field: Field, value: unknown): void {
+  refuse(valueIssue(field, value, [key]))
+  const structural = field.kind === 'text' || field.kind === 'object' || field.kind === 'list'
+  if (structural && node.getAttr(key) instanceof Y.Node) {
+    throw new Error(`y-quorum: ${key} is there already; change what it holds instead`)
+  }
   const write = () => {
     const plain = field.kind !== 'text' && field.kind !== 'object' && field.kind !== 'list'
     if (value === undefined && plain) {

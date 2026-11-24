@@ -1,9 +1,13 @@
 // What the owner of a document puts right, and what it refuses.
 //
-// A person's write is never refused for its shape: refusing a CRDT update
-// throws away their typing. Two people's valid changes at once can still merge
-// into a shape neither made, which no single write shows: so the owner, and
-// only the owner, repairs afterwards. Text fields by textbit's rules (the same
+// A person's write is not refused for what its values are: refusing a CRDT
+// update throws away their typing. Only what no merge of valid writes makes
+// is refused, from anyone: an attribute the type does not have, a text field,
+// object or list replaced or removed (see `shapeChange`).
+//
+// Two people's valid changes at once can still merge into a shape neither
+// made, which no single write shows: so the owner, and only the owner,
+// repairs afterwards. Text fields by textbit's rules (the same
 // ones an editor applies to its own changes), plain fields back to their last
 // valid value, list items with a key an earlier one has a key of their own.
 // Only what the noted writes broke is repaired: a problem that was there
@@ -19,15 +23,17 @@ import type { Principal } from '@dotvoid/y-quorum-client/protocol'
 import {
   fieldIssues,
   itemsOf,
+  pathOf,
+  POSITION,
   projection,
   resolvePath,
+  valueIssue,
   writeField,
   type Field,
   type FieldIssue,
   type ObjectField,
   type Path,
-  type TextField,
-  valueFits
+  type TextField
 } from '@dotvoid/y-quorum-client/model'
 
 /** Who repairs, in the log and the history: the server, never a person */
@@ -120,7 +126,8 @@ export class Repairs {
     }
     const had = new Set(fieldIssues(before, schema).map(issueKey))
     for (const issue of fieldIssues(after, schema)) {
-      if (had.has(issueKey(issue))) {
+      // An attribute the type does not have is refused before, never noted
+      if (had.has(issueKey(issue)) || issue.code === 'unknown') {
         continue
       }
       this.plain = true
@@ -226,9 +233,19 @@ export function repair(
       if (!(parent?.value instanceof Y.Node) || parent.field.kind !== 'object') {
         continue
       }
-      const field: Field = parent.field.fields[key]
+      const field: Field | undefined = parent.field.fields[key]
       const before = work.previous.get(keyOf(issue.path))
-      writeField(parent.value, key, field, fits(field, before) ? before : emptyOf(field))
+      if (!field) {
+        continue
+      }
+      if (valueIssue(field, before) === undefined) {
+        writeField(parent.value, key, field, before)
+      } else if (field.kind === 'text' || field.kind === 'object' || field.kind === 'list') {
+        writeField(parent.value, key, field, emptyOf(field))
+      } else {
+        // No value it had fits: a required one cannot be made up, so it goes
+        parent.value.deleteAttr(key)
+      }
     }
   }, origin)
   for (const path of work.text) {
@@ -281,22 +298,51 @@ function freshKey(base: string, taken: (key: string) => boolean): string {
   }
 }
 
-// Whether what a field held before a write can be written back: a value not
-// given is, for a plain value, which is then removed
-function fits(field: Field, value: unknown): boolean {
-  if (field.kind === 'text' || field.kind === 'list') {
-    return Array.isArray(value)
-  }
-  if (field.kind === 'object') {
-    return typeof value === 'object' && value !== null && !Array.isArray(value)
-  }
-  return valueFits(field, value)
+// A text field, object or list with nothing in it
+function emptyOf(field: Field): unknown {
+  return field.kind === 'object' ? {} : []
 }
 
-// A field with nothing in it: an empty text field, object or list, a plain value not given
-function emptyOf(field: Field): unknown {
-  if (field.kind === 'text' || field.kind === 'list') {
-    return []
+/**
+ * Why a write's change to the content's shape is refused, whoever made it:
+ * an attribute the type does not have, a text field, object or list that was
+ * there replaced or removed, or a change to what the type does not place.
+ * No merge of valid writes makes any of them, so refusing loses nothing a
+ * writer could have meant. `changed` is the write's, on `after`.
+ */
+export function shapeChange(
+  before: Y.Node,
+  after: Y.Node,
+  schema: ObjectField,
+  changed: Map<Y.Node, Set<string | null>>
+): string | undefined {
+  for (const [node, keys] of changed) {
+    const path = node === after ? [] : pathOf(node, after, schema)
+    if (!path) {
+      return 'Changes what the type does not have'
+    }
+    const at = resolvePath(after, schema, path)
+    // Inside a text field the rules are textbit's
+    if (at?.field.kind !== 'object') {
+      continue
+    }
+    const item = path.length > 0 && path[path.length - 1].startsWith('#')
+    for (const key of keys) {
+      if (key === null) {
+        continue
+      }
+      const field: Field | undefined = at.field.fields[key]
+      const named = [...path, key].join('.')
+      if (!field) {
+        if (!(item && key === POSITION) && node.getAttr(key) !== undefined) {
+          return `${named} is not a field of the type`
+        }
+      } else if (field.kind === 'text' || field.kind === 'object' || field.kind === 'list') {
+        if (resolvePath(before, schema, [...path, key])?.value instanceof Y.Node) {
+          return `${named} may not be replaced or removed; change what it holds instead`
+        }
+      }
+    }
   }
-  return field.kind === 'object' ? {} : undefined
+  return undefined
 }

@@ -101,6 +101,7 @@ describe('what a type does not allow', () => {
     writeField(content, 'title', plan.content.fields.title, [paragraph('t', 'Harbour feature')])
     content.setAttr('due', 'tomorrow')
     writeField(content, 'due', plan.content.fields.due, undefined)
+    expect(() => writeField(content, 'meta', plan.content.fields.meta, {})).toThrow(/meta.slug/)
     expect(fieldIssues(content, plan.content)).toEqual([])
     expect(toJSON(content, plan.content)).toMatchObject({
       title: [{ id: 't', children: [{ text: 'Harbour feature' }] }],
@@ -120,13 +121,46 @@ describe('what a type does not allow', () => {
     expect(fieldIssues(content, plan.content)).toEqual([])
   })
 
-  it('writes a list back whole, leaving out items without their key', () => {
+  it('finds attributes the type does not have, and required values missing', () => {
     const doc = new Y.Doc()
     const content = doc.get('content')
     createContent(content, plan.content, initial)
-    const field = plan.content.fields.assignments
-    writeField(content, 'assignments', field, [{ id: 'c', status: 'todo' }, { status: 'todo' }])
-    expect(itemsOf(content.getAttr('assignments') as Y.Node).map((item) => item.getAttr('id')))
-      .toEqual(['c'])
+    content.setAttr('extra', 'not in the type')
+    const meta = content.getAttr('meta') as Y.Node
+    meta.deleteAttr('slug')
+    meta.deleteAttr('section') // optional
+    expect(fieldIssues(content, plan.content).map(({ path, code }) => [path.join('.'), code]))
+      .toEqual([['extra', 'unknown'], ['meta.slug', 'value']])
+  })
+
+  it('refuses JSON that does not fit, writing nothing', () => {
+    const doc = new Y.Doc()
+    const content = doc.get('content')
+    const refused = (values: Record<string, unknown>) =>
+      expect(() => createContent(content, plan.content, values)).toThrow()
+    refused({ ...initial, extra: 1 })
+    refused({ ...initial, due: 'tomorrow' })
+    refused({ ...initial, meta: {} })
+    refused({ ...initial, assignments: [{ id: 'c' }] })
+    refused({ ...initial, assignments: [{ id: 'c', status: 'todo' }, { status: 'todo' }] })
+    expect(content.getAttrs()).toEqual({})
+
+    createContent(content, plan.content, initial)
+    const list = content.getAttr('assignments') as Y.Node
+    const field = plan.content.fields.assignments as never
+    expect(() => addItem(list, field, { id: 'video' })).toThrow(/status/)
+    expect(() => writeField(content, 'due', plan.content.fields.due, 'soon')).toThrow(/due/)
+  })
+
+  it('never replaces a text field, object or list that is there', () => {
+    const doc = new Y.Doc()
+    const content = doc.get('content')
+    createContent(content, plan.content, initial)
+    const title = content.getAttr('title')
+    expect(() => writeField(content, 'title', plan.content.fields.title, [paragraph('t', 'New')]))
+      .toThrow(/change what it holds/)
+    expect(() => writeField(content, 'assignments', plan.content.fields.assignments, []))
+      .toThrow(/change what it holds/)
+    expect(content.getAttr('title')).toBe(title)
   })
 })

@@ -48,7 +48,7 @@ import { reportError } from './errors'
 import { judgeComments } from './judgeComments'
 import { presenceOf } from './presence'
 import { GENESIS, seal, signedHead, type ActorKeys, type HistoryKind } from './history'
-import { REPAIRER, Repairs, checkWrite, repair } from './repairs'
+import { REPAIRER, Repairs, checkWrite, repair, shapeChange } from './repairs'
 
 /** The origin of the owner's repairs in its copies */
 const REPAIRED = { yQuorum: 'repair' }
@@ -711,6 +711,14 @@ export class DocumentOwner {
         return refuse(`Changes only the ${layer}`)
       }
     }
+    // The content's shape is the type's, in the fork as in the content
+    if (layer !== 'comments') {
+      const wrong = shapeChange(doc.get(ROOTS[layer]), root, this.type.content, changed)
+      if (wrong) {
+        reset()
+        return { code: 'invalid', reason: wrong }
+      }
+    }
     if (layer === 'comments') {
       const rights = this.capabilitiesFor(actor, roles).comments ?? 'none'
       const reason = judgeComments(doc.get(COMMENTS), root, changed, actor, rights)
@@ -775,7 +783,7 @@ export class DocumentOwner {
     if (!allowed) {
       return refuse(paths.length ? `Not allowed to change ${paths.map((p) => p.join('.')).join(', ')}` : 'Not allowed to write here')
     }
-    // A person's write is repaired afterwards, never refused for its shape;
+    // A person's write is repaired afterwards, not refused for its values;
     // an agent's or code's is checked first
     if (actor.principal.kind === 'person') {
       this.repairs.note(this.root, root, this.type.content, paths)
