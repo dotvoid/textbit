@@ -34,7 +34,9 @@ const memo: ServerType = {
 
 const people: Record<string, Principal> = {
   alice: { kind: 'person', id: 'alice', name: 'Alice' },
-  bob: { kind: 'person', id: 'bob', name: 'Bob' }
+  bob: { kind: 'person', id: 'bob', name: 'Bob' },
+  // A service that happens to have a person's id
+  feed: { kind: 'service', id: 'alice', name: 'Feed' }
 }
 const roles: Record<string, string[]> = { alice: ['editor'], bob: ['reader'] }
 const claim = { agent: 'helper', name: 'Helper' }
@@ -147,6 +149,22 @@ describe('a connection', () => {
     await wait(50)
     alice.change(1, a.doc, 1, () => a.doc.get('content').setAttr('status', 'embargo'), claim)
     expect((await alice.next(ToClient.REJECTED)).header.code).toBe('not-allowed')
+  })
+})
+
+describe('client ids', () => {
+  it('are held by kind and id: a service never writes under a person’s with the same id', async () => {
+    await start()
+    const alice = await enter('alice')
+    const { doc } = await alice.open(1, 'news', 'm-1')
+    alice.change(1, doc, 1, () => doc.get('content').setAttr('status', 'draft'))
+    await alice.next(ToClient.ACK)
+    const feed = await enter('feed')
+    const copy = new Y.Doc()
+    copy.clientID = doc.clientID
+    const { frame } = await feed.open(1, 'news', 'm-1', copy)
+    expect(frame.type).toBe(ToClient.CLOSED)
+    expect(frame.header).toMatchObject({ code: 'client-id-taken' })
   })
 })
 

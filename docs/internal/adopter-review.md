@@ -169,3 +169,5 @@ Each fix is listed here as it is merged, with its commit.
   survive; a comment's quote is looked for in the five blocks after its own; the collaboration
   guide says what joins, splits and moves can lose, and recommends id plus quote beside a
   position. Joins and moves as they were.
+- Claims keyed by `kind:id`: a person and a service with the same id no longer share client
+  ids. Stored claims change; reset stores made before.

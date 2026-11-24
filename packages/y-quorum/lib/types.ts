@@ -130,7 +130,10 @@ export interface Storage {
   history(namespace: string, id: string, from?: number): Promise<HistoryEntry[]>
   /** The content's state at a version */
   versionState(namespace: string, id: string, versionId: string): Promise<Uint8Array | undefined>
-  /** Claims a Y.js client id for a principal; false when another principal holds it */
+  /**
+   * Claims a Y.js client id for a principal, by its key (`person:alice`);
+   * false when another principal holds it
+   */
   claimClient(namespace: string, id: string, client: number, principal: string): Promise<boolean>
   /**
    * Retention: drops what is older than `before` (milliseconds) and kept
@@ -147,7 +150,10 @@ export interface Storage {
   people(namespace: string, id: string): Promise<Record<string, Person>>
   /** Removes someone from every document's register */
   erasePerson(key: string): Promise<void>
-  /** Who holds a client id, without claiming it: so ids are claimed only by writes that are taken */
+  /**
+   * Who holds a client id, by key, without claiming it: so ids are claimed
+   * only by writes that are taken
+   */
   clientHolder?(namespace: string, id: string, client: number): Promise<string | undefined>
   /**
    * For more than one node: holds a document for a node, for `ttl` milliseconds,
