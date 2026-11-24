@@ -11,7 +11,8 @@ import { createClient, type Client, type DocumentHandle, type Rejection } from '
 import { defineType, list, object, oneOf, string, text, id, toJSON, type Path } from '@dotvoid/y-quorum-client/model'
 import type { Principal } from '@dotvoid/y-quorum-client/protocol'
 import { createTextbitEditor, sharedOf } from '@dotvoid/textbit/headless'
-import { createServer, memory, sqlite, type QuorumServer, type ServerType, type Storage } from '../lib'
+import { createServer, memory, type QuorumServer, type ServerType, type Storage } from '../lib'
+import { sqlite } from '../lib/sqlite'
 
 const paragraph = (id: string, words: string) => ({ id, type: 'base/text', class: 'text', children: [{ text: words }] })
 

@@ -175,3 +175,4 @@ Each fix is listed here as it is merged, with its commit.
   `authenticate`, `create` and `transact`, and documented.
 - `epoch`: a required argument on every write, `undefined` on a single node; `Storage.fencing`
   says a store refuses stale writes, and a node will not start without it and `lease`.
+- `sqlite` moved to `@dotvoid/y-quorum/sqlite`: the main entry no longer loads `node:sqlite`.

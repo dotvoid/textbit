@@ -19,7 +19,8 @@ Node 22.13 or later.
 ## In short
 
 ```ts
-import { createServer, defineType, object, sqlite, text } from '@dotvoid/y-quorum'
+import { createServer, defineType, object, text } from '@dotvoid/y-quorum'
+import { sqlite } from '@dotvoid/y-quorum/sqlite'
 import { Bold, Italic, Text } from '@dotvoid/textbit-plugins/definitions'
 
 const note = defineType('example/note', {

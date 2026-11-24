@@ -7,9 +7,8 @@ import { createClient, type Client, type DocumentHandle } from '@dotvoid/y-quoru
 import { defineType, object, text, type CommentAnchor } from '@dotvoid/y-quorum-client/model'
 import type { PresenceEntry, Principal } from '@dotvoid/y-quorum-client/protocol'
 import { PGlite } from '@electric-sql/pglite'
-import {
-  createServer, memory, postgres, sqlite, type QuorumServer, type ServerOptions, type ServerType, type Storage
-} from '../lib'
+import { createServer, memory, postgres, type QuorumServer, type ServerOptions, type ServerType, type Storage } from '../lib'
+import { sqlite } from '../lib/sqlite'
 
 const paragraph = (id: string, words: string) =>
   ({ id, type: 'base/text', class: 'text', children: [{ text: words }] })

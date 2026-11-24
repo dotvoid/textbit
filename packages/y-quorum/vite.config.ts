@@ -26,7 +26,8 @@ export default defineConfig({
     lib: {
       entry: {
         index: resolve(__dirname, 'lib/index.ts'),
-        mcp: resolve(__dirname, 'lib/mcp/index.ts')
+        mcp: resolve(__dirname, 'lib/mcp/index.ts'),
+        sqlite: resolve(__dirname, 'lib/sqlite.ts')
       },
       formats: ['es', 'cjs'],
       fileName: (format, name) => `${name}.${format === 'es' ? 'js' : 'cjs'}`

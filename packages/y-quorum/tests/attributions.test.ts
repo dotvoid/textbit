@@ -10,7 +10,8 @@ import { createClient, type Client, type DocumentHandle } from '@dotvoid/y-quoru
 import { defineType, object, text } from '@dotvoid/y-quorum-client/model'
 import type { Principal } from '@dotvoid/y-quorum-client/protocol'
 import { createTextbitEditor } from '@dotvoid/textbit/headless'
-import { createServer, memory, sqlite, type QuorumServer, type ServerType, type Storage } from '../lib'
+import { createServer, memory, type QuorumServer, type ServerType, type Storage } from '../lib'
+import { sqlite } from '../lib/sqlite'
 
 const paragraph = (id: string, words: string) => ({ id, type: 'base/text', class: 'text', children: [{ text: words }] })
 

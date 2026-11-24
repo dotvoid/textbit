@@ -8,7 +8,8 @@ import type { AddressInfo } from 'node:net'
 import { ToClient, ToServer, type Principal } from '@dotvoid/y-quorum-client/protocol'
 import { defineType, date, list, object, oneOf, string, text, id, toJSON, resolvePath } from '@dotvoid/y-quorum-client/model'
 import { fieldToValue } from '@dotvoid/textbit/headless'
-import { createServer, host, memory, sqlite, type QuorumServer, type ServerType, type Storage } from '../lib'
+import { createServer, host, memory, type QuorumServer, type ServerType, type Storage } from '../lib'
+import { sqlite } from '../lib/sqlite'
 import { RawClient } from './_raw'
 
 const paragraph = (id: string, words: string) => ({ id, type: 'core/text', class: 'text', children: [{ text: words }] })
