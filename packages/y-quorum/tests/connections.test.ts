@@ -150,6 +150,18 @@ describe('a connection', () => {
   })
 })
 
+describe('held updates', () => {
+  it('are a writer’s only: a reader’s early update is refused, never held', async () => {
+    await start()
+    const bob = await enter('bob')
+    const { doc } = await bob.open(1, 'news', 'm-1')
+    // A change never sent, then one that depends on it
+    doc.get('content').setAttr('status', 'draft-2')
+    bob.change(1, doc, 1, () => doc.get('content').setAttr('status', 'draft-3'))
+    expect((await bob.next(ToClient.REJECTED)).header.code).toBe('not-allowed')
+  })
+})
+
 describe('records', () => {
   it('stores a record sent again once', async () => {
     await start()
