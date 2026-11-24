@@ -107,6 +107,20 @@ export function s3(inner: Storage, bucket: S3Bucket, options: S3Options = {}): S
     return object
   }
 
+  // Old checkpoints' objects nothing points at any more, still to be deleted
+  const stale = new Set<string>()
+
+  async function letGoOfStale() {
+    for (const prefix of [...stale]) {
+      try {
+        await bucket.delete(prefix)
+        stale.delete(prefix)
+      } catch {
+        // Kept, and tried again: the checkpoint that made it stale stands
+      }
+    }
+  }
+
   /** Moves a checkpoint's blobs to the bucket, under its log position */
   async function store(namespace: string, id: string, checkpoint: Checkpoint, seq: number) {
     const base = `${folder(namespace, id)}checkpoint/${seq}/`
@@ -193,21 +207,34 @@ export function s3(inner: Storage, bucket: S3Bucket, options: S3Options = {}): S
     },
     append: (namespace, id, entries, epoch, records) => inner.append(namespace, id, entries, epoch, records),
     checkpoint: async (namespace, id, checkpoint, seq, epoch) => {
-      await inner.checkpoint(namespace, id, await store(namespace, id, checkpoint, seq), seq, epoch)
+      const written = `${folder(namespace, id)}checkpoint/${seq}/`
+      try {
+        await inner.checkpoint(namespace, id, await store(namespace, id, checkpoint, seq), seq, epoch)
+      } catch (error) {
+        // Nothing points at what was just put: it goes, or it would stay for good
+        await bucket.delete(written).catch(() => undefined)
+        throw error
+      }
       // Only once the inner storage points at the new objects are the old ones
-      // let go
+      // let go; what could not be deleted is tried again at the next checkpoint
       const key = docKey(namespace, id)
       const before = checkpointAt.get(key)
       checkpointAt.set(key, seq)
       if (before !== undefined && before !== seq) {
-        await bucket.delete(`${folder(namespace, id)}checkpoint/${before}/`)
+        stale.add(`${folder(namespace, id)}checkpoint/${before}/`)
       }
+      await letGoOfStale()
     },
     appendRecord: (namespace, id, record, epoch) => inner.appendRecord(namespace, id, record, epoch),
     log: (namespace, id, from) => inner.log(namespace, id, from),
     addVersion: async (namespace, id, version, state, epoch) => {
       const key = `${folder(namespace, id)}versions/${encodeURIComponent(version.id)}`
-      await inner.addVersion(namespace, id, version, await put(key, state), epoch)
+      try {
+        await inner.addVersion(namespace, id, version, await put(key, state), epoch)
+      } catch (error) {
+        await bucket.delete(key).catch(() => undefined)
+        throw error
+      }
     },
     appendHistory: (namespace, id, entries, epoch) => inner.appendHistory(namespace, id, entries, epoch),
     history: (namespace, id, from, limit) => inner.history(namespace, id, from, limit),

@@ -15,17 +15,24 @@ const version = (id: string, seq: number): VersionInfo =>
   ({ id, seq, at: seq, by: 'person:alice', kind: 'saved' })
 
 let objects: Map<string, Uint8Array>
+// Deletes that fail, to come
+let failingDeletes = 0
 let inner: Storage
 let storage: Storage
 
 beforeEach(() => {
   objects = new Map()
+  failingDeletes = 0
   const bucket: S3Bucket = {
     put: async (key, body) => {
       objects.set(key, new Uint8Array(body))
     },
     get: async (key) => objects.get(key),
     delete: async (prefix) => {
+      if (failingDeletes > 0) {
+        failingDeletes--
+        throw new Error('The bucket is away')
+      }
       for (const key of [...objects.keys()]) {
         if (key.startsWith(prefix)) {
           objects.delete(key)
@@ -69,6 +76,32 @@ describe('s3 storage', () => {
     expect(loaded?.entries).toEqual([entry(3)])
     expect(await storage.log('news', 'a')).toHaveLength(3)
     expect([...objects.keys()]).toEqual(['docs/news/a/checkpoint/2/content'])
+  })
+
+  it('leaves nothing behind when the inner storage refuses a checkpoint or a version', async () => {
+    await storage.create('news', 'a', meta, { states: { content: bytes(1) } })
+    const { checkpoint, addVersion } = inner
+    inner.checkpoint = async () => {
+      throw new Error('The database is away')
+    }
+    inner.addVersion = async () => {
+      throw new Error('The database is away')
+    }
+    await expect(storage.checkpoint('news', 'a', { states: { content: large } }, 2, undefined)).rejects.toThrow()
+    await expect(storage.addVersion('news', 'a', version('v1', 0), large, undefined)).rejects.toThrow()
+    inner.checkpoint = checkpoint
+    inner.addVersion = addVersion
+    expect([...objects.keys()]).toEqual(['docs/news/a/checkpoint/0/content'])
+  })
+
+  it('deletes old checkpoint objects later when the bucket fails to at first', async () => {
+    await storage.create('news', 'a', meta, { states: { content: bytes(1) } })
+    await storage.append('news', 'a', [entry(1), entry(2), entry(3)], undefined)
+    failingDeletes = 1
+    // The checkpoint stands though the old objects could not go yet
+    await storage.checkpoint('news', 'a', { states: { content: bytes(2) } }, 2, undefined)
+    await storage.checkpoint('news', 'a', { states: { content: bytes(3) } }, 3, undefined)
+    expect([...objects.keys()]).toEqual(['docs/news/a/checkpoint/3/content'])
   })
 
   it('keeps version states in the bucket', async () => {
