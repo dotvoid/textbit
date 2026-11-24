@@ -166,7 +166,7 @@ export const plan = defineType('example/plan', {
 })
 ```
 
-The client exports the same functions from `@dotvoid/y-quorum-client`.
+The client has the same functions in `@dotvoid/y-quorum-client/model`.
 
 - **Plain values:** `string()`, `number()`, `boolean()`, `date()`, `dateTime()`, `id()` and
   `oneOf([...])`, each `optional` or not. `date()` is a day, `2026-12-01`; `dateTime()` is a
