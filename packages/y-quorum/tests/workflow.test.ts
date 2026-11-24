@@ -20,7 +20,7 @@ const article: ServerType = {
   }),
   // Nothing more is written or recorded once it is published
   policy: ({ content, roles }) => {
-    const draft = content.getAttr('status') !== 'published'
+    const draft = content.get('status') !== 'published'
     return { read: roles.length > 0, write: draft, records: draft ? ['status.changed'] : [] }
   }
 }

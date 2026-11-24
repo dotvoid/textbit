@@ -40,9 +40,10 @@ import {
   resolvePath,
   toJSON,
   type CommentThread,
+  type ObjectField,
   type Path
 } from '@dotvoid/y-quorum-client/model'
-import { StaleLease, type Actor, type LogEntry, type ServerOptions, type SettledDocument, type ServerType, type Storage, type StoredDocument, type TransactOptions, type TransactResult } from './types'
+import { StaleLease, type Actor, type ContentView, type LogEntry, type ServerOptions, type SettledDocument, type ServerType, type Storage, type StoredDocument, type TransactOptions, type TransactResult } from './types'
 import { differsFromFork } from './suggestionActs'
 import { reportError } from './errors'
 import { judgeComments } from './judgeComments'
@@ -52,6 +53,11 @@ import { REPAIRER, Repairs, checkWrite, repair, shapeChange } from './repairs'
 
 /** The origin of the owner's repairs in its copies */
 const REPAIRED = { yQuorum: 'repair' }
+// The content as a policy reads it: JSON at a path, nothing to change it by
+function viewOf(root: Y.Node, schema: ObjectField): ContentView {
+  return { get: (path) => projection(root, schema, [path])[path] }
+}
+
 /** How often one text field may be repaired within a window before it is left alone */
 const REPAIRS_PER_WINDOW = 20
 const REPAIR_WINDOW = 60_000
@@ -366,7 +372,7 @@ export class DocumentOwner {
   capabilitiesFor(actor: Actor, roles: string[]): Capabilities {
     const write = roles.some((role) => role === 'editor' || role === 'owner')
     const capabilities = this.type.policy
-      ? this.type.policy({ actor, roles, layer: CONTENT, content: this.root })
+      ? this.type.policy({ actor, roles, layer: CONTENT, content: viewOf(this.root, this.type.content) })
       : { read: roles.length > 0, write, records: write ? Object.keys(this.type.records ?? {}) : [] }
     // Comments only where the type has them; unless the policy says, whoever
     // may write comments on all, and a commenter or suggester on their own. A
@@ -795,7 +801,10 @@ export class DocumentOwner {
     }
     const paths = this.pathsOf(changed)
     const allowed = this.type.policy
-      ? this.type.policy({ actor, roles, layer: CONTENT, content: this.root, next: root, paths }).write
+      ? this.type.policy({
+        actor, roles, layer: CONTENT, content: viewOf(this.root, this.type.content),
+        next: viewOf(root, this.type.content), paths
+      }).write
       : roles.some((role) => role === 'editor' || role === 'owner')
     if (!allowed) {
       return refuse(paths.length ? `Not allowed to change ${paths.map((p) => p.join('.')).join(', ')}` : 'Not allowed to write here')

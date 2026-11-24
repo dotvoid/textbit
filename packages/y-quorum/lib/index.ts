@@ -15,6 +15,7 @@ export type {
   Actor,
   Authenticated,
   Checkpoint,
+  ContentView,
   Lease,
   Node,
   LogEntry,

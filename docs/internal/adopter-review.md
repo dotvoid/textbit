@@ -187,3 +187,5 @@ Each fix is listed here as it is merged, with its commit.
 - Layers a type lacks: `handle.layers` says which it has; `handle.comments` throws for a type
   without comments; the empty Y.Docs stay, and writes there are refused as before.
 - `properties` hold JSON (`TBJsonValue`); a property schema may say `object` or `array`.
+- The policy reads `content` and `next` through a `ContentView`, `get(path)` as JSON, never
+  the live `Y.Node`s.
