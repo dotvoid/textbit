@@ -76,7 +76,14 @@ export interface HistoryRow {
 
 // The latest entries, newest first, with people by name rather than key
 async function latestHistory(quorum: QuorumServer, count = 30): Promise<HistoryRow[]> {
-  const lines = (await quorum.exportHistory('lab', 'article')).split('\n').filter(Boolean)
+  // Read as it streams, keeping only the latest
+  const lines: string[] = []
+  for await (const line of quorum.exportHistory('lab', 'article')) {
+    lines.push(line)
+    if (lines.length > count) {
+      lines.shift()
+    }
+  }
   const people = await quorum.people('lab', 'article')
   const name = (key: string) => people[key]?.name ?? key
   return lines.slice(-count).reverse().map((line) => {
