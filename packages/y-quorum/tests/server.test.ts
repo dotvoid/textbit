@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as Y from '@y/y'
 import * as awarenessProtocol from '@y/protocols/awareness'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -6,7 +6,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { AddressInfo } from 'node:net'
 import { ToClient, ToServer, type Principal } from '@dotvoid/y-quorum-client/protocol'
-import { defineType, date, list, object, oneOf, string, text, id, toJSON, resolvePath } from '@dotvoid/y-quorum-client/model'
+import {
+  addItem, defineType, date, list, object, oneOf, string, text, id, toJSON, resolvePath, type ListField
+} from '@dotvoid/y-quorum-client/model'
+import { createClient } from '@dotvoid/y-quorum-client'
 import { fieldToValue } from '@dotvoid/textbit/headless'
 import {
   createServer, host, memory, type ContentView, type QuorumServer, type ServerType, type Storage
@@ -330,6 +333,48 @@ describe('presence, records, watching and saving', () => {
       expect(pushed.header.projection).toEqual({ 'meta.slug': expect.stringMatching(/^harbour-/) })
     } finally {
       clearInterval(writing)
+    }
+  })
+
+  it('watches through a list key that holds a dot, by segments', async () => {
+    await start()
+    await server.transact('news', 'plan-1', { principal: people.ingest }, (content) => {
+      addItem(content.getAttr('assignments') as Y.Node, plan.content.fields.assignments as ListField,
+        { id: 'a.jpg', title: [], status: 'done' })
+    })
+    const client = createClient({ url: `ws://localhost:${port}`, token: 'alice' })
+    try {
+      const watched = await client.watch('news', 'plan-1', [['assignments', '#a.jpg', 'status']])
+      expect(watched.value).toEqual({ 'assignments.#a.jpg.status': 'done' })
+    } finally {
+      await client.close()
+    }
+  })
+
+  it('a presence listener that throws keeps the others from nothing', async () => {
+    await start()
+    const client = createClient({ url: `ws://localhost:${port}`, token: 'bob' })
+    // The listener's error is thrown again in a microtask, as an app's would be: caught here
+    const caught: unknown[] = []
+    const queue = globalThis.queueMicrotask.bind(globalThis)
+    const thrown = vi.spyOn(globalThis, 'queueMicrotask').mockImplementation((task) => queue(() => {
+      try {
+        task()
+      } catch (error) {
+        caught.push(error)
+      }
+    }))
+    try {
+      const heard: number[] = []
+      client.presence('news', () => {
+        throw new Error('A listener of the app')
+      })
+      client.presence('news', (entries) => heard.push(entries.length))
+      await expect.poll(() => heard.length).toBeGreaterThan(0)
+      expect(caught).toEqual([expect.objectContaining({ message: 'A listener of the app' })])
+    } finally {
+      thrown.mockRestore()
+      await client.close()
     }
   })
 

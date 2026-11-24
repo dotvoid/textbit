@@ -196,3 +196,8 @@ Each fix is listed here as it is merged, with its commit.
   unreachable server, the `delta` example (deep, and rebound after a rebuild), the grace period
   and `close()`, `hasUnsavedChanges` after a rejection, the client README's binding, and the
   versions y-quorum and its client get. The package.json versions are set at the release.
+- Smaller, client: presence listeners are wrapped; a socket that cannot be made is tried again;
+  `online` and `visibilitychange` reconnect or check; offline typing is merged per layer and
+  claim; `version()` and `compare()` say to destroy what they give; `save`, `restore` and
+  `review` refuse a released handle; watch paths may be segments, field names hold no dot or
+  leading `#`; `rpc<T>`.

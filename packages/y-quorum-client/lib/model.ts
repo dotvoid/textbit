@@ -75,7 +75,23 @@ export interface TypeDefinition {
 }
 
 export function defineType(name: string, definition: Omit<TypeDefinition, 'name'>): TypeDefinition {
+  checkNames(definition.content, [])
   return { name, ...definition }
+}
+
+// Field names that paths can name: no dots, which separate them, and no `#`,
+// which starts a list item's key
+function checkNames(schema: ObjectField, at: string[]) {
+  for (const [key, field] of Object.entries(schema.fields)) {
+    if (key.includes('.') || key.startsWith('#') || key === '') {
+      throw new Error(`y-quorum: the field name ${JSON.stringify([...at, key].join('.'))} may not hold a dot or start with #`)
+    }
+    if (field.kind === 'object') {
+      checkNames(field, [...at, key])
+    } else if (field.kind === 'list') {
+      checkNames(field.of, [...at, key])
+    }
+  }
 }
 
 /** Where a node is in a document: attribute keys, and `#id` for list items */
@@ -272,13 +288,27 @@ export function resolvePath(root: Y.Node, schema: ObjectField, path: Path): { va
 }
 
 /** The values at dot paths, as JSON: what a list watching documents shows */
-export function projection(root: Y.Node, schema: ObjectField, paths: string[]): Record<string, unknown> {
+export function projection(
+  root: Y.Node,
+  schema: ObjectField,
+  paths: ReadonlyArray<string | Path>
+): Record<string, unknown> {
   const out: Record<string, unknown> = {}
-  for (const dotted of paths) {
-    const resolved = resolvePath(root, schema, dotted.split('.'))
-    out[dotted] = resolved ? fieldToJSON(resolved.value, resolved.field) : undefined
+  for (const path of paths) {
+    const segments = typeof path === 'string' ? path.split('.') : path
+    const resolved = resolvePath(root, schema, segments)
+    out[pathKey(path)] = resolved ? fieldToJSON(resolved.value, resolved.field) : undefined
   }
   return out
+}
+
+/**
+ * The key a path's value goes by in a projection: a dot path as it is, a
+ * path of segments joined with dots. Segments are for list keys that hold a
+ * dot themselves, such as `['images', '#a.jpg', 'caption']`.
+ */
+export function pathKey(path: string | Path): string {
+  return typeof path === 'string' ? path : path.join('.')
 }
 
 /**

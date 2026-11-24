@@ -35,6 +35,7 @@ import {
   unreviewed,
   type Unreviewed,
   pathOf,
+  pathKey,
   projection,
   readThreads,
   resolvePath,
@@ -55,7 +56,7 @@ import { REPAIRER, Repairs, checkWrite, repair, shapeChange } from './repairs'
 const REPAIRED = { yQuorum: 'repair' }
 // The content as a policy reads it: JSON at a path, nothing to change it by
 function viewOf(root: Y.Node, schema: ObjectField): ContentView {
-  return { get: (path) => projection(root, schema, [path])[path] }
+  return { get: (path) => projection(root, schema, [path])[pathKey(path)] }
 }
 
 /** How often one text field may be repaired within a window before it is left alone */
@@ -121,7 +122,7 @@ export interface Opening {
   peer: Peer
   ref: number
   mode: 'open' | 'watch'
-  paths: string[]
+  paths: Array<string | string[]>
   roles: string[]
   capabilities: Capabilities
   /** The awareness clients this opening speaks for */

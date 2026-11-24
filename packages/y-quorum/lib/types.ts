@@ -43,9 +43,10 @@ export interface ContentView {
    * What is at a dot path, as JSON: a plain value as it is, an object as an
    * object, a list as an array of its items in order, a text field as
    * textbit's value. `undefined` where nothing is. List items by key, as in
-   * paths: `tasks.#check.done`.
+   * paths: `tasks.#check.done`, or by segments where a key holds a dot:
+   * `['images', '#a.jpg', 'caption']`.
    */
-  get(path: string): unknown
+  get(path: string | Path): unknown
 }
 
 export interface PolicyContext {

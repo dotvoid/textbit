@@ -3,6 +3,7 @@ import * as Y from '@y/y'
 import {
   addItem, between, createContent, date, dateTime, fieldIssues, itemsOf, oneOf, pathOf, projection,
   resolvePath, toJSON, valueFits, writeField, type ScalarField
+  , defineType, object, string
 } from '../lib/model'
 import { paragraph, plan } from './_plan'
 
@@ -60,6 +61,14 @@ describe('a typed document', () => {
     const middle = between(String(first.getAttr('_pos')), String(second.getAttr('_pos')))
     addItem(list, plan.content.fields.assignments as never, { id: 'video', status: 'todo' }, middle)
     expect(itemsOf(list, plan.content.fields.assignments as never).map((i) => i.getAttr('id'))).toEqual(['text', 'video', 'photo'])
+  })
+})
+
+describe('field names', () => {
+  it('hold no dot and start with no #, which paths use', () => {
+    expect(() => defineType('x', { content: object({ 'a.b': string() }) })).toThrow(/a\.b/)
+    expect(() => defineType('x', { content: object({ meta: object({ '#id': string() }) }) })).toThrow(/meta/)
+    expect(defineType('x', { content: object({ meta: object({ slug: string() }) }) }).name).toBe('x')
   })
 })
 

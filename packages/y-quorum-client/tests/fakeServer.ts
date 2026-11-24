@@ -24,7 +24,7 @@ interface Received {
 interface Connection {
   socket: WebSocket
   /** Refs open on this connection: their mode and, for watching, the paths */
-  refs: Map<number, { mode: 'open' | 'watch', paths: string[], refused: boolean }>
+  refs: Map<number, { mode: 'open' | 'watch', paths: Array<string | string[]>, refused: boolean }>
 }
 
 export interface FakeServer {
@@ -105,9 +105,12 @@ export async function startServer(): Promise<FakeServer> {
   })
   const docOf = (layer: Layer) => layer === 'content' ? server.doc : server.layers[layer]
 
-  function project(paths: string[]): Record<string, unknown> {
+  function project(paths: Array<string | string[]>): Record<string, unknown> {
     const content = server.doc.get('content')
-    return Object.fromEntries(paths.map((path) => [path, content.getAttr(path)]))
+    return Object.fromEntries(paths.map((path) => {
+      const key = typeof path === 'string' ? path : path.join('.')
+      return [key, content.getAttr(key)]
+    }))
   }
 
   function send<T extends FrameType>(
