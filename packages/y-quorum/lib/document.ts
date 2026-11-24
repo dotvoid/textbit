@@ -58,6 +58,17 @@ const REPAIR_WINDOW = 60_000
 
 /** The longest wait before giving a host's store the document again after it failed */
 const SETTLE_RETRY_CAP = 60_000
+/**
+ * Waiting for a pause in the writes waits at most this many times as long:
+ * a service writing every second would otherwise put it off for good
+ */
+const MOST_WAITS = 5
+
+// How long to wait now, for a pause of `wait` that began to be waited for at
+// `since`, so the wait never runs past `MOST_WAITS` of them
+function pause(since: number, wait: number): number {
+  return Math.max(0, Math.min(wait, since + wait * MOST_WAITS - Date.now()))
+}
 /** How often unloading tries the storage again before giving up */
 const UNLOAD_RETRIES = 3
 
@@ -182,6 +193,8 @@ export class DocumentOwner {
   /** What people's writes left to repair, and when it is next repaired */
   private repairs = new Repairs()
   private repairing: ReturnType<typeof setTimeout> | undefined
+  /** When each wait for a pause began: repairing, projecting and settling */
+  private waiting: { repair?: number, project?: number, settle?: number } = {}
   /** Repairs of each text field lately, to stop rules that never settle */
   private repairCounts = new Map<string, { count: number, since: number }>()
   /** For a type with history: who wrote what in each layer, as Y.js 14 keeps it */
@@ -1042,10 +1055,12 @@ export class DocumentOwner {
   /** What people's writes broke is repaired a moment later, once what is arriving with it has */
   private repairSoon() {
     clearTimeout(this.repairing)
+    const since = this.waiting.repair ??= Date.now()
     this.repairing = setTimeout(() => {
       this.repairing = undefined
+      this.waiting.repair = undefined
       void this.serial(() => this.repairNow()).catch((error: unknown) => this.failed(error, 'repair'))
-    }, this.options.repairAfter ?? 100)
+    }, pause(since, this.options.repairAfter ?? 100))
     this.repairing.unref?.()
   }
 
@@ -1057,6 +1072,7 @@ export class DocumentOwner {
   private async repairNow() {
     clearTimeout(this.repairing)
     this.repairing = undefined
+    this.waiting.repair = undefined
     if (this.repairs.isEmpty) {
       return
     }
@@ -1108,7 +1124,8 @@ export class DocumentOwner {
       return
     }
     this.settleFailures = 0
-    this.settleIn(this.options.settleAfter ?? 2000)
+    const since = this.waiting.settle ??= Date.now()
+    this.settleIn(pause(since, this.options.settleAfter ?? 2000))
   }
 
   // The document as JSON, where it stands now
@@ -1124,6 +1141,7 @@ export class DocumentOwner {
     clearTimeout(this.settling)
     this.settling = setTimeout(() => {
       this.settling = undefined
+      this.waiting.settle = undefined
       void this.serial(() => this.storage.settled?.(this.settledDocument())).then(() => {
         this.settleFailures = 0
       }, (error: unknown) => {
@@ -1157,7 +1175,9 @@ export class DocumentOwner {
     }
     // Watchers, a moment later and only what changed
     clearTimeout(this.projecting)
+    const since = this.waiting.project ??= Date.now()
     this.projecting = setTimeout(() => {
+      this.waiting.project = undefined
       for (const opening of this.openings) {
         if (opening.mode !== 'watch') {
           continue
@@ -1169,7 +1189,7 @@ export class DocumentOwner {
           this.sendTo(opening, ToClient.PROJECTION, { ref: opening.ref, projection: value })
         }
       }
-    }, 100)
+    }, pause(since, 100))
   }
 
   async checkpoint(): Promise<void> {
@@ -1853,6 +1873,7 @@ export class DocumentOwner {
       // Unloading gives the storage the document anyway, and checkpoints it
       clearTimeout(this.settling)
       this.settling = undefined
+      this.waiting = {}
       clearTimeout(this.checkpointTimer)
       this.checkpointTimer = undefined
       // What waits for repair is repaired now, not left for whoever loads it next

@@ -126,8 +126,8 @@ The other options:
 | `limits` | `{ open: 500, watch: 2000, frame: 4 MiB }` | Documents one connection may open and watch, and the largest frame in bytes. Clients are told them when they connect. |
 | `idle` | `5000` | Milliseconds a document stays loaded after the last connection leaves |
 | `plugins` | | The plugins of text fields, by the name each gives in `text({ plugins })`, `default` for none: what [repairs](#repairs) and checks go by |
-| `repairAfter` | `100` | Milliseconds after a person's write before what it broke is repaired |
-| `settleAfter` | `2000` | Milliseconds after the last change before a storage that keeps JSON is given an open document, see [Hosts that store JSON](#hosts-that-store-json) |
+| `repairAfter` | `100` | Milliseconds after a person's write before what it broke is repaired; under steady writes, at most five times that after the first |
+| `settleAfter` | `2000` | Milliseconds after the last change before a storage that keeps JSON is given an open document, at most five times that under steady writes; see [Hosts that store JSON](#hosts-that-store-json) |
 | `checkpointEvery` | `200` | Log entries between checkpoints |
 | `signer` | | Signs the history, see [Signing](#signing) |
 | `presence` | the name | What others see of someone in presence and awareness, beside their kind and id: `(principal) => fields`. See [Personal data](#personal-data). |
@@ -648,7 +648,8 @@ A host that keeps documents as JSON in its own database uses `host`. Y.js state,
 the rest are kept in `cache`, which must be given; a document the cache lacks is made from the
 host's JSON (its content, and its comments for a type with them). The JSON goes back to the
 host a while after each change to the content or the comments (`settleAfter`, 2 seconds by
-default) while the document is open, and when it is unloaded. A store that fails is reported
+default) while the document is open, and when it is unloaded. Under steady writes it goes no
+later than five times that after the first of them. A store that fails is reported
 to `onError` and given the document again, waiting longer each time, up to a minute.
 
 ```ts
