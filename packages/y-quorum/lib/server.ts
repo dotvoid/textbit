@@ -234,6 +234,25 @@ export function createServer(options: ServerOptions): QuorumServer {
     }
   }
 
+  // Room for one more loaded document: those nobody has open, waiting to be
+  // let go, go now when there is none
+  async function roomForOne(): Promise<boolean> {
+    const most = options.maxDocuments ?? 10_000
+    for (const key of [...unloading.keys()]) {
+      if (owners.size < most) {
+        break
+      }
+      const owner = await owners.get(key)
+      if (owner?.isIdle && owners.get(key) && unloading.has(key)) {
+        clearTimeout(unloading.get(key))
+        unloading.delete(key)
+        owners.delete(key)
+        await unloadOwner(key, owner)
+      }
+    }
+    return owners.size < most
+  }
+
   // Stores a document as it goes; whoever loads it again waits for that
   function unloadOwner(key: string, owner: DocumentOwner): Promise<void> {
     const done = owner.unload().then(() => letGo(owner), (error: unknown) => {
@@ -786,6 +805,10 @@ export function createServer(options: ServerOptions): QuorumServer {
         await forward(connection, header, vector, where)
         return
       }
+    }
+    if (!owners.has(keyOf(header.namespace, header.id)) && !(await roomForOne())) {
+      closed('unavailable', 'The server holds as many documents as it may; try again in a while')
+      return
     }
     const owner = await ownerOf(header.namespace, header.id)
     if (!owner) {

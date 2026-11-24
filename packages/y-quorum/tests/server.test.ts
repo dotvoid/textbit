@@ -12,7 +12,8 @@ import {
 import { createClient } from '@dotvoid/y-quorum-client'
 import { fieldToValue } from '@dotvoid/textbit/headless'
 import {
-  createServer, host, memory, type ContentView, type QuorumServer, type ServerType, type Storage
+  createServer, host, memory, type ContentView, type QuorumServer, type ServerOptions, type ServerType,
+  type Storage
 } from '../lib'
 import { sqlite } from '../lib/sqlite'
 import { RawClient } from './_raw'
@@ -57,9 +58,10 @@ let port: number
 let storage: Storage
 const clients: RawClient[] = []
 
-async function start(store: Storage = memory(), limits?: { open?: number }) {
+async function start(store: Storage = memory(), limits?: { open?: number }, more: Partial<ServerOptions> = {}) {
   storage = store
   server = createServer({
+    ...more,
     types: [plan],
     storage,
     authenticate: (token) => (people[token] ? { principal: people[token], namespaces: ['news'] } : null),
@@ -391,6 +393,20 @@ describe('presence, records, watching and saving', () => {
     alice.send(ToServer.MODE, { ref: 1, mode: 'editing', visible: false })
     const editing = await bob.next(ToClient.PRESENCE, (h) => h.entries[0]?.mode === 'editing')
     expect(editing.header.entries[0].visible).toBe(false)
+  })
+
+  it('holds at most maxDocuments loaded, letting go of unopened ones to make room', async () => {
+    await start(memory(), undefined, { maxDocuments: 1, idle: 60_000 })
+    await server.create('news', 'plan-2', 'example/plan', { status: 'draft', meta: { slug: 'two' } })
+    const alice = await enter('alice')
+    await alice.open(1, 'news', 'plan-1')
+    const { frame } = await alice.open(2, 'news', 'plan-2')
+    expect(frame.type).toBe(ToClient.CLOSED)
+    expect(frame.header).toMatchObject({ code: 'unavailable' })
+    // Nobody has plan-1 open now: it goes to make room, long before its idle time
+    alice.send(ToServer.CLOSE, { ref: 1 })
+    const again = await alice.open(3, 'news', 'plan-2')
+    expect(again.frame.type).toBe(ToClient.OPENED)
   })
 
   it('names to a follower only the documents it may read', async () => {

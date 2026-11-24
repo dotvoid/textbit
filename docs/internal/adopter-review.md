@@ -202,3 +202,4 @@ Each fix is listed here as it is merged, with its commit.
   `review` refuse a released handle; watch paths may be segments, field names hold no dot or
   leading `#`; `rpc<T>`.
 - Smaller, server: presence names to a follower only documents it may read.
+- Smaller, server: `maxDocuments` caps what one server holds loaded.

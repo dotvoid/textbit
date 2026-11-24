@@ -126,6 +126,7 @@ The other options:
 | `onSave` | | Called when a client saves, see [Versions](#versions-and-restoring) |
 | `limits` | `{ open: 500, watch: 2000, frame: 4 MiB }` | Documents one connection may open and watch, and the largest frame in bytes. Clients are told them when they connect. |
 | `idle` | `5000` | Milliseconds a document stays loaded after the last connection leaves |
+| `maxDocuments` | `10000` | Documents held loaded at most. Past it, those nobody has open go at once, and an opening that still finds no room is closed as `unavailable`, for the client to try again. `transact` and `read` are not held to it. |
 | `plugins` | | The plugins of text fields, by the name each gives in `text({ plugins })`, `default` for none: what [repairs](#repairs) and checks go by |
 | `repairAfter` | `100` | Milliseconds after a person's write before what it broke is repaired; under steady writes, at most five times that after the first |
 | `settleAfter` | `2000` | Milliseconds after the last change before a storage that keeps JSON is given an open document, at most five times that under steady writes; see [Hosts that store JSON](#hosts-that-store-json) |
