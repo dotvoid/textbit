@@ -367,6 +367,13 @@ export interface ServerOptions {
   nodeSecret?: string
   /** Milliseconds a lease lasts unless renewed; a dead node's documents move after it. Default: 10000. */
   leaseTtl?: number
+  /**
+   * How many documents this server holds loaded at most. Past it, documents
+   * nobody has open are let go at once to make room, and an opening that
+   * still finds none is closed as `unavailable`, for the client to try again.
+   * Code's `transact` and `read` are not held to it. Default: 10000.
+   */
+  maxDocuments?: number
   /** Milliseconds a document stays loaded after the last connection leaves. Default: 5000. */
   idle?: number
   /** Log entries between checkpoints. Default: 200. */
