@@ -7,6 +7,7 @@ export { s3, type S3Bucket, type S3Options } from './storage/s3'
 export { host, type HostDocument, type HostStore, type HostVersion } from './storage/host'
 export { StaleLease } from './types'
 export { REPAIRER } from './repairs'
+export type { NodeTls } from './cluster'
 export { RESERVED_SERVICES, isReserved } from './reserved'
 export {
   verifyHistory, GENESIS, type ActorKeys, type HistoryEntry, type HistoryKind, type Verification,

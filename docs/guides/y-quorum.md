@@ -785,7 +785,9 @@ await server.listen(1234)
   on to that node, over a connection that speaks for the client, signed with `nodeSecret`. No
   routing by document is needed at the load balancer, though it saves a hop. A signed token
   is good for five minutes, for saying hello or renewing: one taken off the wire is of no use
-  for long. Keep the nodes' traffic on a private network, or use `wss`.
+  for long. Keep the nodes' traffic on a private network, or use `wss`: give `nodeTls` a
+  certificate authority of your own (`ca`), and a client certificate (`cert`, `key`) where the
+  nodes ask for one.
 - **Every node needs the same `nodeSecret`,** and each a unique `id` and an `address` the
   others reach. The node reads `address` when it takes a lease, so it may be filled in after
   `listen`. A node without `nodeSecret` will not start.
