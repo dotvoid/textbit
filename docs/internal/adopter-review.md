@@ -152,3 +152,5 @@ Each fix is listed here as it is merged, with its commit.
   editors and handle are released. `document_set_field` checks values with `valueFits`.
 - From M23: the client's ping, grace and awareness timers are `unref`'d; reconnecting holds
   the process only while something waits to be stored. The write mode and pools are 3.x.
+- M31: `run.release()`, and an agent keeps the twenty latest finished runs undoable, letting
+  older ones' UndoManagers go.

@@ -114,6 +114,10 @@ In a shared document the undo is Y.js's: it takes back exactly the run's edits, 
 wrote meanwhile stays, even in the same paragraph. A run started later does not affect an
 earlier one's undo.
 
+A run keeps what it needs to undo its edits until it is undone or let go. The agent keeps the
+twenty latest finished runs undoable and lets older ones go; `run.release()` lets go of one
+sooner. A released run's `undo()` answers `ok: false`.
+
 **Where a run ends** is for the host to decide, as only the host knows what a task is:
 
 - In your own model loop, a task ends when the model answers without calling a tool. Finish

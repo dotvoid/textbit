@@ -90,6 +90,9 @@ export interface DocumentAgent {
 
 const DONE = new WeakMap<Editor, Map<string, EditResult>>()
 
+/** How many finished runs an agent keeps undoable */
+const KEPT_RUNS = 20
+
 // The path handles, `@2.1`, an edit names its elements by
 function pathHandles(operations: EditOperation[]): string[] {
   return operations.flatMap((operation) => {
@@ -120,6 +123,14 @@ export function createDocumentAgent(
   }
   const { presence } = options
   let recorder: RunRecorder | undefined
+  const finished: AgentRun[] = []
+  // A run let go or undone takes no place among those kept
+  const forget = (run: AgentRun) => {
+    const at = finished.indexOf(run)
+    if (at >= 0) {
+      finished.splice(at, 1)
+    }
+  }
 
   // The editor the agent works in: the document's, or while it suggests, the
   // fork's, where its edits are suggestions
@@ -317,6 +328,11 @@ export function createDocumentAgent(
           recorder = undefined
         }
         presence?.set('idle')
+        // Only the latest runs stay undoable: a long-lived agent keeps no more
+        finished.push(run)
+        for (const old of finished.splice(0, Math.max(0, finished.length - KEPT_RUNS))) {
+          old.release()
+        }
       })
       recorder = started.recorder
       const { run } = started
@@ -325,10 +341,15 @@ export function createDocumentAgent(
           return run.edits
         },
         finish: () => run.finish(),
+        release: () => {
+          run.release()
+          forget(run)
+        },
         undo: () => {
           const result = run.undo()
           if (result.ok) {
             presence?.clearChanges()
+            forget(run)
           }
           return result
         }

@@ -62,6 +62,12 @@ export interface AgentRun {
   /** End the run. Its edits can still be undone. */
   finish(): void
   /**
+   * Let go of the run: what it keeps to undo its edits is freed, and they can
+   * no longer be undone. The agent releases a finished run by itself once
+   * twenty newer ones have finished.
+   */
+  release(): void
+  /**
    * Undo every edit of the run. In a shared document what others wrote in the
    * meantime stays. Otherwise it works while nobody else changed the document.
    */
@@ -91,6 +97,7 @@ export function startRun(editor: Editor, onEnd: () => void): { run: AgentRun, re
   let edits = 0
   let after: Editor['children'] | undefined
   let open = true
+  let released = false
 
   const recorder: RunRecorder = {
     record: (operation) => {
@@ -119,13 +126,22 @@ export function startRun(editor: Editor, onEnd: () => void): { run: AgentRun, re
         onEnd()
       }
     },
+    release: () => {
+      run.finish()
+      released = true
+      manager?.destroy()
+      operations.length = 0
+    },
     undo: () => {
+      if (released) {
+        return { ok: false, message: 'The run was let go: its edits can no longer be undone as one' }
+      }
       run.finish()
       if (manager) {
         while (manager.undoStack.length) {
           manager.undo()
         }
-        manager.destroy()
+        run.release()
         return { ok: true }
       }
       if (after && editor.children !== after) {
