@@ -398,6 +398,15 @@ export class DocumentOwner {
 
   async open(opening: Opening, header: Headers[typeof ToServer.OPEN], vector: Uint8Array): Promise<void> {
     return this.serial(async () => {
+      // A copy brought without saying which incarnation it is of could be of
+      // one wiped since: answered as if current, its stale content would merge
+      const brought = vector.length > 0 && Y.decodeStateVector(vector).size > 0
+      if (opening.mode === 'open' && brought && header.incarnation === undefined) {
+        this.sendTo(opening, ToClient.CLOSED, {
+          ref: opening.ref, code: 'invalid', reason: 'Say which incarnation the copy brought is of'
+        })
+        return
+      }
       if (opening.mode === 'open' && header.clientId !== undefined) {
         // Anyone who may write claims their id now, before anyone who saw it in
         // awareness could write under it first; a reader's is only checked, so
@@ -1089,6 +1098,12 @@ export class DocumentOwner {
     const work = this.repairs.take()
     // A field repaired again and again has rules that never settle: left alone a while
     const now = Date.now()
+    // Fields repaired long ago are forgotten, so the counts do not grow for good
+    for (const [other, count] of this.repairCounts) {
+      if (now - count.since >= REPAIR_WINDOW) {
+        this.repairCounts.delete(other)
+      }
+    }
     work.text = work.text.filter((path) => {
       const key = path.join('\u0000')
       const recent = this.repairCounts.get(key)
