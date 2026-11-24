@@ -433,16 +433,29 @@ Changes are sent as they are made, and stored by the server as they arrive. Ther
 save for them to reach others. What the client tracks:
 
 ```ts
+handle.on('unsaved', () => showSpinner())
 handle.on('saved', ({ log }) => console.log('stored up to', log))
 window.addEventListener('beforeunload', (event) => {
-  if (handle.hasUnsavedChanges) {
+  if (client.hasUnsavedChanges) {
     event.preventDefault()
   }
 })
+
+// Before going on: everything so far is stored, or this rejects
+await handle.flush()
 ```
 
-- **`hasUnsavedChanges`** is whether some change has not been acknowledged yet. `saved` is
-  emitted when everything is.
+- **`hasUnsavedChanges`** is whether some change or record has not been acknowledged yet.
+  `unsaved` is emitted when one is made where all was stored, and `saved` when everything is.
+- **`flush()`** resolves once everything this client wrote or recorded so far is stored, with
+  the log position. It rejects when the server refuses some of it, or the document closes,
+  where waiting for `saved` would wait for good. It makes no version.
+- **The client** says it for every document, released ones included: `client.hasUnsavedChanges`
+  and `client.unsaved()`. A released document is kept open until what it has is stored, so the
+  page's guard is the client's, not the handles'.
+- **`client.close({ flush: true })`** waits for every document's changes to be stored, refused
+  or closed, at most `timeout` milliseconds when given, before closing. Plain `close()` closes
+  at once and hands back what was not stored as `rejected`.
 - **Offline,** changes are kept and sent when the connection is back, in one update.
 - **`save()`** is for a moment that must hold everything the person has, before publishing for
   instance: it resolves once the server holds all of it. For a type with history it makes a
@@ -537,7 +550,7 @@ fields it edits, as above.
 ## Limits
 
 - **Unsent changes live in memory.** A page closed before they are acknowledged loses them;
-  `hasUnsavedChanges` says when that would happen.
+  `client.hasUnsavedChanges` says when that would happen.
 - **Opening past the connection's limit is refused.** The client does not yet demote hidden or
   least recently used documents to watching to make room.
 - **One fork per document:** everyone's suggestions are in one set.

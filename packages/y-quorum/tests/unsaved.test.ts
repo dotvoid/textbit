@@ -1,0 +1,130 @@
+// What is not stored yet: waiting for it, being told of it, and never losing
+// it by letting go of a document or closing the client
+import { afterEach, describe, expect, it } from 'vitest'
+import * as Y from '@y/y'
+import type { AddressInfo } from 'node:net'
+import { createClient, type Client, type DocumentHandle } from '@dotvoid/y-quorum-client'
+import type { Principal } from '@dotvoid/y-quorum-client/protocol'
+import { defineType, object, text } from '@dotvoid/y-quorum-client/model'
+import { createServer, memory, type QuorumServer, type ServerType, type Storage } from '../lib'
+
+const memo: ServerType = defineType('example/memo', {
+  content: object({ title: text() }),
+  records: { 'memo.checked': {} }
+})
+const people: Record<string, Principal> = {
+  alice: { kind: 'person', id: 'alice', name: 'Alice' },
+  bob: { kind: 'person', id: 'bob', name: 'Bob' }
+}
+const paragraph = (id: string, words: string) =>
+  ({ id, type: 'base/text', class: 'text', children: [{ text: words }] })
+
+let server: QuorumServer
+let storage: Storage
+let url: string
+const clients: Client[] = []
+
+async function start() {
+  storage = memory()
+  server = createServer({
+    types: [memo],
+    storage,
+    authenticate: (token) => ({ principal: people[token], namespaces: ['news'] }),
+    authorize: ({ principal }) => (principal.id === 'alice' ? ['editor'] : ['reader']),
+    idle: 60_000
+  })
+  url = `ws://localhost:${((await server.listen(0)).address() as AddressInfo).port}`
+  await server.create('news', 'm-1', 'example/memo', { title: [paragraph('t', 'Harbour')] })
+}
+
+async function open(token: string) {
+  // A token function, so a client sent off comes back
+  const client = createClient({ url, token: () => token, grace: 20 })
+  clients.push(client)
+  return { client, handle: await client.open('news', 'm-1') }
+}
+
+const type = (handle: DocumentHandle, words: string) =>
+  ((handle.content.getAttr('title') as Y.Node).get(0) as Y.Node).insert(0, words)
+const title = async () => {
+  const json = (await server.read('news', 'm-1'))?.json as { title: Array<{ children: Array<{ text: string }> }> }
+  return json.title[0].children[0].text
+}
+
+afterEach(async () => {
+  await Promise.all(clients.splice(0).map((client) => client.close()))
+  await server.close()
+})
+
+describe('flush', () => {
+  it('resolves once what was written is stored, and at once when nothing waits', async () => {
+    await start()
+    const { handle } = await open('alice')
+    expect(await handle.flush()).toBe(handle.log || undefined)
+    type(handle, 'Cold. ')
+    expect(handle.hasUnsavedChanges).toBe(true)
+    const log = await handle.flush()
+    expect(log).toBeGreaterThan(0)
+    expect(handle.hasUnsavedChanges).toBe(false)
+    expect(await title()).toBe('Cold. Harbour')
+  })
+
+  it('rejects when the server refuses what waits, where `saved` would never come', async () => {
+    await start()
+    const { handle } = await open('bob')
+    type(handle, 'Mine. ')
+    await expect(handle.flush()).rejects.toMatchObject({ code: 'not-allowed' })
+  })
+
+  it('waits for records too', async () => {
+    await start()
+    const { handle } = await open('alice')
+    handle.appendRecord('memo.checked', { ok: true })
+    expect(handle.hasUnsavedChanges).toBe(true)
+    await handle.flush()
+    expect((await storage.load('news', 'm-1'))?.records.map((record) => record.kind))
+      .toEqual(['memo.checked'])
+  })
+})
+
+describe('the app is told', () => {
+  it('when something waits, and the client says which documents', async () => {
+    await start()
+    const { client, handle } = await open('alice')
+    const told: string[] = []
+    handle.on('unsaved', () => told.push('unsaved'))
+    handle.on('saved', () => told.push('saved'))
+    type(handle, 'Cold. ')
+    type(handle, 'Very. ')
+    expect(client.hasUnsavedChanges).toBe(true)
+    expect(client.unsaved()).toEqual([{ namespace: 'news', id: 'm-1' }])
+    await handle.flush()
+    expect(told).toEqual(['unsaved', 'saved'])
+    expect(client.unsaved()).toEqual([])
+  })
+})
+
+describe('nothing is lost', () => {
+  it('a record made offline and let go is stored once the connection is back', async () => {
+    await start()
+    const { client, handle } = await open('alice')
+    server.disconnect('person:alice')
+    await expect.poll(() => client.status).not.toBe('connected')
+    handle.appendRecord('memo.checked', { ok: true })
+    handle.release()
+    // Past the grace period, the document is kept until the record is stored
+    expect(client.unsaved()).toEqual([{ namespace: 'news', id: 'm-1' }])
+    await expect.poll(async () => (await storage.load('news', 'm-1'))?.records.length, { timeout: 3000 })
+      .toBe(1)
+    await expect.poll(() => client.unsaved()).toEqual([])
+  })
+
+  it('closing with flush stores what waits first', async () => {
+    await start()
+    const { client, handle } = await open('alice')
+    type(handle, 'Cold. ')
+    await client.close({ flush: true })
+    expect(client.status).toBe('closed')
+    expect(await title()).toBe('Cold. Harbour')
+  })
+})

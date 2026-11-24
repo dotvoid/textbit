@@ -111,8 +111,13 @@ export interface DocumentEvents {
    * only with the content.
    */
   rebuilt: { doc: Y.Doc, layer: Layer }
-  /** Every local change is stored; `log` is the position of the last one, when known */
+  /**
+   * Every local change and record is stored; `log` is the position of the
+   * last one, when known
+   */
   saved: { log?: number }
+  /** A change or record was made that is not stored yet, where all was before */
+  unsaved: Record<string, never>
   /** For a type with history: who wrote what in a change just stored */
   attributions: { layer: Layer, attributions: Y.ContentMap }
   /** For a type with history: versions just made */
@@ -145,7 +150,17 @@ export interface Client {
    * function given before is still asked on reconnecting.
    */
   setToken(token: Token): void
-  close(): void
+  /** Whether any document, a released one still storing included, has changes not stored yet */
+  readonly hasUnsavedChanges: boolean
+  /** The documents with changes not stored yet, released ones still storing included */
+  unsaved(): Array<{ namespace: string, id: string }>
+  /**
+   * Closes the client for good. With `flush`, first waits until every
+   * document's changes are stored, refused or closed, at most `timeout`
+   * milliseconds when given; what is still not stored then is handed back as
+   * `rejected`, as without.
+   */
+  close(options?: { flush?: boolean, timeout?: number }): Promise<void>
 }
 
 export interface DocumentHandle {
@@ -226,14 +241,25 @@ export interface DocumentHandle {
    * to take back, or it is suggested taken back already.
    */
   suggestRevert(which: ChangesOf): boolean
+  /** Whether there are changes or records the server has not stored yet */
   readonly hasUnsavedChanges: boolean
+  /**
+   * Resolves once everything this client changed or recorded so far is
+   * stored, with the log position, when known; at once when nothing waits.
+   * Rejects when the server refuses some of it or the document closes. Not a
+   * version: `save` makes one.
+   */
+  flush(): Promise<number | undefined>
   /** The comment threads beside the content, for a type with comments */
   readonly comments: Comments
   /** An origin whose transactions are sent in frames of their own, carrying the claim */
   claimOrigin(claim: ActorClaim): object
   appendRecord(kind: string, data: unknown, claim?: ActorClaim): void
   setMode(mode: 'reading' | 'editing', visible?: boolean): void
-  /** Makes a version holding everything this client has; resolves with its log position */
+  /**
+   * Makes a version holding everything this client has; resolves with its
+   * log position. For "stored", without a version, `flush`.
+   */
   save(label?: string): Promise<number>
   on<K extends keyof DocumentEvents>(event: K, fn: (arg: DocumentEvents[K]) => void): void
   off<K extends keyof DocumentEvents>(event: K, fn: (arg: DocumentEvents[K]) => void): void
@@ -298,6 +324,11 @@ interface LocalUpdate {
   claim?: ActorClaim
   /** Set once sent in the current opening */
   seq?: number
+}
+
+// Whether a document has changes or records the server has not stored yet
+function waiting(state: { local: unknown[], pendingRecords: unknown[] }): boolean {
+  return state.local.length > 0 || state.pendingRecords.length > 0
 }
 
 // Local updates in order, those next to each other of one layer and claim together
@@ -374,6 +405,10 @@ interface DocState extends Opening {
   /** Layers rebuilt and not yet open again, to announce once they are */
   rebuilt: Layer[]
   closeWhenSaved: boolean
+  /** Whether changes or records were waiting to be stored when last looked */
+  unsaved: boolean
+  /** Who waits for everything to be stored */
+  flushes: Array<Waiter<number | undefined>>
   mode?: { mode: 'reading' | 'editing', visible: boolean }
   claims: WeakMap<object, ActorClaim>
   handles: Set<Handle>
@@ -544,9 +579,32 @@ class QuorumClient implements Client {
     })().catch(() => undefined)
   }
 
-  close(): void {
+  get hasUnsavedChanges(): boolean {
+    return [...this.docs.values()].some(waiting)
+  }
+
+  unsaved(): Array<{ namespace: string, id: string }> {
+    return [...this.docs.values()].filter(waiting).map(({ namespace, id }) => ({ namespace, id }))
+  }
+
+  async close(options: { flush?: boolean, timeout?: number } = {}): Promise<void> {
     if (this.status === 'closed') {
       return
+    }
+    if (options.flush) {
+      const flushed = Promise.allSettled([...this.docs.values()].map((state) => this.flush(state)))
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const late = options.timeout === undefined
+        ? undefined
+        : new Promise((resolve) => {
+          timer = setTimeout(resolve, options.timeout)
+        })
+      await (late ? Promise.race([flushed, late]) : flushed)
+      clearTimeout(timer)
+      // Closed meanwhile, by another call or the server
+      if ((this.status as Status) === 'closed') {
+        return
+      }
     }
     this.shutdown({ code: 'unavailable', reason: 'y-quorum: the client was closed' })
     const ws = this.ws
@@ -563,7 +621,7 @@ class QuorumClient implements Client {
     }
     state.graceTimer = setTimeout(() => {
       state.graceTimer = undefined
-      if (state.kind === 'doc' && state.local.length && this.status !== 'closed') {
+      if (state.kind === 'doc' && waiting(state) && this.status !== 'closed') {
         // Closing now would lose changes on their way: close once they are stored
         state.closeWhenSaved = true
       } else {
@@ -575,6 +633,7 @@ class QuorumClient implements Client {
   sendUpdate(state: DocState, layer: Layer, update: Uint8Array, claim?: ActorClaim): void {
     const seq = ++state.seq
     state.local.push({ layer, update, claim, seq })
+    this.lookAgain(state)
     const header = { ref: state.ref, layer, seq, ...(claim ? { claim } : {}) }
     this.send(encodeFrame(ToServer.UPDATE, header, update))
   }
@@ -585,6 +644,7 @@ class QuorumClient implements Client {
     }
     record.id ??= crypto.randomUUID()
     state.pendingRecords.push(record)
+    this.lookAgain(state)
     if (this.isOpen(state)) {
       this.sendRecord(state, record)
     }
@@ -606,6 +666,18 @@ class QuorumClient implements Client {
       const header = { ref: state.ref, call, ...(label !== undefined ? { label } : {}) }
       this.send(encodeFrame(ToServer.SAVE, header, Y.encodeStateVector(state.doc)))
     }, state).then((log) => Number(log))
+  }
+
+  flush(state: DocState): Promise<number | undefined> {
+    if (state.phase === 'closed') {
+      return Promise.reject(new QuorumError('gone', 'y-quorum: the document is closed'))
+    }
+    if (!waiting(state)) {
+      return Promise.resolve(state.log || undefined)
+    }
+    return new Promise((resolve, reject) => {
+      state.flushes.push({ resolve, reject })
+    })
   }
 
   /** A version's content, or the content at a log position, as an update */
@@ -978,6 +1050,8 @@ class QuorumClient implements Client {
       changed: false,
       rebuilt: [],
       closeWhenSaved: false,
+      unsaved: false,
+      flushes: [],
       claims: new WeakMap(),
       handles: new Set(),
       waiters: []
@@ -1020,6 +1094,7 @@ class QuorumClient implements Client {
       } else {
         // Sent with the rest of what the server lacks once the document is open
         state.local.push({ layer, update, claim })
+        this.lookAgain(state)
       }
     }
     const onUpdate = onUpdateOf('content')
@@ -1148,7 +1223,6 @@ class QuorumClient implements Client {
     // alike, in one update. What an agent wrote goes first, in order with the
     // rest, each with its claim, so it stays the agent's; what it holds is then
     // in the server's copy, and the update after it only brings what it lacks.
-    const hadUnsaved = state.local.length > 0
     const local = state.local
     state.local = []
     if (local.some((entry) => entry.claim)) {
@@ -1190,9 +1264,8 @@ class QuorumClient implements Client {
     for (const layer of state.rebuilt.splice(0)) {
       emitAll(state.handles, 'rebuilt', { doc: layerDoc(state, layer), layer })
     }
-    if (hadUnsaved && !state.local.length) {
-      this.allSaved(state, undefined)
-    }
+    // Nothing the server lacked after all: stored before the connection went
+    this.lookAgain(state, 'stored')
   }
 
   private watchOpened(state: WatchState, value: Record<string, unknown>): void {
@@ -1254,17 +1327,42 @@ class QuorumClient implements Client {
   private acked(state: DocState, seq: number, log: number): void {
     state.log = Math.max(state.log, log)
     state.pendingRecords = state.pendingRecords.filter((record) => record.seq !== seq)
-    const before = state.local.length
     state.local = state.local.filter((entry) => entry.seq !== seq)
-    if (before && !state.local.length) {
-      this.allSaved(state, log)
+    this.lookAgain(state, log)
+  }
+
+  /**
+   * Whether something waits to be stored, looked at again after a change to
+   * what does: the app is told when that begins, and when it is all stored.
+   * `log` is given when what was taken off was stored, not handed back.
+   */
+  private lookAgain(state: DocState, log?: number | 'stored'): void {
+    const now = waiting(state)
+    if (now === state.unsaved) {
+      return
+    }
+    state.unsaved = now
+    if (now) {
+      emitAll(state.handles, 'unsaved', {})
+    } else if (log !== undefined) {
+      this.allSaved(state, log === 'stored' ? undefined : log)
     }
   }
 
   private allSaved(state: DocState, log: number | undefined): void {
     emitAll(state.handles, 'saved', log === undefined ? {} : { log })
+    for (const flush of state.flushes.splice(0)) {
+      flush.resolve(log ?? (state.log || undefined))
+    }
     if (state.closeWhenSaved) {
       this.closeOpening(state)
+    }
+  }
+
+  // Those waiting for everything to be stored, told some of it never will be
+  private refuseFlushes(state: DocState, code: ReasonCode, reason: string): void {
+    for (const flush of state.flushes.splice(0)) {
+      flush.reject(new QuorumError(code, reason))
     }
   }
 
@@ -1279,6 +1377,8 @@ class QuorumClient implements Client {
       // A refused record leaves the document as it was: nothing to rebuild
       state.pendingRecords = state.pendingRecords.filter((entry) => entry !== record)
       const { kind, data } = record
+      this.refuseFlushes(state, code, reason)
+      this.lookAgain(state)
       emitAll(state.handles, 'rejected', { code, reason, updates: [], record: { kind, data } })
       return
     }
@@ -1342,6 +1442,8 @@ class QuorumClient implements Client {
     this.listen(state)
     state.phase = 'idle'
     state.local = []
+    this.refuseFlushes(state, rejection.code, rejection.reason)
+    this.lookAgain(state)
     state.rebuilt = [...new Set([...state.rebuilt, ...layers])]
     if (announce) {
       emitAll(state.handles, 'rejected', rejection)
@@ -1391,6 +1493,7 @@ class QuorumClient implements Client {
       for (const waiter of state.waiters.splice(0)) {
         waiter.reject(new QuorumError(refusal.code, refusal.reason))
       }
+      this.refuseFlushes(state, refusal.code, refusal.reason)
       // Its requests are answered by nobody now
       for (const [call, entry] of this.calls) {
         if (entry.state === state) {
@@ -1577,7 +1680,11 @@ class Handle extends Listeners<DocumentEvents> implements DocumentHandle {
     }
     return changed
   }
-  get hasUnsavedChanges() { return this.state.local.length > 0 }
+  get hasUnsavedChanges() { return waiting(this.state) }
+
+  flush(): Promise<number | undefined> {
+    return this.client.flush(this.state)
+  }
 
   get comments(): Comments {
     this.commentsOfHandle ??= new CommentsOfHandle(this, () => this.client.principal)
