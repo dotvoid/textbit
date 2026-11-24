@@ -179,3 +179,4 @@ Each fix is listed here as it is merged, with its commit.
 - `on` returns a stop function on the client, document and watch handles.
 - `TBEditor` has `undo()`, `redo()` and an optional `history`, not slate-history's
   `HistoryEditor`; an element's `class` no longer allows `'leaf'` (a mark plugin's still does).
+- Core's main entry no longer re-exports Slate's values and types: one `Text`, the plugin.

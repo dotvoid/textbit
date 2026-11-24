@@ -303,23 +303,3 @@ export { TextbitEditor } from './utils/textbit-editor'
 export { TextbitElement } from './utils/textbit-element'
 export { TextbitPlugin } from './utils/textbit-plugin'
 export { isMac } from './utils/modifier'
-
-// Re-export slate types to ensure correct overloaded types are exported
-export type {
-  BaseEditor,
-  BaseElement,
-  BaseText,
-  BaseRange,
-  Descendant,
-  Ancestor
-} from 'slate'
-
-// Re-export overloaded slate types to ensure correct overloaded types
-export {
-  Element,
-  Text,
-  Editor,
-  Range,
-  Node,
-  Transforms
-} from 'slate'
