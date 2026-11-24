@@ -7,7 +7,7 @@
 // the secret the nodes share, so only another node can. A token is good for a
 // few minutes: long enough to say hello or renew with, not to keep if taken.
 import { createHmac, timingSafeEqual } from 'node:crypto'
-import WebSocket from 'ws'
+import WebSocket, { type ClientOptions } from 'ws'
 import { PROTOCOL_VERSION, ToClient, ToServer, decodeFrame, encodeFrame } from '@dotvoid/y-quorum-client/protocol'
 import type { Authenticated } from './types'
 
@@ -68,16 +68,22 @@ export interface Relay {
  * `closed` is called once when it ends, for whatever reason. A link is the
  * node speaking for itself, the only one that may send NODE_MESSAGE.
  */
+/**
+ * What a node checks of another it connects to over `wss`, and shows it: a
+ * certificate authority of your own, a client certificate
+ */
+export type NodeTls = Pick<ClientOptions, 'ca' | 'cert' | 'key' | 'passphrase' | 'rejectUnauthorized'>
+
 export function openRelay(
   address: string,
   secret: string,
   auth: Authenticated,
   received: (frame: Uint8Array) => void,
   closed: () => void,
-  { link = false, timeout = 2000 }: { link?: boolean, timeout?: number } = {}
+  { link = false, timeout = 2000, tls }: { link?: boolean, timeout?: number, tls?: NodeTls } = {}
 ): Promise<Relay> {
   return new Promise((resolve, reject) => {
-    const socket = new WebSocket(address)
+    const socket = new WebSocket(address, tls)
     socket.binaryType = 'arraybuffer'
     let welcomed = false
     let ended = false

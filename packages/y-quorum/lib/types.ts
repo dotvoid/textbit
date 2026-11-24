@@ -365,6 +365,12 @@ export interface ServerOptions {
   signer?: { keyId: string, sign(message: Uint8Array): Uint8Array | Promise<Uint8Array> }
   /** The secret the nodes share, to speak for clients to each other */
   nodeSecret?: string
+  /**
+   * For nodes that reach each other over `wss`: a certificate authority of
+   * your own (`ca`), and a client certificate (`cert`, `key`) where the other
+   * nodes ask for one
+   */
+  nodeTls?: import('./cluster').NodeTls
   /** Milliseconds a lease lasts unless renewed; a dead node's documents move after it. Default: 10000. */
   leaseTtl?: number
   /**

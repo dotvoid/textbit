@@ -73,6 +73,7 @@ interface Connection extends Peer {
 export function createServer(options: ServerOptions): QuorumServer {
   const types = new Map<string, ServerType>(options.types.map((type) => [type.name, type]))
   const limits: Limits = { ...DEFAULT_LIMITS, ...options.limits }
+  const tlsForNodes = options.nodeTls ? { tls: options.nodeTls } : {}
   const owners = new Map<string, Promise<DocumentOwner | undefined>>()
   // Documents being stored as they go: loaded again only once that is done
   const unloads = new Map<string, Promise<void>>()
@@ -393,7 +394,7 @@ export function createServer(options: ServerOptions): QuorumServer {
         connection.relays.delete(address)
         // The other node is gone: the client reconnects and finds its documents anew
         connection.drop?.()
-      })
+      }, tlsForNodes)
       connection.relays.set(address, relay)
       relay.then((open) => {
         // Made after the client left: nothing else would close it
@@ -625,7 +626,7 @@ export function createServer(options: ServerOptions): QuorumServer {
       const self: Principal = { kind: 'service', id: `node:${node!.id}`, name: `Node ${node!.id}` }
       const auth = { principal: self, namespaces: '*' as const, agents: false }
       link = openRelay(address, options.nodeSecret!, auth,
-        () => undefined, () => nodeLinks.delete(address), { link: true })
+        () => undefined, () => nodeLinks.delete(address), { link: true, ...tlsForNodes })
       nodeLinks.set(address, link)
       link.catch(() => nodeLinks.delete(address))
     }

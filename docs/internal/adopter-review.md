@@ -207,3 +207,4 @@ Each fix is listed here as it is merged, with its commit.
   (`Storage.history` takes a `limit`); `verifyHistory` checks one as it reads.
 - Smaller, server: `s3` deletes what it put when the inner storage refuses a checkpoint or a
   version, and keeps trying to delete old checkpoints the bucket failed to delete.
+- Smaller, server: `nodeTls` for nodes that reach each other over `wss`.
