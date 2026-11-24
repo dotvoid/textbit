@@ -8,6 +8,7 @@ import { defineType, object, string, text } from '@dotvoid/y-quorum-client/model
 import type { Principal } from '@dotvoid/y-quorum-client/protocol'
 import { createTextbitEditor } from '@dotvoid/textbit/headless'
 import { createServer, memory, verifyHistory, type QuorumServer, type ServerType } from '../lib'
+import { historyOf } from './_history'
 
 const paragraph = (id: string, words: string) => ({ id, type: 'base/text', class: 'text', children: [{ text: words }] })
 const article: ServerType = defineType('example/article', { content: object({ body: text() }), suggestions: true, history: true })
@@ -190,7 +191,7 @@ describe('suggestions', () => {
     await saved(alice)
     await until(() => content(sam) === 'Kindly Write 600 words.')
 
-    const kinds = (await server.exportHistory('news', 's-7')).split('\n')
+    const kinds = (await historyOf(server, 'news', 's-7')).split('\n')
       .map((line) => JSON.parse(line) as { kind: string, actor: { by: string }, refs?: { suggestedBy?: string } })
       .filter((entry) => entry.kind !== 'edit').map((entry) => [entry.kind, entry.actor.by, entry.refs?.suggestedBy])
     // Both on record: who decided, and whose suggestion it was
@@ -372,7 +373,7 @@ describe('typing through the suggestions view, not suggesting', () => {
     await saved(alice)
     Transforms.insertText(editor, 'At last!', { at: { path: [1, 0], offset: 0 } })
     await saved(alice)
-    const entries = (await server.exportHistory('news', 's-9')).split('\n').filter(Boolean)
+    const entries = (await historyOf(server, 'news', 's-9')).split('\n').filter(Boolean)
       .map((line) => JSON.parse(line) as { kind: string, layer: string, from: number, to: number })
     // One entry for all of it, the writes in the fork with what they passed on
     expect(entries.map(({ kind, layer }) => [kind, layer])).toEqual([['edit', 'content']])
@@ -388,7 +389,7 @@ describe('typing through the suggestions view, not suggesting', () => {
     renderer.suggestionMode = true
     Transforms.insertText(editor, 'y', { at: { path: [0, 0], offset: 6 } })
     await saved(alice)
-    const exported = await server.exportHistory('news', 's-10')
+    const exported = await historyOf(server, 'news', 's-10')
     const entries = exported.split('\n').filter(Boolean)
       .map((line) => JSON.parse(line) as { kind: string, layer: string, from: number, to: number })
     expect(entries.map(({ layer, from, to }) => [layer, to - from + 1])).toEqual([['content', 2], ['suggestions', 1]])

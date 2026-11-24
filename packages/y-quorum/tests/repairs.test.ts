@@ -14,6 +14,7 @@ import {
   createServer, memory, type QuorumServer, type ServerType, type Storage
 } from '../lib'
 import { RawClient } from './_raw'
+import { historyOf } from './_history'
 
 const p = (id: string, words: string): Descendant =>
   ({ id, class: 'text', type: 'base/text', children: [{ text: words }] }) as Descendant
@@ -115,7 +116,7 @@ describe('repairs', () => {
     const log = await storage.log('news', 'p-1')
     expect(log.map((entry) => entry.actor.by)).toEqual(['person:alice', 'person:bob', 'service:y-quorum'])
     expect(log[2].actor.by).toBe('service:y-quorum')
-    await server.exportHistory('news', 'p-1')
+    await historyOf(server, 'news', 'p-1')
     const history = await storage.history('news', 'p-1')
     expect(history.find((entry) => entry.kind === 'repair')?.actor.by).toBe('service:y-quorum')
   })

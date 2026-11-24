@@ -9,6 +9,7 @@ import type { PresenceEntry, Principal } from '@dotvoid/y-quorum-client/protocol
 import { PGlite } from '@electric-sql/pglite'
 import { createServer, memory, postgres, type QuorumServer, type ServerOptions, type ServerType, type Storage } from '../lib'
 import { sqlite } from '../lib/sqlite'
+import { historyOf } from './_history'
 
 const paragraph = (id: string, words: string) =>
   ({ id, type: 'base/text', class: 'text', children: [{ text: words }] })
@@ -79,7 +80,7 @@ describe('what is stored', () => {
     handle.comments.create(anchor, 'Checked', { agent: 'fact', name: 'Fact checker' })
     await handle.save('First')
     await until(() => !handle.hasUnsavedChanges)
-    await server.exportHistory('news', 'a-1')
+    await historyOf(server, 'news', 'a-1')
     await server.close()
 
     const stored = await storage.load('news', 'a-1')

@@ -112,7 +112,8 @@ export function memory(): Storage {
       fence(namespace, id, epoch)
       get(namespace, id).history.push(...entries)
     },
-    history: async (namespace, id, from = 0) => get(namespace, id).history.filter((entry) => entry.seq > from),
+    history: async (namespace, id, from = 0, limit) => get(namespace, id).history
+      .filter((entry) => entry.seq > from).slice(0, limit),
     addVersion: async (namespace, id, version, state, epoch) => {
       fence(namespace, id, epoch)
       get(namespace, id).versions.push({ version, state })

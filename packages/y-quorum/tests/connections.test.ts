@@ -11,6 +11,7 @@ import {
   type Storage
 } from '../lib'
 import { RawClient } from './_raw'
+import { historyOf } from './_history'
 
 const paragraph = (id: string, words: string) =>
   ({ id, type: 'core/text', class: 'text', children: [{ text: words }] })
@@ -287,7 +288,7 @@ describe('the server', () => {
     const b = await again.open(1, 'news', 'm-1')
     again.change(1, b.doc, 1, () => b.doc.get('content').setAttr('status', 'draft'))
     await again.next(ToClient.ACK)
-    await server.exportHistory('news', 'm-1')
+    await historyOf(server, 'news', 'm-1')
     const seqs = (await storage.history('news', 'm-1')).map((entry) => entry.seq)
     expect(new Set(seqs).size).toBe(seqs.length)
   })

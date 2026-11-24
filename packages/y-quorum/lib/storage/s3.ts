@@ -210,7 +210,7 @@ export function s3(inner: Storage, bucket: S3Bucket, options: S3Options = {}): S
       await inner.addVersion(namespace, id, version, await put(key, state), epoch)
     },
     appendHistory: (namespace, id, entries, epoch) => inner.appendHistory(namespace, id, entries, epoch),
-    history: (namespace, id, from) => inner.history(namespace, id, from),
+    history: (namespace, id, from, limit) => inner.history(namespace, id, from, limit),
     versionState: async (namespace, id, versionId) => {
       const kept = await inner.versionState(namespace, id, versionId)
       return kept && resolve(kept)

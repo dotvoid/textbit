@@ -40,6 +40,9 @@ import { toJSONLine } from './history'
 import { nodeToken, openRelay, readNodeToken, type Relay } from './cluster'
 import { isReserved } from './reserved'
 
+/** History entries read from storage at a time, for an export */
+const HISTORY_PAGE = 500
+
 const DEFAULT_LIMITS: Limits = { open: 500, watch: 2000, frame: 4 * 1024 * 1024 }
 
 /** A connection's own state */
@@ -231,6 +234,28 @@ export function createServer(options: ServerOptions): QuorumServer {
           unloadOwner(key, owner)
         }
       }, options.idle ?? 5000))
+    }
+  }
+
+  // The history as JSON Lines, a page at a time, so a long one is never held whole
+  async function* exportLines(namespace: string, id: string): AsyncGenerator<string> {
+    // Loading folds what a stopped process left in the log; what is being
+    // folded now goes into the chain first
+    const owner = await localOwner(namespace, id)
+    await owner?.sealHistory()
+    if (owner) {
+      changed(owner)
+    }
+    let from = 0
+    for (;;) {
+      const page = await options.storage.history(namespace, id, from, HISTORY_PAGE)
+      for (const entry of page) {
+        yield toJSONLine(entry)
+      }
+      if (page.length < HISTORY_PAGE) {
+        return
+      }
+      from = page[page.length - 1].seq
     }
   }
 
@@ -1032,16 +1057,7 @@ export function createServer(options: ServerOptions): QuorumServer {
         }
       }
     },
-    exportHistory: async (namespace, id) => {
-      // Loading folds what a stopped process left in the log; what is being
-      // folded now goes into the chain first
-      const owner = await localOwner(namespace, id)
-      await owner?.sealHistory()
-      if (owner) {
-        changed(owner)
-      }
-      return (await options.storage.history(namespace, id)).map(toJSONLine).join('\n')
-    },
+    exportHistory: (namespace, id) => exportLines(namespace, id),
     unreviewed: async (namespace, id) => {
       const owner = await localOwner(namespace, id)
       if (!owner) {

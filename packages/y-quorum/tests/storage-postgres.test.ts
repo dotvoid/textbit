@@ -126,6 +126,7 @@ describe('postgres storage', () => {
     await storage.appendHistory('news', 'a', entries, undefined)
     expect(await storage.history('news', 'a')).toEqual(entries)
     expect(await storage.history('news', 'a', 1)).toEqual([historyEntry(2, 7)])
+    expect(await storage.history('news', 'a', 0, 1)).toEqual([entries[0]])
     expect((await storage.load('news', 'a'))?.historyHead).toEqual({ seq: 2, hash: 'h2', to: 7 })
   })
 

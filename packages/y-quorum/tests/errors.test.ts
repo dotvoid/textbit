@@ -9,6 +9,7 @@ import {
   createServer, memory, verifyHistory, type ErrorContext, type Node, type QuorumServer, type ServerOptions, type ServerType,
   type Storage
 } from '../lib'
+import { historyOf } from './_history'
 
 const paragraph = (id: string, words: string) =>
   ({ id, type: 'base/text', class: 'text', children: [{ text: words }] })
@@ -107,10 +108,10 @@ describe('what failed to be stored', () => {
     type(handle, 'One. ')
     await expect.poll(() => handle.hasUnsavedChanges).toBe(false)
     // Sealing what was folded fails once
-    await expect(server!.exportHistory('news', 'd-1')).rejects.toThrow('The disk is away')
+    await expect(historyOf(server!, 'news', 'd-1')).rejects.toThrow('The disk is away')
     type(handle, 'Two. ')
     await expect.poll(() => handle.hasUnsavedChanges).toBe(false)
-    const lines = await server!.exportHistory('news', 'd-1')
+    const lines = await historyOf(server!, 'news', 'd-1')
     expect(verifyHistory(lines)).toMatchObject({ ok: true })
     expect(lines).toContain('"to":2')
   })

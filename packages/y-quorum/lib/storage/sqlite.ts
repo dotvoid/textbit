@@ -68,7 +68,9 @@ export function sqlite(file: string): Storage {
   const updateCheckpoint = db.prepare('UPDATE documents SET checkpoint = ?, checkpoint_seq = ? WHERE namespace = ? AND id = ?')
   const insertRecord = db.prepare('INSERT INTO records VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
   const insertHistory = db.prepare('INSERT INTO history VALUES (?, ?, ?, ?, ?, ?)')
-  const loadHistory = db.prepare('SELECT entry, payload FROM history WHERE namespace = ? AND id = ? AND seq > ? ORDER BY seq')
+  const loadHistory = db.prepare(
+    'SELECT entry, payload FROM history WHERE namespace = ? AND id = ? AND seq > ? ORDER BY seq LIMIT ?'
+  )
   const loadHistoryHead = db.prepare('SELECT seq, hash, entry FROM history WHERE namespace = ? AND id = ? ORDER BY seq DESC LIMIT 1')
   const insertVersion = db.prepare('INSERT INTO versions VALUES (?, ?, ?, ?, ?, ?)')
   const loadVersions = db.prepare('SELECT info FROM versions WHERE namespace = ? AND id = ? ORDER BY seq, rowid')
@@ -223,8 +225,8 @@ export function sqlite(file: string): Storage {
         }
       })
     },
-    history: async (namespace, id, from = 0) =>
-      (loadHistory.all(namespace, id, from) as Array<{ entry: string, payload: Uint8Array | null }>).map((row): HistoryEntry => ({
+    history: async (namespace, id, from = 0, limit) =>
+      (loadHistory.all(namespace, id, from, limit ?? -1) as Array<{ entry: string, payload: Uint8Array | null }>).map((row): HistoryEntry => ({
         ...(JSON.parse(row.entry) as Omit<HistoryEntry, 'payload'>),
         ...(row.payload ? { payload: new Uint8Array(row.payload) } : {})
       })),

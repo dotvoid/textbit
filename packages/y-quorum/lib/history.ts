@@ -115,23 +115,68 @@ export type Verification =
  * without the key. What it cannot show is a history cut short at an earlier
  * signature; for that, keep the head somewhere the store's owner cannot reach.
  */
+export function verifyHistory(lines: string | string[], options?: VerifyOptions): Verification
+export function verifyHistory(lines: AsyncIterable<string>, options?: VerifyOptions): Promise<Verification>
 export function verifyHistory(
-  lines: string | string[],
-  options: { keys?: Record<string, KeyObject | string>, requireSigned?: boolean } = {}
-): Verification {
-  const all = (Array.isArray(lines) ? lines : lines.split('\n')).filter((line) => line.trim())
+  lines: string | string[] | AsyncIterable<string>,
+  options: VerifyOptions = {}
+): Verification | Promise<Verification> {
+  if (typeof lines !== 'string' && !Array.isArray(lines)) {
+    return verifyAsync(lines, options)
+  }
+  const check = verifier(options)
+  for (const line of Array.isArray(lines) ? lines : lines.split('\n')) {
+    const failed = check.line(line)
+    if (failed) {
+      return failed
+    }
+  }
+  return check.end()
+}
+
+/** What `verifyHistory` checks with */
+export interface VerifyOptions {
+  /** Public keys by key id: every signature is checked against them */
+  keys?: Record<string, KeyObject | string>
+  /** Fails unless the history ends in a signature checked with `keys` */
+  requireSigned?: boolean
+}
+
+// An export read as it comes, never held whole
+async function verifyAsync(lines: AsyncIterable<string>, options: VerifyOptions): Promise<Verification> {
+  const check = verifier(options)
+  for await (const chunk of lines) {
+    // A stream may give lines, or text holding several
+    for (const line of chunk.split('\n')) {
+      const failed = check.line(line)
+      if (failed) {
+        return failed
+      }
+    }
+  }
+  return check.end()
+}
+
+// The checks, a line at a time: a failure as soon as one shows, the verdict at the end
+function verifier(options: VerifyOptions) {
   let prev = GENESIS
   let checked = 0
   // The log positions covered so far: writes are folded in order, none left out
   let covered = 0
   let prevSeq = 0
   let signedThrough = 0
-  if (options.requireSigned && !options.keys) {
-    return { ok: false, entries: 0, seq: 0, reason: 'There are no keys to check the signatures with' }
-  }
-  for (const line of all) {
-    const { payload, hash, ...rest } = JSON.parse(line) as Omit<HistoryEntry, 'payload'> & { payload?: string }
-    const fail = (reason: string): Verification => ({ ok: false, entries: checked, seq: rest.seq, reason })
+  let failed: Verification | undefined = options.requireSigned && !options.keys
+    ? { ok: false, entries: 0, seq: 0, reason: 'There are no keys to check the signatures with' }
+    : undefined
+  const line = (text: string): Verification | undefined => {
+    if (failed || !text.trim()) {
+      return failed
+    }
+    const { payload, hash, ...rest } = JSON.parse(text) as Omit<HistoryEntry, 'payload'> & { payload?: string }
+    const fail = (reason: string): Verification => {
+      failed = { ok: false, entries: checked, seq: rest.seq, reason }
+      return failed
+    }
     if (rest.seq !== checked + 1) {
       return fail(`Entry ${checked + 1} is missing`)
     }
@@ -167,14 +212,21 @@ export function verifyHistory(
     prev = hash
     prevSeq = rest.seq
     checked++
+    return undefined
   }
-  if (options.requireSigned && checked && signedThrough !== checked - 1) {
-    return {
-      ok: false,
-      entries: checked,
-      seq: signedThrough + 1,
-      reason: signedThrough ? `Nothing signs the entries after ${signedThrough}` : 'Nothing is signed'
+  const end = (): Verification => {
+    if (failed) {
+      return failed
     }
+    if (options.requireSigned && checked && signedThrough !== checked - 1) {
+      return {
+        ok: false,
+        entries: checked,
+        seq: signedThrough + 1,
+        reason: signedThrough ? `Nothing signs the entries after ${signedThrough}` : 'Nothing is signed'
+      }
+    }
+    return { ok: true, entries: checked, head: prev, signedThrough }
   }
-  return { ok: true, entries: checked, head: prev, signedThrough }
+  return { line, end }
 }
