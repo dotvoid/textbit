@@ -42,7 +42,8 @@ const { principal, namespaces, limits } = await client.ready
 - **`status`** is `connecting`, `connected`, `disconnected`, `unauthenticated` or `closed`. A
   lost connection is tried again by itself, after a short wait that grows to ten seconds. The
   client pings the server and gives up on a connection that has been silent for a minute,
-  rather than wait for the browser to notice.
+  rather than wait for the browser to notice. When the browser is back online, or the page is
+  shown again after the computer slept, it connects at once, or checks the connection it has.
 - **`unauthenticated`:** the token was refused after the client had been welcomed, e.g. it ran
   out while the laptop slept. With a token function the client asks it again, told that the
   last token was refused (`{ refused: true }`), and retries more slowly, up to a minute apart.
@@ -61,7 +62,7 @@ const { principal, namespaces, limits } = await client.ready
   asks for roles again: open documents may get new capabilities, or be closed when they may no
   longer be read.
 - **`rpc(name, args)`** calls a function the host gave the server, and resolves with what it
-  returns. A call on its way when the connection is lost is rejected with `unavailable`: it may
+  returns; `client.rpc<Result>(...)` says what that is. A call on its way when the connection is lost is rejected with `unavailable`: it may
   or may not have been carried out, and only the app can tell whether to try again.
 
 Errors from the client are `QuorumError`s, with a `code`: the server's reason code, such as
@@ -175,8 +176,10 @@ rows.forEach((row, i) => {
 })
 ```
 
-Paths are dot paths; text fields come as textbit values. Open the document when someone starts
-editing in the list.
+Paths are dot paths; text fields come as textbit values. Where a list key holds a dot, give the
+path as segments, `['images', '#a.jpg', 'caption']`: its value goes by the segments joined with
+dots. Field names may hold neither a dot nor a leading `#`; `defineType` refuses them. Open the
+document when someone starts editing in the list.
 
 **Presence** in a namespace says who has which documents open, and what they are doing:
 
@@ -473,10 +476,12 @@ if (handle.capabilities.versions === 'restore') {
   `before-restore`, the one the server makes before every restore.
 - **`version(at)`** is the content at a version, by its id, or at a log position, as a Y.Doc
   of its own: to show, never to edit. `handle.log` is the latest log position the client
-  knows, so a slider can go from 0 to it.
+  knows, so a slider can go from 0 to it. The Y.Doc is the app's: `destroy()` it when it is
+  no longer shown.
 - **`compare(from, to?)`** is the difference between a version or log position and a later
   one, or the content as it is now: show the `content`'s fields through `renderer`, read only.
-  Both sides are copies, so it holds still while others type.
+  Both sides are copies, so it holds still while others type. Destroy both when done:
+  `renderer.destroy()` and `doc.destroy()`.
 - **`restore(id)`** brings a version back as a new change in this person's name. It takes
   `versions: 'restore'`.
 

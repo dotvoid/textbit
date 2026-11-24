@@ -240,8 +240,8 @@ export interface Headers {
     namespace: string
     id: string
     mode: 'open' | 'watch'
-    /** For watching: the fields, as dot paths */
-    paths?: string[]
+    /** For watching: the fields, as dot paths or as segments */
+    paths?: Array<string | string[]>
     /** The Y.js client id this client will write the document with */
     clientId?: number
     /** The incarnation of a copy the client kept, if any */

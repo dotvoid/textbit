@@ -176,9 +176,15 @@ export interface Client {
   on<K extends keyof ClientEvents>(event: K, fn: (arg: ClientEvents[K]) => void): () => void
   off<K extends keyof ClientEvents>(event: K, fn: (arg: ClientEvents[K]) => void): void
   open(namespace: string, id: string, options?: WaitOptions): Promise<DocumentHandle>
-  watch(namespace: string, id: string, paths: string[], options?: WaitOptions): Promise<WatchHandle>
+  /**
+   * Watches fields of a document, by dot path (`meta.slug`) or by segments
+   * where a list key holds a dot (`['images', '#a.jpg', 'caption']`). The
+   * value is keyed by the path, segments joined with dots.
+   */
+  watch(namespace: string, id: string, paths: Array<string | string[]>, options?: WaitOptions): Promise<WatchHandle>
   presence(namespace: string, listener: (entries: PresenceEntry[]) => void): () => void
-  rpc(name: string, args?: unknown, options?: WaitOptions): Promise<unknown>
+  /** Calls a function the host gave the server; `T` is what it answers, as the host says */
+  rpc<T = unknown>(name: string, args?: unknown, options?: WaitOptions): Promise<T>
   /**
    * A fresh token for this connection, for the same principal. A function
    * replaces the one the client asks; a string is used now, and a token
@@ -504,7 +510,7 @@ function docsOf(state: DocState): LayerDocs {
 
 interface WatchState extends Opening {
   kind: 'watch'
-  paths: string[]
+  paths: Array<string | string[]>
   value: Record<string, unknown>
   handles: Set<Watch>
   waiters: Waiter<void>[]
@@ -538,6 +544,7 @@ class QuorumClient implements Client {
   private refused = false
   private limits: Limits | undefined
   private attempts = 0
+  private stopWaking: () => void = () => undefined
   private reconnectTimer: ReturnType<typeof setTimeout> | undefined
   private pingTimer: ReturnType<typeof setInterval> | undefined
   private lastReceived = 0
@@ -559,7 +566,41 @@ class QuorumClient implements Client {
     })
     // Whoever awaits `ready` sees a refusal; nobody awaiting it is not an error
     this.ready.catch(() => undefined)
+    this.listenForWaking()
     this.connect()
+  }
+
+  // Back online, or the page shown again after the laptop slept: connect now
+  // rather than when the backoff says, and look at a connection that may have
+  // died meanwhile. Only where there is a window and a document to tell.
+  private listenForWaking(): void {
+    const win = globalThis as unknown as Partial<Pick<Window, 'addEventListener' | 'removeEventListener'>>
+    const doc = (globalThis as { document?: Document }).document
+    if (!win.addEventListener || !doc) {
+      return
+    }
+    const online = () => this.wake()
+    const visible = () => {
+      if (doc.visibilityState === 'visible') {
+        this.wake()
+      }
+    }
+    win.addEventListener('online', online)
+    doc.addEventListener('visibilitychange', visible)
+    this.stopWaking = () => {
+      win.removeEventListener?.('online', online)
+      doc.removeEventListener('visibilitychange', visible)
+    }
+  }
+
+  private wake(): void {
+    if (this.status === 'disconnected') {
+      clearTimeout(this.reconnectTimer)
+      this.attempts = 0
+      this.connect()
+    } else if (this.ws) {
+      this.keepAlive(this.ws)
+    }
   }
 
   on<K extends keyof ClientEvents>(event: K, fn: Fn<ClientEvents[K]>): () => void {
@@ -594,18 +635,18 @@ class QuorumClient implements Client {
     return this.bounded(opened, options, () => handle.release())
   }
 
-  watch(namespace: string, id: string, paths: string[], options: WaitOptions = {}): Promise<WatchHandle> {
+  watch(namespace: string, id: string, paths: Array<string | string[]>, options: WaitOptions = {}): Promise<WatchHandle> {
     if (this.status === 'closed') {
       return Promise.reject(new QuorumError('unavailable', 'y-quorum: the client is closed'))
     }
-    const key = `${keyOf(namespace, id)}\u0000${paths.join('\u0001')}`
+    const key = `${keyOf(namespace, id)}\u0000${JSON.stringify(paths)}`
     const existing = this.watches.get(key)
     const state: WatchState = existing ?? {
       kind: 'watch',
       key,
       namespace,
       id,
-      paths: [...paths],
+      paths: paths.map((path) => (typeof path === 'string' ? path : [...path])),
       ref: 0,
       phase: 'idle',
       counted: false,
@@ -649,11 +690,11 @@ class QuorumClient implements Client {
     }
   }
 
-  rpc(name: string, args?: unknown, options: WaitOptions = {}): Promise<unknown> {
+  rpc<T = unknown>(name: string, args?: unknown, options: WaitOptions = {}): Promise<T> {
     const call = this.nextCall++
     const answered = this.call(call, () => {
       this.send(encodeFrame(ToServer.RPC, { call, name, args }))
-    })
+    }) as Promise<T>
     // Given up: an answer that still comes is dropped. The server may have run it.
     return this.bounded(answered, options, () => this.calls.delete(call))
   }
@@ -852,7 +893,14 @@ class QuorumClient implements Client {
     }
     this.setStatus('connecting')
     const Socket = this.options.WebSocket ?? globalThis.WebSocket
-    const ws = new Socket(this.options.url)
+    let ws: WebSocket
+    try {
+      ws = new Socket(this.options.url)
+    } catch {
+      // A socket that could not even be made, offline say: tried again as a lost one is
+      this.disconnected(1006)
+      return
+    }
     ws.binaryType = 'arraybuffer'
     this.ws = ws
     ws.onopen = () => {
@@ -970,6 +1018,7 @@ class QuorumClient implements Client {
   /** Closes the client for good: no reconnecting */
   private shutdown(refusal: Refusal): void {
     this.setStatus('closed')
+    this.stopWaking()
     clearTimeout(this.reconnectTimer)
     clearInterval(this.pingTimer)
     this.settleReady?.reject(new QuorumError(refusal.code, refusal.reason))
@@ -1063,7 +1112,14 @@ class QuorumClient implements Client {
       this.calls.delete(frame.header.call)
     } else if (isFrame(frame, ToClient.PRESENCE)) {
       for (const listener of [...this.presences.get(frame.header.namespace) ?? []]) {
-        listener(frame.header.entries)
+        try {
+          listener(frame.header.entries)
+        } catch (error) {
+          // An app's listener failing must not keep the others from hearing
+          queueMicrotask(() => {
+            throw error
+          })
+        }
       }
     } else if (isFrame(frame, ToClient.PONG)) {
       // Receiving it is all that counts
@@ -1243,8 +1299,14 @@ class QuorumClient implements Client {
       if (this.isOpen(state)) {
         this.sendUpdate(state, layer, update, claim)
       } else {
-        // Sent with the rest of what the server lacks once the document is open
-        state.local.push({ layer, update, claim })
+        // Sent with the rest of what the server lacks once the document is open:
+        // offline typing is one update per layer and claim, not one per key
+        const last = state.local.at(-1)
+        if (last && last.seq === undefined && last.layer === layer && last.claim === claim) {
+          last.update = Y.mergeUpdates([last.update, update])
+        } else {
+          state.local.push({ layer, update, claim })
+        }
         this.lookAgain(state)
       }
     }
@@ -1867,10 +1929,16 @@ class Handle extends Listeners<DocumentEvents> implements DocumentHandle {
   }
 
   restore(id: string): Promise<number> {
+    if (this.released) {
+      return Promise.reject(new QuorumError('gone', 'y-quorum: the handle was released'))
+    }
     return this.client.restore(this.state, id)
   }
 
   review(run?: string): Promise<Unreviewed[]> {
+    if (this.released) {
+      return Promise.reject(new QuorumError('gone', 'y-quorum: the handle was released'))
+    }
     return this.client.review(this.state, run)
   }
 
@@ -1941,6 +2009,9 @@ class Handle extends Listeners<DocumentEvents> implements DocumentHandle {
   }
 
   save(label?: string): Promise<number> {
+    if (this.released) {
+      return Promise.reject(new QuorumError('gone', 'y-quorum: the handle was released'))
+    }
     return this.client.save(this.state, label)
   }
 

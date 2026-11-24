@@ -89,6 +89,64 @@ describe('the client', () => {
     expect(typeof client.on('status', () => undefined)).toBe('function')
   })
 
+  it('goes on connecting when a socket cannot even be made', async () => {
+    let tries = 0
+    const Flaky = function (this: unknown, url: string) {
+      tries++
+      if (tries === 1) {
+        throw new Error('offline')
+      }
+      return new WebSocket(url)
+    } as unknown as typeof WebSocket
+    const client = createClient({ url: server.url, token: async () => 'good', WebSocket: Flaky })
+    clients.push(client)
+    await client.ready
+    expect(tries).toBe(2)
+  })
+
+  it('connects at once when the browser is back online or the page shown again', async () => {
+    const target = new EventTarget()
+    const page = Object.assign(new EventTarget(), { visibilityState: 'visible' })
+    const g = globalThis as unknown as Record<string, unknown>
+    g.addEventListener = target.addEventListener.bind(target)
+    g.removeEventListener = target.removeEventListener.bind(target)
+    g.document = page
+    try {
+      const client = connect()
+      await client.ready
+      // The server goes, and the client waits before trying again
+      await server.close()
+      await waitFor(() => client.status === 'disconnected')
+      target.dispatchEvent(new Event('online'))
+      expect(client.status).toBe('connecting')
+    } finally {
+      delete g.addEventListener
+      delete g.removeEventListener
+      delete g.document
+    }
+  })
+
+  it('keeps offline typing as one update per layer, not one per keystroke', async () => {
+    const client = connect()
+    const handle = await client.open('plans', 'one')
+    await server.close()
+    await waitFor(() => client.status === 'disconnected')
+    for (const letter of 'harbour') {
+      handle.content.setAttr('note', letter)
+    }
+    const docs = (client as unknown as { docs: Map<string, { local: unknown[] }> }).docs
+    expect([...docs.values()][0].local).toHaveLength(1)
+    expect(handle.hasUnsavedChanges).toBe(true)
+  })
+
+  it('makes no version through a released handle', async () => {
+    const client = connect()
+    const handle = await client.open('plans', 'one')
+    handle.release()
+    await expect(handle.save('Late')).rejects.toMatchObject({ code: 'gone' })
+    await expect(handle.restore('v')).rejects.toMatchObject({ code: 'gone' })
+  })
+
   it('opens a document with what the server has', async () => {
     const client = connect()
     const handle = await client.open('plans', 'one')
