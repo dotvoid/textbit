@@ -57,6 +57,33 @@ describe('a run of agent edits', () => {
     expect(strings(person)).toEqual(['One by a person', 'Two'])
   })
 
+  test('keeps only the latest runs undoable, so a long-lived agent holds no more', () => {
+    const doc = seeded()
+    const editor = sharedEditor(doc)
+    const agent = createDocumentAgent(editor, { plugins: PLUGINS })
+    const listeners = () => (doc as unknown as { _observers: Map<string, Set<unknown>> })
+      ._observers.get('afterTransaction')?.size ?? 0
+    const runs = []
+    for (let n = 0; n < 30; n++) {
+      const run = agent.startRun()
+      agent.edit({ operations: [{ op: 'replaceText', id: '11111111', find: n ? String(n - 1) : 'One', replace: String(n) }] })
+      run.finish()
+      runs.push(run)
+    }
+    const kept = listeners()
+    const more = agent.startRun()
+    more.finish()
+    expect(listeners()).toBe(kept)
+    expect(runs[0].undo()).toMatchObject({ ok: false })
+    expect(runs[29].undo()).toEqual({ ok: true })
+    expect(strings(editor)).toEqual(['28', 'Two'])
+
+    // Let go by the host: nothing left to undo it with
+    const last = agent.startRun()
+    last.release()
+    expect(listeners()).toBe(kept - 1)
+  })
+
   test('undoes only its own run, not one that came after it', () => {
     const editor = sharedEditor(seeded())
     const agent = createDocumentAgent(editor, { plugins: PLUGINS })
