@@ -188,7 +188,7 @@ export class DocumentOwner {
   private readonly layers: Map<Layer, Y.Doc>
   /** Copies the next write of each layer is tried on first */
   private shadows = new Map<Layer, Y.Doc>()
-  /** The client id each actor writes under from this process, by principal id */
+  /** The client id each actor writes under from this process, by its key, `kind:id` */
   private transactClients = new Map<string, number>()
   /** What people's writes left to repair, and when it is next repaired */
   private repairs = new Repairs()
@@ -398,8 +398,8 @@ export class DocumentOwner {
         const caps = opening.capabilities
         const writes = caps.write || (caps.comments ?? 'none') !== 'none' || (caps.suggestions ?? 'none') !== 'none'
         const own = writes
-          ? await this.storage.claimClient(this.namespace, this.id, header.clientId, opening.peer.principal.id)
-          : await this.holderOf(header.clientId, opening.peer.principal.id) !== 'other'
+          ? await this.storage.claimClient(this.namespace, this.id, header.clientId, actorKey(opening.peer.principal))
+          : await this.holderOf(header.clientId, actorKey(opening.peer.principal)) !== 'other'
         if (!own) {
           this.sendTo(opening, ToClient.CLOSED, { ref: opening.ref, code: 'client-id-taken', reason: 'That client id writes for someone else; pick another' })
           return
@@ -484,7 +484,7 @@ export class DocumentOwner {
       ? { code: 'not-allowed', reason: 'Agents may not act for this principal' }
       : header.layer !== 'content' && !this.extraLayers.includes(header.layer)
         ? { code: 'invalid', reason: `This document has no layer ${String(header.layer)}` }
-        : await this.judge(opening.peer.principal.id, actor, opening.roles, header.layer, update, opening)
+        : await this.judge(actorKey(opening.peer.principal), actor, opening.roles, header.layer, update, opening)
     if (judgement === 'pending') {
       return 'pending'
     }
@@ -500,7 +500,7 @@ export class DocumentOwner {
     try {
       // Taken: now its new client ids are its writer's
       for (const client of judgement.claims ?? []) {
-        if (!(await this.storage.claimClient(this.namespace, this.id, client, opening.peer.principal.id))) {
+        if (!(await this.storage.claimClient(this.namespace, this.id, client, actorKey(opening.peer.principal)))) {
           this.shadows.set(judgement.layer, this.copy(judgement.layer))
           this.sendTo(opening, ToClient.REJECTED, { ref: opening.ref, seq: header.seq, code: 'not-allowed', reason: 'The update writes under a client id held by someone else' }, update)
           return 'refused'
@@ -599,7 +599,7 @@ export class DocumentOwner {
       const before = Y.encodeStateVector(copy)
       copy.transact(() => change(copy.get(CONTENT)))
       const update = Y.encodeStateAsUpdate(copy, before)
-      const judgement = await this.judge(actor.principal.id, actor, roles, 'content', update)
+      const judgement = await this.judge(actorKey(actor.principal), actor, roles, 'content', update)
       if (judgement === 'pending') {
         return { ok: false, code: 'invalid', reason: 'The change depends on what is not here' }
       }
@@ -629,16 +629,16 @@ export class DocumentOwner {
    * they do not fill the claims. False when the id is someone else's.
    */
   private async writeAs(actor: Actor, copy: Y.Doc): Promise<boolean> {
-    const held = this.transactClients.get(actor.principal.id)
+    const held = this.transactClients.get(actorKey(actor.principal))
     if (held !== undefined) {
       copy.clientID = held
       return true
     }
     const { namespace, id } = this
-    if (!(await this.storage.claimClient(namespace, id, copy.clientID, actor.principal.id))) {
+    if (!(await this.storage.claimClient(namespace, id, copy.clientID, actorKey(actor.principal)))) {
       return false
     }
-    this.transactClients.set(actor.principal.id, copy.clientID)
+    this.transactClients.set(actorKey(actor.principal), copy.clientID)
     return true
   }
 
@@ -1778,10 +1778,10 @@ export class DocumentOwner {
       const update = Y.encodeStateAsUpdate(now, before)
 
       const actor: Actor = { principal: opening.peer.principal }
-      if (!(await this.storage.claimClient(this.namespace, this.id, now.clientID, actor.principal.id))) {
+      if (!(await this.storage.claimClient(this.namespace, this.id, now.clientID, actorKey(actor.principal)))) {
         return fail('conflict', 'Could not write the restore')
       }
-      const judgement = await this.judge(actor.principal.id, actor, opening.roles, 'content', update)
+      const judgement = await this.judge(actorKey(actor.principal), actor, opening.roles, 'content', update)
       if (judgement === 'pending' || 'code' in judgement) {
         return fail(judgement === 'pending' ? 'conflict' : judgement.code, judgement === 'pending' ? 'Could not write the restore' : judgement.reason)
       }
