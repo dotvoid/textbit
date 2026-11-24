@@ -34,15 +34,29 @@ export interface Authenticated {
 }
 
 /** What the server asks a policy */
+/**
+ * A document's content, read only: what a policy decides by. Nothing it does
+ * changes the document.
+ */
+export interface ContentView {
+  /**
+   * What is at a dot path, as JSON: a plain value as it is, an object as an
+   * object, a list as an array of its items in order, a text field as
+   * textbit's value. `undefined` where nothing is. List items by key, as in
+   * paths: `tasks.#check.done`.
+   */
+  get(path: string): unknown
+}
+
 export interface PolicyContext {
   actor: Actor
   /** The principal's roles on this document, from `authorize` */
   roles: string[]
   layer: string
-  /** The document's content as it is now */
-  content: Y.Node
+  /** The document's content as it is now, to read */
+  content: ContentView
   /** For a write: the content as it would be after it */
-  next?: Y.Node
+  next?: ContentView
   /** For a write: the paths it changes. Absent when asking what a connection may do in general. */
   paths?: Path[]
 }

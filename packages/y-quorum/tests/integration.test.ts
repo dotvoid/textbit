@@ -28,7 +28,7 @@ const article: ServerType = {
     records: { 'status.changed': {} }
   }),
   policy: ({ roles, content }) => {
-    const write = content.getAttr('status') !== 'published' && roles.includes('editor')
+    const write = content.get('status') !== 'published' && roles.includes('editor')
     return { read: roles.length > 0, write, records: write ? ['status.changed'] : [] }
   }
 }

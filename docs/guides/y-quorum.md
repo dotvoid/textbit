@@ -246,9 +246,9 @@ export const planType: ServerType = {
   policy: ({ actor, roles, content, next, paths }) => {
     const editor = roles.includes('editor') || roles.includes('owner')
     // Judged on the content before the write: the write that publishes is allowed
-    const published = content.getAttr('status') === 'published'
+    const published = content.get('status') === 'published'
     // Only an owner publishes
-    const publishing = !published && next?.getAttr('status') === 'published'
+    const publishing = !published && next?.get('status') === 'published'
     // Agents change the tasks, nothing else
     const agent = actor.principal.kind === 'agent'
     const tasksOnly = (paths ?? []).every((path) => path[0] === 'tasks')
@@ -271,8 +271,10 @@ server share; the policy is the server's alone.
   a connection may do in general, `actor` is the connection's principal alone.
 - **`roles`** are the principal's, from `authorize`. For an agent working for a person, the
   person's.
-- **`content`** is the document as it is: the root `Y.Node`, plain values read with
-  `getAttr`.
+- **`content`** is the document as it is, to read: `content.get('status')` gives the value at a
+  dot path as JSON, such as `'meta.slug'` or `'tasks.#check.done'`, a list as an array and a
+  text field as textbit's value. It has nothing to change the document with: a policy only
+  decides.
 - **`next`**, for a write, is the content as it would be after it. A rule such as "published
   documents are read-only" must judge `content`, or it would refuse the very write that
   publishes; a rule about the result, such as who may publish, judges `next`.

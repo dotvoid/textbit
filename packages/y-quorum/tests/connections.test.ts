@@ -25,7 +25,7 @@ const memo: ServerType = {
   policy: ({ roles, content, actor }) => {
     const editor = roles.includes('editor')
     return {
-      read: roles.length > 0 && (editor || content.getAttr('status') !== 'embargo'),
+      read: roles.length > 0 && (editor || content.get('status') !== 'embargo'),
       write: editor,
       records: actor.principal.kind === 'person' ? ['memo.checked'] : []
     }

@@ -8,7 +8,9 @@ import type { AddressInfo } from 'node:net'
 import { ToClient, ToServer, type Principal } from '@dotvoid/y-quorum-client/protocol'
 import { defineType, date, list, object, oneOf, string, text, id, toJSON, resolvePath } from '@dotvoid/y-quorum-client/model'
 import { fieldToValue } from '@dotvoid/textbit/headless'
-import { createServer, host, memory, type QuorumServer, type ServerType, type Storage } from '../lib'
+import {
+  createServer, host, memory, type ContentView, type QuorumServer, type ServerType, type Storage
+} from '../lib'
 import { sqlite } from '../lib/sqlite'
 import { RawClient } from './_raw'
 
@@ -27,13 +29,17 @@ const plan: ServerType = {
   }),
   // Published documents are read-only for everyone; a meta-editor may change only the meta fields
   policy: ({ roles, content, paths }) => {
-    const published = content.getAttr('status') === 'published'
+    seenByPolicy.push(content)
+    const published = content.get('status') === 'published'
     const editor = roles.includes('editor')
     const metaEditor = roles.includes('meta-editor')
     const write = !published && (editor || (metaEditor && (paths ?? [['meta']]).every((path) => path[0] === 'meta')))
     return { read: roles.length > 0, write, records: editor ? ['status.changed'] : [] }
   }
 }
+
+// What the policy was given, to look at
+const seenByPolicy: ContentView[] = []
 
 const people: Record<string, Principal> = {
   alice: { kind: 'person', id: 'alice', name: 'Alice' },
@@ -110,6 +116,20 @@ describe('the handshake', () => {
     const alice = await enter('alice')
     const { frame } = await alice.open(1, 'sports', 'plan-1')
     expect(frame.type).toBe(ToClient.CLOSED)
+  })
+})
+
+describe('the policy', () => {
+  it('reads the content as JSON, by path, and has nothing to change it with', async () => {
+    await start()
+    const alice = await enter('alice')
+    await alice.open(1, 'news', 'plan-1')
+    const content = seenByPolicy.at(-1)!
+    expect(content.get('meta.slug')).toBe('harbour')
+    expect(content.get('assignments.#text.status')).toBe('todo')
+    expect(content.get('title')).toMatchObject([{ children: [{ text: 'Harbour feature' }] }])
+    expect(content.get('nothing.here')).toBeUndefined()
+    expect(Object.keys(content)).toEqual(['get'])
   })
 })
 

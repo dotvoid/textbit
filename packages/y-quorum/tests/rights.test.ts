@@ -29,7 +29,7 @@ const memo: ServerType = {
   policy: (context) => {
     asked.push(context)
     const { roles, content, actor } = context
-    const write = content.getAttr('status') !== 'published' && roles.includes('editor')
+    const write = content.get('status') !== 'published' && roles.includes('editor')
     const checker = actor.principal.kind === 'agent' && actor.onBehalfOf?.id === 'alice'
     return { read: roles.length > 0, write, records: checker ? ['memo.checked'] : [] }
   }
