@@ -194,7 +194,8 @@ const shared = bindField(wrapped, field)
 ## Undo
 
 Each person's undo takes back their own changes, not other people's, nor what an agent did in
-their editor. Accepting or rejecting a suggestion is not in it: see
+their editor. It puts the selection back where it was before the change, wherever others'
+typing has moved that text since; redo puts it where it was when they undid. Accepting or rejecting a suggestion is not in it: see
 [Suggestions](./suggestions.md#accepting-and-rejecting).
 
 ## Agents and suggestions
