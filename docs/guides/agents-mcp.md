@@ -205,7 +205,11 @@ app.all('/mcp', (request) => mcp.fetch(request))
   `document_types`, `document_edit` and `document_suggest` (a text field, named by `field`),
   `suggestions_list`, `comments_list`, `comment_create` (by quoting the text) and
   `comment_reply`. Documents are named `namespace/id`.
-- **Connections** are kept per caller and closed after a minute unused (`idle`).
+- **A write answers once the server has stored it.** A change the server refuses comes back as
+  an error, `refused: Not stored: ...`, and the next call works on the document as the server
+  has it. One not confirmed within ten seconds comes back as `unavailable`.
+- **Connections** are kept per caller and closed after a minute unused (`idle`). A connection
+  takes the token the caller came with last, also when it connects again.
 
 ## Your own tool-calling loop
 

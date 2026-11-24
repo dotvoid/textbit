@@ -12,7 +12,7 @@ import { Element, Node, type Editor } from 'slate'
 import { createTextbitEditor, sharedOf, suggestedChanges, type TBPluginDefinition } from '@dotvoid/textbit/headless'
 import { createAgentPresence, createAgentTools, createDocumentAgent, type AgentPresence, type AgentTool, type DocumentAgent } from '@dotvoid/textbit-agent'
 import { createClient, type Client, type DocumentHandle } from '@dotvoid/y-quorum-client'
-import { resolvePath, toJSON, type Field, type ObjectField, type TypeDefinition } from '@dotvoid/y-quorum-client/model'
+import { resolvePath, toJSON, valueFits, type Field, type ObjectField, type TypeDefinition } from '@dotvoid/y-quorum-client/model'
 import type { ActorClaim } from '@dotvoid/y-quorum-client/protocol'
 
 /** What an agent may do in a document, beyond what the person may: the host's say */
@@ -86,7 +86,12 @@ interface Session {
   client: Client
   documents: Map<string, Promise<OpenDocument>>
   timer?: ReturnType<typeof setTimeout>
+  /** The person's token the connection last had */
+  token: string
 }
+
+/** How long a write waits for the server to store it before the tool answers anyway */
+const STORE_WAIT = 10_000
 
 export function createMcpModule(options: McpModuleOptions): McpModule {
   const types = new Map(options.types.map((type) => [type.name, type]))
@@ -99,11 +104,19 @@ export function createMcpModule(options: McpModuleOptions): McpModule {
   function sessionOf(caller: McpCaller): Session {
     let session = sessions.get(caller.key)
     if (!session) {
+      // Asked at every connection: the token the caller came with last
+      const key = caller.key
+      const token = () => callers.get(key)?.token ?? caller.token
       session = {
-        client: createClient({ url: options.url, token: caller.token, ...(options.WebSocket ? { WebSocket: options.WebSocket } : {}) }),
-        documents: new Map()
+        client: createClient({ url: options.url, token, ...(options.WebSocket ? { WebSocket: options.WebSocket } : {}) }),
+        documents: new Map(),
+        token: caller.token
       }
       sessions.set(caller.key, session)
+    } else if (session.token !== caller.token) {
+      // A renewed token, given to the connection as it is
+      session.token = caller.token
+      session.client.setToken(caller.token)
     }
     clearTimeout(session.timer)
     const kept = session
@@ -120,10 +133,51 @@ export function createMcpModule(options: McpModuleOptions): McpModule {
     for (const opening of session.documents.values()) {
       void opening.then((document) => {
         document.presence.clear()
-        document.handle.release()
+        letGo(document)
       }, () => undefined)
     }
-    session.client.close()
+    void session.client.close()
+  }
+
+  // A document's editors and handle, released
+  function letGo(document: OpenDocument) {
+    for (const field of document.fields.values()) {
+      sharedOf(field.editor)?.release()
+      if (field.fork) {
+        sharedOf(field.fork)?.release()
+      }
+    }
+    document.fields.clear()
+    document.handle.release()
+  }
+
+  // A write answers once the server has stored it, or says why it did not
+  async function stored(caller: McpCaller, doc: string): Promise<void> {
+    const opening = sessions.get(caller.key)?.documents.get(doc)
+    if (!opening) {
+      return
+    }
+    const { handle } = await opening
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const late = new Promise<'late'>((resolve) => {
+      timer = setTimeout(() => resolve('late'), STORE_WAIT)
+      timer.unref?.()
+    })
+    try {
+      const outcome = await Promise.race([handle.flush(), late])
+      if (outcome === 'late') {
+        throw new ToolError('unavailable', 'Sent, but the server has not said it stored it yet; read again before going on')
+      }
+    } catch (error) {
+      if (error instanceof ToolError) {
+        throw error
+      }
+      // Refused, or the document closed: the change is not in the document
+      const reason = error instanceof Error ? error.message : String(error)
+      throw new ToolError('refused', `Not stored: ${reason}. Read again before going on.`)
+    } finally {
+      clearTimeout(timer)
+    }
   }
 
   async function documentOf(caller: McpCaller, doc: string): Promise<OpenDocument> {
@@ -148,9 +202,19 @@ export function createMcpModule(options: McpModuleOptions): McpModule {
     const claim: ActorClaim = { agent: caller.agent.id, name: caller.agent.name, ...(caller.agent.model ? { model: caller.agent.model } : {}) }
     const presence = createAgentPresence(handle.awareness, { name: caller.agent.name })
     presence.set('idle')
-    // A document rebuilt after a refusal is another: work on the new one
-    handle.on('rebuilt', () => session.documents.delete(doc))
-    return { handle, origin: handle.claimOrigin(claim), claim, presence, fields: new Map() }
+    const document: OpenDocument = { handle, origin: handle.claimOrigin(claim), claim, presence, fields: new Map() }
+    // A content or fork rebuilt after a refusal is another Y.Doc: its editors
+    // and this handle are let go, and the next call opens it afresh
+    const rebuilt = ({ layer }: { layer: string }) => {
+      if (layer === 'comments' || session.documents.get(doc) === undefined) {
+        return
+      }
+      handle.off('rebuilt', rebuilt)
+      session.documents.delete(doc)
+      letGo(document)
+    }
+    handle.on('rebuilt', rebuilt)
+    return document
   }
 
   // ---- What the agent may do there ----------------------------------------
@@ -309,8 +373,9 @@ export function createMcpModule(options: McpModuleOptions): McpModule {
         if (!parent || !(parent.value instanceof Y.Node) || !field || field.kind === 'text' || field.kind === 'object' || field.kind === 'list') {
           throw new ToolError('invalid', `No plain field ${input.path}`)
         }
-        if (field.kind === 'oneOf' && !field.values?.includes(String(input.value))) {
-          throw new ToolError('invalid', `${input.path} is one of ${field.values?.join(', ')}`)
+        if (!valueFits(field, input.value)) {
+          const hint = field.kind === 'oneOf' ? `one of ${field.values?.join(', ')}` : `a ${field.kind}`
+          throw new ToolError('invalid', `${input.path} is ${hint}`)
         }
         const node = parent.value
         document.handle.doc.transact(() => node.setAttr(key, input.value), document.origin)
@@ -451,7 +516,11 @@ export function createMcpModule(options: McpModuleOptions): McpModule {
           return { isError: true, content: [{ type: 'text', text: 'Not signed in' }] }
         }
         try {
-          const text = await tool.handler(caller, isRecord(input) ? input : {})
+          const args = isRecord(input) ? input : {}
+          const text = await tool.handler(caller, args)
+          if (!tool.readOnly && typeof args.doc === 'string') {
+            await stored(caller, args.doc)
+          }
           return { content: [{ type: 'text', text }] }
         } catch (error) {
           const message = error instanceof ToolError ? `${error.code}: ${error.message}` : String(error)

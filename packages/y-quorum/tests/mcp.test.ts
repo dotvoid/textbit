@@ -33,12 +33,18 @@ let http: HttpServer
 let mcpUrl: string
 const clients: Client[] = []
 
-async function start() {
+// Tokens the server takes, by person: the plain name, unless a test says otherwise
+let tokens: Map<string, string> | undefined
+
+async function start(types: ServerType[] = [article, note]) {
   storage = memory()
   server = createServer({
-    types: [article, note],
+    types,
     storage,
-    authenticate: (token) => (people[token] ? { principal: people[token], namespaces: ['news'] } : null),
+    authenticate: (token) => {
+      const person = tokens ? tokens.get(token) : token
+      return person && people[person] ? { principal: people[person], namespaces: ['news'] } : null
+    },
     authorize: ({ principal }) => roles[principal.id] ?? null
   })
   const quorum = await server.listen(0)
@@ -53,8 +59,8 @@ async function start() {
     plugins: { default: [] },
     // "Bearer <person>:<agent>": the host decides who calls; here, plainly
     identify: (request) => {
-      const [person, agent] = (request.headers.get('authorization') ?? '').replace(/^Bearer /, '').split(':')
-      return people[person] && agent ? { key: `${person}:${agent}`, token: person, agent: { id: agent, name: 'Copy editor', model: 'test-model' } } : null
+      const [person, agent, token = person] = (request.headers.get('authorization') ?? '').replace(/^Bearer /, '').split(':')
+      return people[person] && agent ? { key: `${person}:${agent}`, token, agent: { id: agent, name: 'Copy editor', model: 'test-model' } } : null
     },
     documents: async () => ({ documents: [{ namespace: 'news', id: 'a-1', type: 'example/article', title: 'Harbour' }] }),
     // Agents only suggest in a document that is ready
@@ -96,6 +102,7 @@ async function call(client: Client, name: string, args: Record<string, unknown>)
 }
 
 afterEach(async () => {
+  tokens = undefined
   for (const client of clients.splice(0)) {
     await client.close()
   }
@@ -182,3 +189,49 @@ describe('agents over MCP', () => {
     expect(made.text).toContain('no comments')
   })
 })
+
+describe('what the server makes of it', () => {
+  it('a write answers once the server stored it, and says so when it refused it', async () => {
+    // Agents may change the text, never the status: the server says so, not the module
+    const guarded: ServerType = {
+      ...article,
+      policy: ({ roles: held, actor, paths }) => ({
+        read: true,
+        write: held.includes('editor') &&
+          !(actor.principal.kind === 'agent' && (paths ?? []).some((path) => path[0] === 'status'))
+      })
+    }
+    await start([guarded, note])
+    const alice = await connect('alice:copy')
+    const refused = await call(alice, 'document_set_field', { doc: 'news/a-1', path: 'status', value: 'ready' })
+    expect(refused).toMatchObject({ error: true, text: expect.stringMatching(/^refused: Not stored/) })
+    expect((await server.read('news', 'a-1'))?.json.status).toBe('draft')
+
+    const read = await call(alice, 'document_read', { doc: 'news/a-1', field: 'title' })
+    const revision = /revision: (\S+)/.exec(read.text)?.[1]
+    const block = /\[#(\S+)/.exec(read.text)?.[1]
+    const edited = await call(alice, 'document_edit', {
+      doc: 'news/a-1', field: 'title', revision,
+      operations: [{ op: 'replaceText', id: block, find: 'Harbour', replace: 'The harbour' }]
+    })
+    expect(edited).toMatchObject({ error: false })
+    // Answered once stored: the server has it already
+    const title = (await server.read('news', 'a-1'))?.json.title as Array<{ children: Array<{ text: string }> }>
+    expect(title[0].children[0].text).toBe('The harbour')
+  })
+
+  it('connects again with the token the caller came with last', async () => {
+    tokens = new Map([['first', 'alice']])
+    await start()
+    const before = await connect('alice:copy:first')
+    expect((await call(before, 'document_fields', { doc: 'news/a-1' })).error).toBe(false)
+    // The first token is withdrawn and the connection ended; the caller comes back with a new one
+    tokens = new Map([['second', 'alice']])
+    server.disconnect('person:alice')
+    const after = await connect('alice:copy:second')
+    expect((await call(after, 'document_set_field', { doc: 'news/a-1', path: 'status', value: 'ready' })).error)
+      .toBe(false)
+    expect((await server.read('news', 'a-1'))?.json.status).toBe('ready')
+  })
+})
+
