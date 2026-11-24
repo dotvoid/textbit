@@ -738,6 +738,7 @@ class QuorumClient implements Client {
         this.closeOpening(state)
       }
     }, this.grace)
+    unref(state.graceTimer)
   }
 
   sendUpdate(state: DocState, layer: Layer, update: Uint8Array, claim?: ActorClaim): void {
@@ -869,6 +870,7 @@ class QuorumClient implements Client {
     this.lastReceived = Date.now()
     clearInterval(this.pingTimer)
     this.pingTimer = setInterval(() => this.keepAlive(ws), PING_INTERVAL)
+    unref(this.pingTimer)
   }
 
   private keepAlive(ws: WebSocket): void {
@@ -919,6 +921,7 @@ class QuorumClient implements Client {
       this.setStatus('unauthenticated')
       const delay = Math.min(REFUSED_CAP, REFUSED_START * 2 ** this.attempts++)
       this.reconnectTimer = setTimeout(() => this.connect(), delay / 2 + Math.random() * delay / 2)
+      this.holdForUnsaved(this.reconnectTimer)
       return
     }
     if (code >= 4400 && code <= 4499) {
@@ -929,6 +932,15 @@ class QuorumClient implements Client {
     this.setStatus('disconnected')
     const delay = Math.min(BACKOFF_CAP, BACKOFF_START * 2 ** this.attempts++)
     this.reconnectTimer = setTimeout(() => this.connect(), delay / 2 + Math.random() * delay / 2)
+    this.holdForUnsaved(this.reconnectTimer)
+  }
+
+  // Coming back keeps a process running only while something waits to be
+  // stored: a worker that is done may exit, one with changes on their way not
+  private holdForUnsaved(timer: ReturnType<typeof setTimeout>): void {
+    if (!this.hasUnsavedChanges) {
+      unref(timer)
+    }
   }
 
   /** Closes the client for good: no reconnecting */
@@ -1458,6 +1470,8 @@ class QuorumClient implements Client {
     }
     state.unsaved = now
     if (now) {
+      // Coming back now holds the process: there is something to store
+      (this.reconnectTimer as { ref?: () => void } | undefined)?.ref?.()
       emitAll(state.handles, 'unsaved', {})
     } else if (log !== undefined) {
       this.allSaved(state, log === 'stored' ? undefined : log)
@@ -1968,7 +1982,15 @@ function newFork(): Y.Doc {
 // cursor say: a document open only to be listed sends no presence
 function noPresence(awareness: Awareness): Awareness {
   awareness.setLocalState(null)
+  // Its check for outdated states runs every few seconds for as long as it
+  // lives: under Node it alone would keep a finished worker running
+  unref((awareness as unknown as { _checkInterval?: ReturnType<typeof setInterval> })._checkInterval)
   return awareness
+}
+
+// Under Node, a timer that does not keep the process running; in a browser, nothing
+function unref(timer: ReturnType<typeof setTimeout> | undefined): void {
+  (timer as { unref?: () => void } | undefined)?.unref?.()
 }
 
 // Local updates by layer, in order
