@@ -86,8 +86,21 @@ export interface Refusal {
 
 /** Changes the server refused, or would no longer accept, handed to the app */
 export interface Rejection extends Refusal {
-  /** The refused update and every unacknowledged update after it, in order */
+  /** The layer refused; absent for a record */
+  layer?: Layer
+  /** The refused update and every unacknowledged update of its layer after it, in order */
   updates: Uint8Array[]
+  /**
+   * Changes of other layers thrown away with it, never stored: the
+   * suggestions when the content is rebuilt, every layer when the document
+   * was replaced on the server
+   */
+  dropped?: Partial<Record<Layer, Uint8Array[]>>
+  /**
+   * Each rebuilt layer as it was, refused changes and all: a copy that
+   * nothing changes, to read what was refused from
+   */
+  previous?: Partial<Record<Layer, Y.Doc>>
   /** When what was refused is a record rather than a change */
   record?: { kind: string, data: unknown }
 }
@@ -110,7 +123,12 @@ export interface DocumentEvents {
    * comments, `handle.comments` follows by itself. The awareness is replaced
    * only with the content.
    */
-  rebuilt: { doc: Y.Doc, layer: Layer }
+  rebuilt: {
+    doc: Y.Doc
+    layer: Layer
+    /** What was written into the old Y.Doc while it was rebuilt: never sent */
+    typed: Uint8Array[]
+  }
   /**
    * Every local change and record is stored; `log` is the position of the
    * last one, when known
@@ -257,6 +275,11 @@ export interface DocumentHandle {
   suggestRevert(which: ChangesOf): boolean
   /** Whether there are changes or records the server has not stored yet */
   readonly hasUnsavedChanges: boolean
+  /**
+   * Between `rejected` and `rebuilt`: `doc` is still the old Y.Doc, shown as it
+   * was, and what is written into it is not sent. An editor may go read-only.
+   */
+  readonly rebuilding: boolean
   /**
    * Resolves once everything this client changed or recorded so far is
    * stored, with the log position, when known; at once when nothing waits.
@@ -418,6 +441,10 @@ interface DocState extends Opening {
   changed: boolean
   /** Layers rebuilt and not yet open again, to announce once they are */
   rebuilt: Layer[]
+  /** The new Y.Docs of layers being rebuilt, until the server's state is in them */
+  aside?: Aside
+  /** What was written into rebuilt layers' old Y.Docs, to hand over with `rebuilt` */
+  typed: Partial<Record<Layer, Uint8Array[]>>
   closeWhenSaved: boolean
   /** Whether changes or records were waiting to be stored when last looked */
   unsaved: boolean
@@ -427,6 +454,29 @@ interface DocState extends Opening {
   claims: WeakMap<object, ActorClaim>
   handles: Set<Handle>
   waiters: Waiter<void>[]
+}
+
+interface Aside {
+  doc?: Y.Doc
+  commentsDoc?: Y.Doc
+  suggestionsDoc?: Y.Doc
+  /** Stops collecting what is written into the old Y.Docs */
+  stop: () => void
+}
+
+interface LayerDocs {
+  doc: Y.Doc
+  commentsDoc: Y.Doc
+  suggestionsDoc: Y.Doc
+}
+
+// The Y.Docs a document is sent from and opened with: those being rebuilt aside, when they are
+function docsOf(state: DocState): LayerDocs {
+  return {
+    doc: state.aside?.doc ?? state.doc,
+    commentsDoc: state.aside?.commentsDoc ?? state.commentsDoc,
+    suggestionsDoc: state.aside?.suggestionsDoc ?? state.suggestionsDoc
+  }
 }
 
 interface WatchState extends Opening {
@@ -896,7 +946,8 @@ class QuorumClient implements Client {
       // What was never stored goes back to the app, but never to another
       // person's: with the principal changed it is only let go
       if (state.kind === 'doc' && state.local.length && refusal.code !== 'principal-changed') {
-        emitAll(state.handles, 'rejected', { ...refusal, updates: state.local.map(({ update }) => update) })
+        const { content = [], ...dropped } = byLayer(state.local)
+        emitAll(state.handles, 'rejected', { ...refusal, layer: 'content', updates: content, dropped })
       }
       this.drop(state, refusal)
     }
@@ -1109,6 +1160,7 @@ class QuorumClient implements Client {
       pendingRecords: [],
       changed: false,
       rebuilt: [],
+      typed: {},
       closeWhenSaved: false,
       unsaved: false,
       flushes: [],
@@ -1121,8 +1173,9 @@ class QuorumClient implements Client {
   }
 
   /** Sends a document's local changes and presence from now on */
-  private listen(state: DocState): void {
-    const { doc, commentsDoc, suggestionsDoc, awareness } = state
+  private listen(state: DocState, docs: LayerDocs = docsOf(state)): void {
+    const { doc, commentsDoc, suggestionsDoc } = docs
+    const { awareness } = state
     const onUpdateOf = (layer: Layer) => (
       update: Uint8Array,
       origin: unknown,
@@ -1140,7 +1193,7 @@ class QuorumClient implements Client {
       // A diff renderer passes the content on to the fork too, under no
       // origin, and its listener may run before the one above: what the
       // content already has is not suggested, whoever brought it
-      if (layer === 'suggestions' && !tr.local && origin !== REVERT && inContent(state.doc, tr)) {
+      if (layer === 'suggestions' && !tr.local && origin !== REVERT && inContent(doc, tr)) {
         return
       }
       if (layer === 'content') {
@@ -1225,32 +1278,32 @@ class QuorumClient implements Client {
     for (const entry of [...state.local, ...state.pendingRecords]) {
       entry.seq = undefined
     }
+    const { doc, commentsDoc, suggestionsDoc } = docsOf(state)
     const header = {
       ref,
       namespace,
       id,
       mode: 'open' as const,
-      clientId: state.doc.clientID,
+      clientId: doc.clientID,
       ...(state.incarnation ? { incarnation: state.incarnation } : {}),
       layers: {
-        comments: toBase64(Y.encodeStateVector(state.commentsDoc)),
-        ...(state.forked ? { suggestions: toBase64(Y.encodeStateVector(state.suggestionsDoc)) } : {})
+        comments: toBase64(Y.encodeStateVector(commentsDoc)),
+        ...(state.forked ? { suggestions: toBase64(Y.encodeStateVector(suggestionsDoc)) } : {})
       }
     }
-    this.send(encodeFrame(ToServer.OPEN, header, Y.encodeStateVector(state.doc)))
+    this.send(encodeFrame(ToServer.OPEN, header, Y.encodeStateVector(doc)))
   }
 
   private opened(state: DocState, header: Headers[typeof ToClient.OPENED], missing: Uint8Array) {
     if (state.incarnation && header.incarnation !== state.incarnation) {
       // The document was wiped or reseeded since: this copy is of another one
-      const updates = state.local.map((entry) => entry.update)
-      this.rebuild(state, {
-        code: 'gone',
-        reason: 'y-quorum: the document was replaced on the server',
-        updates
-      }, true, updates.length > 0, ['content', 'comments'])
+      const refusal = { code: 'gone' as const, reason: 'y-quorum: the document was replaced on the server' }
+      this.rebuild(state, refusal, true, state.local.length > 0, ['content', 'comments'])
       return
     }
+    // The layers rebuilt aside take the old ones' place, the server's state
+    // going into them now: the handle never shows an empty document
+    this.swapAside(state)
     if (missing.length) {
       Y.applyUpdate(state.doc, missing, this.remote)
     }
@@ -1322,7 +1375,9 @@ class QuorumClient implements Client {
       waiter.resolve()
     }
     for (const layer of state.rebuilt.splice(0)) {
-      emitAll(state.handles, 'rebuilt', { doc: layerDoc(state, layer), layer })
+      const typed = state.typed[layer] ?? []
+      delete state.typed[layer]
+      emitAll(state.handles, 'rebuilt', { doc: layerDoc(state, layer), layer, typed })
     }
     // Nothing the server lacked after all: stored before the connection went
     this.lookAgain(state, 'stored')
@@ -1444,12 +1499,8 @@ class QuorumClient implements Client {
     }
     // Only the refused layer is rebuilt: the other's changes still stand
     const layer = state.local.find((entry) => entry.seq === seq)?.layer ?? 'content'
-    const later = state.local.filter((entry) => entry.layer === layer && (entry.seq === undefined || entry.seq >= seq))
-    const updates = later.map((entry) => entry.update)
-    if (!later.some((entry) => entry.seq === seq)) {
-      updates.unshift(refused)
-    }
-    this.rebuild(state, { code, reason, updates }, true, true, [layer])
+    const sent = state.local.some((entry) => entry.seq === seq)
+    this.rebuild(state, { code, reason }, true, true, [layer], sent ? undefined : refused)
   }
 
   /**
@@ -1458,57 +1509,115 @@ class QuorumClient implements Client {
    * what the server will never have, so none of them could be stored. The
    * document is opened again; a layer kept sends what the server lacks then.
    */
-  private rebuild(state: DocState, rejection: Rejection, close: boolean, announce: boolean, layers: Layer[]): void {
+  private rebuild(
+    state: DocState,
+    refusal: Refusal,
+    close: boolean,
+    announce: boolean,
+    asked: Layer[],
+    refused?: Uint8Array
+  ): void {
     const presence = state.awareness.getLocalState()
     if (close && this.refs.has(state.ref)) {
       this.removeLocalAwareness(state)
       this.send(encodeFrame(ToServer.CLOSE, { ref: state.ref }))
     }
     this.refs.delete(state.ref)
+    // Rebuilt again before the last was in step: built afresh from the old Y.Docs
+    state.aside?.stop()
+    state.aside = undefined
     state.detach()
+    // Others stop seeing it with the old opening; shown again with the new
+    state.awareness.setLocalState(presence)
+    // The fork holds what the content had: refused content must not stay there
+    // as if suggested
+    const layers = asked.includes('content') && state.forked && !asked.includes('suggestions')
+      ? [...asked, 'suggestions' as const]
+      : asked
+    // What was never stored, by layer, and the layers as they were
+    const { [asked[0]]: refusedLayer = [], ...dropped } = byLayer(state.local)
+    const updates = refused ? [refused, ...refusedLayer] : refusedLayer
+    const previous: Partial<Record<Layer, Y.Doc>> = {}
+    for (const layer of layers) {
+      previous[layer] = frozenCopy(layerDoc(state, layer))
+    }
+    // The new Y.Docs are built aside, and take the old ones' place once the
+    // server's state is in them. Meanwhile the old ones stay, sending nothing:
+    // what is written into them is kept, to hand over with `rebuilt`
+    const aside: Aside = { stop: () => undefined }
     if (layers.includes('content')) {
-      const doc = freshDoc(state.doc)
-      state.doc = doc
-      state.content = doc.get('content')
-      // The presence is of the content's Y.Doc, so it goes with it; for a
-      // rebuilt comments or fork it stays, and what is bound to it with it
-      state.awareness.destroy()
-      state.awareness = new Awareness(doc)
+      aside.doc = freshDoc(state.doc)
       state.incarnation = ''
       state.changed = false
     }
-    state.awareness.setLocalState(presence)
     if (layers.includes('comments')) {
-      state.commentsDoc = freshDoc(state.commentsDoc)
+      aside.commentsDoc = freshDoc(state.commentsDoc)
     }
-    // The fork holds what the content had: refused content must not stay there
-    // as if suggested
-    if (layers.includes('suggestions') || (layers.includes('content') && state.forked)) {
+    if (layers.includes('suggestions')) {
       const fork = newFork()
       while (fork.clientID === state.suggestionsDoc.clientID) {
         fork.clientID = newClientId()
       }
-      state.suggestionsDoc = fork
+      aside.suggestionsDoc = fork
       state.forked = false
-      layers = [...new Set([...layers, 'suggestions' as const])]
-    }
-    if (layers.includes('content') || layers.includes('suggestions')) {
       // Bound to a Y.Doc no longer used: left alive, one would keep passing
       // the old fork's typing on to the content
       for (const renderer of [...state.diffRenderers]) {
         renderer.destroy()
       }
     }
+    const stops = layers.map((layer) => {
+      const old = layerDoc(state, layer)
+      const keep = (update: Uint8Array, origin: unknown) => {
+        if (origin !== this.remote) {
+          (state.typed[layer] ??= []).push(update)
+        }
+      }
+      old.on('update', keep)
+      return () => old.off('update', keep)
+    })
+    aside.stop = () => stops.forEach((stop) => stop())
+    state.aside = aside
     this.listen(state)
     state.phase = 'idle'
     state.local = []
-    this.refuseFlushes(state, rejection.code, rejection.reason)
+    this.refuseFlushes(state, refusal.code, refusal.reason)
     this.lookAgain(state)
     state.rebuilt = [...new Set([...state.rebuilt, ...layers])]
     if (announce) {
-      emitAll(state.handles, 'rejected', rejection)
+      emitAll(state.handles, 'rejected', {
+        ...refusal, layer: asked[0], updates, previous,
+        ...(Object.keys(dropped).length ? { dropped } : {})
+      })
     }
     this.sendOpen(state)
+  }
+
+  // The layers built aside take the old ones' place, for the server's state to go into
+  private swapAside(state: DocState): void {
+    const aside = state.aside
+    if (!aside) {
+      return
+    }
+    aside.stop()
+    state.detach()
+    if (aside.doc) {
+      // The presence is of the content's Y.Doc, so it goes with it
+      const presence = state.awareness.getLocalState()
+      state.doc = aside.doc
+      state.content = aside.doc.get('content')
+      state.awareness.destroy()
+      state.awareness = new Awareness(aside.doc)
+      state.awareness.setLocalState(presence)
+    }
+    if (aside.commentsDoc) {
+      state.commentsDoc = aside.commentsDoc
+    }
+    if (aside.suggestionsDoc) {
+      state.suggestionsDoc = aside.suggestionsDoc
+    }
+    state.aside = undefined
+    this.listen(state)
   }
 
   private closedByServer(state: DocState | WatchState, refusal: Refusal): void {
@@ -1526,8 +1635,7 @@ class QuorumClient implements Client {
         state.awareness.setLocalState(presence)
         this.sendOpen(state)
       } else {
-        const updates = state.local.filter((entry) => entry.layer === 'content').map((entry) => entry.update)
-        this.rebuild(state, { ...refusal, updates }, false, true, ['content'])
+        this.rebuild(state, refusal, false, true, ['content'])
       }
       return
     }
@@ -1562,6 +1670,7 @@ class QuorumClient implements Client {
         }
       }
       if (live) {
+        state.aside?.stop()
         state.detach()
         state.awareness.destroy()
         emitAll(state.handles, 'closed', refusal)
@@ -1741,6 +1850,7 @@ class Handle extends Listeners<DocumentEvents> implements DocumentHandle {
     return changed
   }
   get hasUnsavedChanges() { return waiting(this.state) }
+  get rebuilding() { return this.state.aside !== undefined }
 
   flush(): Promise<number | undefined> {
     return this.client.flush(this.state)
@@ -1854,6 +1964,22 @@ function newFork(): Y.Doc {
 }
 
 /** An empty Y.Doc to start a layer again in, under a client id of its own */
+// Local updates by layer, in order
+function byLayer(local: LocalUpdate[]): Partial<Record<Layer, Uint8Array[]>> {
+  const out: Partial<Record<Layer, Uint8Array[]>> = {}
+  for (const { layer, update } of local) {
+    (out[layer] ??= []).push(update)
+  }
+  return out
+}
+
+// A copy of a Y.Doc as it is now, which nothing changes
+function frozenCopy(doc: Y.Doc): Y.Doc {
+  const copy = new Y.Doc({ gc: false })
+  Y.applyUpdate(copy, Y.encodeStateAsUpdate(doc))
+  return copy
+}
+
 function freshDoc(old: Y.Doc): Y.Doc {
   const doc = new Y.Doc()
   while (doc.clientID === old.clientID) {

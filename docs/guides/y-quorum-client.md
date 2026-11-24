@@ -486,28 +486,37 @@ that became read-only while they were offline, a comment in someone else's name.
 then gets the refused changes back, and starts that layer again from the server's state.
 
 ```ts
-handle.on('rejected', ({ code, reason, updates, record }) => {
+handle.on('rejected', ({ code, reason, layer, updates, previous, record }) => {
   if (record) {
     tell(`Could not record ${record.kind}: ${reason}`)
   } else {
-    // The refused changes, and every change of the layer after them
-    keepForLater(updates)
+    // The refused changes, and every change of the layer after them; `previous`
+    // is the layer as it was with them, to read them from
+    keepForLater(layer, updates, previous)
     tell(code === 'not-allowed' ? 'The document is read-only now' : reason)
   }
+  setReadOnly(true) // handle.rebuilding until `rebuilt`
 })
-handle.on('rebuilt', ({ layer }) => {
+handle.on('rebuilt', ({ layer, typed }) => {
   // 'content': bind editors and presence to handle.doc and handle.awareness again;
-  // 'suggestions': make a new suggestionsRenderer; 'comments': nothing to do
-  console.log(layer)
+  // 'suggestions': make a new suggestionsRenderer; 'comments': nothing to do.
+  // `typed`: what was written into the old Y.Doc meanwhile, never sent
+  setReadOnly(false)
 })
 ```
 
 - **Why a rebuild.** Once a change is refused, every later change of the same Y.js client
   depends on it and could never be stored. So the client starts the refused layer again under a
   new client id, and opens the document again. The other layers' changes stand.
-- **`rejected`** comes first, with the reason code and `updates`: the refused Y.js update and
-  every unacknowledged one of that layer after it, for the app to keep, show, or offer again.
-  For a refused record, `updates` is empty and `record` says which.
+- **`rejected`** comes first, with the reason code, the `layer` and `updates`: the refused Y.js
+  update and every unacknowledged one of that layer after it, for the app to keep, show, or
+  offer again. `previous` holds each rebuilt layer as it was, a copy nothing changes, and
+  `dropped` the changes of other layers thrown away with it: the unsent suggestions when the
+  content is rebuilt, since the fork follows the content. For a refused record, `updates` is
+  empty, `layer` absent and `record` says which.
+- **Until `rebuilt`, the old Y.Doc stays.** The new one is built aside, so the handle never
+  shows an empty document. `handle.rebuilding` is true meanwhile, and what is written into the
+  old Y.Doc is not sent: an editor should go read-only. It comes with `rebuilt` as `typed`.
 - **`rebuilt`** follows once the layer is in step again, with its new Y.Doc. For the content,
   `handle.doc`, `handle.content` and `handle.awareness` are new: bind editors to them again,
   such as with a `key`, as in the examples above. For the fork, the old renderer is destroyed.
@@ -515,8 +524,8 @@ handle.on('rebuilt', ({ layer }) => {
 - **A replaced document** (a new incarnation, after a wipe or reseed) is rebuilt the same way,
   with `gone`, and any changes the client still held handed back.
 
-> **Not yet:** the refused changes as JSON, what they would have changed; today they are Y.js
-> updates, which apply only to the content they were made in.
+> **Not yet:** the paths a refusal names, and a helper writing back what is still allowed;
+> today `previous` and the updates are Y.js, which apply only to the content they were made in.
 
 ## Agents working through a person's connection
 
