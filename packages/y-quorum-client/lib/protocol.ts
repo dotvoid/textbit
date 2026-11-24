@@ -214,6 +214,11 @@ export interface DocumentRecord {
   actor: string
   onBehalfOf?: string
   data: unknown
+  /**
+   * The id the client sent it with, kept so a record sent again after a lost
+   * acknowledgement is stored once, across restarts and nodes too
+   */
+  id?: string
 }
 
 export interface Limits {

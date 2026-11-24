@@ -30,8 +30,9 @@ Majors that are bugs, or that change a stored, sent or public shape:
   - M1: verification can require signatures, and pruning keeps them;
   - M9 and M10: a write that could not be stored closes the connection, so the client sends it
   again; a history entry that could not be stored is kept and sealed again; a stored record is
-  not failed by its history entry. Record ids are still remembered in memory only: storing them
-  would change the records' format.
+  not failed by its history entry. The client's record id is stored with the record
+  (`DocumentRecord.id`, a `record_id` column), so a record sent again is stored once across
+  restarts and nodes.
 - M8: Postgres tables carry `schema_version`, refused when another; `postgresSchema()` exports
   the SQL; `createTables: false` leaves creating them to the host.
 - M7: `HostStore.delete`, and `store` gets `{ seq, incarnation }`; a delete waits for an unload
@@ -45,8 +46,9 @@ Majors that are bugs, or that change a stored, sent or public shape:
 - M2: `onSave` answers the client and runs outside the queue;
   - M9 and M10: a write that could not be stored closes the connection, so the client sends it
   again; a history entry that could not be stored is kept and sealed again; a stored record is
-  not failed by its history entry. Record ids are still remembered in memory only: storing them
-  would change the records' format.
+  not failed by its history entry. The client's record id is stored with the record
+  (`DocumentRecord.id`, a `record_id` column), so a record sent again is stored once across
+  restarts and nodes.
 - M8: Postgres tables carry `schema_version`, refused when another; `postgresSchema()` exports
   the SQL; `createTables: false` leaves creating them to the host.
 - M7: `HostStore.delete`, and `store` gets `{ seq, incarnation }`; a delete waits for an unload
@@ -60,8 +62,9 @@ Majors that are bugs, or that change a stored, sent or public shape:
   - M6: `onError`, and `close()` stops taking connections first;
   - M9 and M10: a write that could not be stored closes the connection, so the client sends it
   again; a history entry that could not be stored is kept and sealed again; a stored record is
-  not failed by its history entry. Record ids are still remembered in memory only: storing them
-  would change the records' format.
+  not failed by its history entry. The client's record id is stored with the record
+  (`DocumentRecord.id`, a `record_id` column), so a record sent again is stored once across
+  restarts and nodes.
 - M8: Postgres tables carry `schema_version`, refused when another; `postgresSchema()` exports
   the SQL; `createTables: false` leaves creating them to the host.
 - M7: `HostStore.delete`, and `store` gets `seq` and `incarnation`;

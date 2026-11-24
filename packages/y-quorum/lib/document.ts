@@ -126,8 +126,6 @@ export interface Opening {
 /** How much one opening may have waiting for what it depends on */
 const HELD_UPDATES = 64
 const HELD_BYTES = 4 * 1024 * 1024
-// Record ids remembered, so a record sent again after a lost acknowledgement is stored once
-const RECORD_IDS = 1000
 
 /**
  * What judging a write found: refused, waiting, or allowed into a layer of
@@ -249,6 +247,7 @@ export class DocumentOwner {
     }
     this.seq = stored.entries.length ? stored.entries[stored.entries.length - 1].seq : stored.checkpoint?.seq ?? 0
     this.records = stored.records
+    this.recordIds = new Set(stored.records.flatMap((record) => (record.id !== undefined ? [record.id] : [])))
     this.recordSeq = stored.records.length ? stored.records[stored.records.length - 1].seq : 0
     this.incarnation = stored.meta.incarnation
     for (const layer of this.layers.keys()) {
@@ -1297,25 +1296,14 @@ export class DocumentOwner {
         this.sendTo(opening, ToClient.REJECTED, { ref: opening.ref, seq: header.seq, code: 'not-allowed', reason: `Not allowed to record ${header.kind}` })
         return
       }
-      // Sent again when its acknowledgement was lost: stored once
+      // Sent again when its acknowledgement was lost: stored once, by the id
+      // stored with it, so also after a restart or on another node
       if (header.id === undefined || !this.recordIds.has(header.id)) {
-        await this.appendRecord(actor, header.kind, header.data, opening.peer.id)
-        this.rememberRecord(header.id)
+        await this.appendRecord(actor, header.kind, header.data, opening.peer.id, header.id)
       }
       // Acknowledged like a change, so the client does not send it again
       this.sendTo(opening, ToClient.ACK, { ref: opening.ref, seq: header.seq, log: this.seq })
     })
-  }
-
-  // The ids of records lately stored, the oldest forgotten first
-  private rememberRecord(id: string | undefined) {
-    if (id === undefined) {
-      return
-    }
-    this.recordIds.add(id)
-    if (this.recordIds.size > RECORD_IDS) {
-      this.recordIds.delete(this.recordIds.values().next().value!)
-    }
   }
 
   /** Whether a record of this kind may be appended, by what an actor may do */
@@ -1333,8 +1321,10 @@ export class DocumentOwner {
     })
   }
 
-  async appendRecord(actor: Actor, kind: string, data: unknown, connection?: string): Promise<DocumentRecord> {
-    const record = this.newRecord(actor, kind, data)
+  async appendRecord(
+    actor: Actor, kind: string, data: unknown, connection?: string, id?: string
+  ): Promise<DocumentRecord> {
+    const record = { ...this.newRecord(actor, kind, data), ...(id !== undefined ? { id } : {}) }
     await this.storeRecord(record, actor)
     await this.recorded(record, actor, connection)
     return record
@@ -1356,6 +1346,9 @@ export class DocumentOwner {
     await this.enrol(actor)
     await this.fenced(this.storage.appendRecord(this.namespace, this.id, record, this.epoch))
     this.recordSeq = record.seq
+    if (record.id !== undefined) {
+      this.recordIds.add(record.id)
+    }
   }
 
   // Stored: in the history, and to everyone with the document open. Once a
