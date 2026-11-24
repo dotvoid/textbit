@@ -317,6 +317,11 @@ Each document is held by one owner, which handles its writes one at a time, in o
 - **Every change has an actor.** The connection's principal, or an agent claiming to act for
   it where the connection allows agents. Awareness is stamped by the server too: nobody appears
   to others as someone else.
+- **The server's own names are its own.** It writes as `service:system` (documents created from
+  code with no actor), `service:server` (history signatures), `service:y-quorum` (repairs) and
+  `service:node:<id>` (nodes speaking to each other). A token `authenticate` turns into one of
+  these is refused and reported to `onError`, and `create` and `transact` refuse them as actors.
+  They are exported as `RESERVED_SERVICES`, with `isReserved(principal)`.
 - **Client ids are owned.** New content is accepted only under Y.js client ids the writer
   holds. A client names its id when it opens a document; one that may write claims it then,
   and one that may only read has it checked. Ids are claimed by writes once they are accepted.
