@@ -189,3 +189,6 @@ Each fix is listed here as it is merged, with its commit.
 - `properties` hold JSON (`TBJsonValue`); a property schema may say `object` or `array`.
 - The policy reads `content` and `next` through a `ContentView`, `get(path)` as JSON, never
   the live `Y.Node`s.
+- `handle.synced` and a `synced` event: in step with the server, also after reconnecting.
+  `open()` resolves once the document can be worked on: the server's state today, a local copy
+  once there are local copies.
