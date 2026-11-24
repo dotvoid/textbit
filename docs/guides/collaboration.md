@@ -125,6 +125,10 @@ repairs only what its own edits leave behind. That has consequences:
   writes is repaired before it reaches the document.
 - **Remote changes keep their ids.** An editor gives a new id to a block it inserts when the id
   is taken, but never rewrites what arrives from someone else.
+- **Others' changes wait while the person composes** with an input method, and come in when
+  the composition ends, so it is not broken off. `Textbit.Root` tells the binding; an editor of
+  your own passes `isComposing` to `bindField`. Others' formatting changes only the leaves it
+  formats, so the caret keeps its character.
 - **Blocks without an id** are matched to others' copies by their place and type, and changed
   where they are. `repairField` gives each one an id, as an editor gives every element it makes.
 

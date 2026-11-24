@@ -161,3 +161,7 @@ Each fix is listed here as it is merged, with its commit.
   place and the caret stays; `repairField` gives every element without an id one.
 - M29: a shared editor's undo puts the selection back, kept as relative positions in the stack
   item's `meta`; redo puts it where it was at the undo.
+- M28: others' changes are held while the editor composes (`isComposing`, slate-react's from
+  `Textbit.Root`) and applied when it ends; an own operation made meanwhile is moved through
+  them. Others' formatting splits, marks and joins leaves instead of reinserting the block.
+  Not yet tried with a real input method in a browser.

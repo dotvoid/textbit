@@ -435,3 +435,57 @@ describe('undo in a shared editor', () => {
     expect(editor.selection).toEqual({ anchor: elsewhere, focus: elsewhere })
   })
 })
+
+describe('others’ formatting and an editor composing', () => {
+  const paragraph = (id: string, text: string) =>
+    ({ id, type: 'base/text', class: 'text', children: [{ text }] }) as unknown as SlateElement
+
+  function two(options: { isComposing?: () => boolean } = {}) {
+    const one = new Y.Doc()
+    seedField(one.get('f'), [paragraph('a', 'The old harbour'), paragraph('b', 'Two')])
+    const other = new Y.Doc()
+    Y.applyUpdate(other, Y.encodeStateAsUpdate(one))
+    const writer = makeEditor()
+    bindField(writer, one.get('f'))
+    const reader = makeEditor()
+    bindField(reader, other.get('f'), options)
+    const send = () => Y.applyUpdate(other, Y.encodeStateAsUpdate(one, Y.encodeStateVector(other)))
+    const back = () => Y.applyUpdate(one, Y.encodeStateAsUpdate(other, Y.encodeStateVector(one)))
+    return { one, other, writer, reader, send, back }
+  }
+
+  it('formats the leaves in place: nothing is replaced, and the caret keeps its character', () => {
+    const { writer, reader, send } = two()
+    Transforms.select(reader, { path: [0, 0], offset: 14 })
+    const types: string[] = []
+    const { apply } = reader
+    reader.apply = (op) => {
+      types.push(op.type)
+      apply(op)
+    }
+    Transforms.setNodes(writer, { bold: true } as Partial<Text>,
+      { at: { anchor: { path: [0, 0], offset: 4 }, focus: { path: [0, 0], offset: 7 } }, match: Text.isText, split: true })
+    send()
+    expect(types).not.toContain('remove_node')
+    expect(types).not.toContain('insert_node')
+    expect(comparable(blocksOf(reader.children))).toBe(comparable(blocksOf(writer.children)))
+    // 'r' of harbour: in the last leaf now, at the same character
+    const point = reader.selection!.anchor
+    expect(Node.string(Node.get(reader, point.path)).slice(point.offset, point.offset + 1)).toBe('r')
+  })
+
+  it('holds others’ changes while composing, and an operation made meanwhile lands where it was meant', () => {
+    let composing = true
+    const { one, other, writer, reader, send, back } = two({ isComposing: () => composing })
+    Transforms.insertText(writer, 'Cold. ', { at: { path: [0, 0], offset: 0 } })
+    send()
+    // Held: the composition goes on undisturbed
+    expect(Node.string(reader.children[0])).toBe('The old harbour')
+    // The composition ends with its text, at the end of what the reader saw
+    composing = false
+    Transforms.insertText(reader, ' at dusk', { at: { path: [0, 0], offset: 15 } })
+    back()
+    expect(Node.string(reader.children[0])).toBe('Cold. The old harbour at dusk')
+    expect(toSlateValue(other.get('f'))).toEqual(toSlateValue(one.get('f')))
+  })
+})
