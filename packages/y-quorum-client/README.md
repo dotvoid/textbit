@@ -13,19 +13,29 @@ npm install @dotvoid/y-quorum-client @dotvoid/textbit @y/y @y/protocols lib0 sla
 ## In short
 
 ```tsx
+import { useEffect, useState } from 'react'
 import * as Y from '@y/y'
 import { createClient } from '@dotvoid/y-quorum-client'
 import { Textbit } from '@dotvoid/textbit'
 
 const client = createClient({ url: 'ws://localhost:1234', token })
 const handle = await client.open('demo', 'note-1')
-const body = handle.content.getAttr('body')
 
-export const Note = () => body instanceof Y.Node && (
-  <Textbit.Root value={body} awareness={handle.awareness}>
-    <Textbit.Editable aria-label='Note' />
-  </Textbit.Root>
-)
+export const Note = () => {
+  // After a refused change the content is rebuilt as a new Y.Doc: bind to it afresh
+  const [generation, setGeneration] = useState(0)
+  useEffect(() => handle.on('rebuilt', ({ layer }) => {
+    if (layer === 'content') {
+      setGeneration((n) => n + 1)
+    }
+  }), [])
+  const body = handle.content.getAttr('body')
+  return body instanceof Y.Node && (
+    <Textbit.Root key={generation} value={body} awareness={handle.awareness}>
+      <Textbit.Editable aria-label='Note' />
+    </Textbit.Root>
+  )
+}
 ```
 
 - `handle.content` is the document's tree: plain fields are attributes, text fields are nodes

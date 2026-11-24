@@ -192,3 +192,7 @@ Each fix is listed here as it is merged, with its commit.
 - `handle.synced` and a `synced` event: in step with the server, also after reconnecting.
   `open()` resolves once the document can be worked on: the server's state today, a local copy
   once there are local copies.
+- Documentation fixed: `lang`'s default, cursors outside `Textbit.Root`, `ready` and an
+  unreachable server, the `delta` example (deep, and rebound after a rebuild), the grace period
+  and `close()`, `hasUnsavedChanges` after a rejection, the client README's binding, and the
+  versions y-quorum and its client get. The package.json versions are set at the release.

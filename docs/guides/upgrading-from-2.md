@@ -30,7 +30,7 @@ candidate of Y.js 14, `@y/y` 14.0.0-rc.30.
 | `@dotvoid/textbit-plugins` | 0.1 | 1.0.0 |
 | `@dotvoid/textbit-styles` | 0.2 | 1.0.0 |
 | `@dotvoid/textbit-agent` | | 1.0.0, new |
-| `@dotvoid/y-quorum`, `@dotvoid/y-quorum-client` | | new: a server for shared documents and its client |
+| `@dotvoid/y-quorum`, `@dotvoid/y-quorum-client` | | 1.0.0, new: a server for shared documents and its client |
 
 ```bash
 npm install @dotvoid/textbit@3 @dotvoid/textbit-plugins@1 @dotvoid/textbit-styles@1 \
