@@ -61,6 +61,10 @@ interface Connection extends Peer {
   greeting?: boolean
   /** Closes it when its authentication runs out */
   expiry?: ReturnType<typeof setTimeout>
+  /** Its roles in documents others have open, for presence: asked once, until renewed */
+  rolesSeen: Map<string, Promise<string[] | null>>
+  /** Presence sent in order */
+  presenceSent: Promise<void>
 }
 
 export function createServer(options: ServerOptions): QuorumServer {
@@ -361,16 +365,48 @@ export function createServer(options: ServerOptions): QuorumServer {
 
   const presenceOf = (principal: Principal): Presence => shownOf(principal, options)
 
-  function presenceIn(namespace: string): PresenceEntry[] {
-    const entries: PresenceEntry[] = []
+  function presenceIn(namespace: string): Array<{ entry: PresenceEntry, owner: DocumentOwner }> {
+    const entries: Array<{ entry: PresenceEntry, owner: DocumentOwner }> = []
     for (const connection of connections) {
       for (const { owner, opening } of connection.openings.values()) {
         if (owner.namespace === namespace && opening.mode === 'open') {
-          entries.push({ principal: presenceOf(connection.principal), namespace, id: owner.id, mode: opening.presence.mode, visible: opening.presence.visible })
+          const { mode, visible } = opening.presence
+          entries.push({ owner, entry: { principal: presenceOf(connection.principal), namespace, id: owner.id, mode, visible } })
         }
       }
     }
     return entries
+  }
+
+  // Whether a follower may see that a document is open: only one it may read,
+  // as `authorize` and the policy say, so presence names no document hidden from it
+  async function mayRead(connection: Connection, owner: DocumentOwner): Promise<boolean> {
+    const key = `${owner.namespace}\u0000${owner.id}`
+    let roles = connection.rolesSeen.get(key)
+    if (!roles) {
+      roles = rolesOf(owner, { principal: connection.principal }).catch((error: unknown) => {
+        report(error, { during: 'authorize', namespace: owner.namespace, id: owner.id })
+        return null
+      })
+      connection.rolesSeen.set(key, roles)
+    }
+    const held = await roles
+    return held !== null && owner.capabilitiesFor({ principal: connection.principal }, held).read
+  }
+
+  // What one follower is told of a namespace, in order with what it was told before
+  function sendPresence(connection: Connection, namespace: string) {
+    connection.presenceSent = connection.presenceSent.then(async () => {
+      const seen: PresenceEntry[] = []
+      for (const { entry, owner } of presenceIn(namespace)) {
+        if (await mayRead(connection, owner)) {
+          seen.push(entry)
+        }
+      }
+      if (connection.following.has(namespace)) {
+        connection.send(encodeFrame(ToClient.PRESENCE, { namespace, entries: seen }))
+      }
+    })
   }
 
   function schedulePresence(namespace: string) {
@@ -379,10 +415,9 @@ export function createServer(options: ServerOptions): QuorumServer {
     }
     presenceTimers.set(namespace, setTimeout(() => {
       presenceTimers.delete(namespace)
-      const frame = encodeFrame(ToClient.PRESENCE, { namespace, entries: presenceIn(namespace) })
       for (const connection of connections) {
         if (connection.following.has(namespace)) {
-          connection.send(frame)
+          sendPresence(connection, namespace)
         }
       }
     }, 50))
@@ -399,6 +434,8 @@ export function createServer(options: ServerOptions): QuorumServer {
       agents: false,
       openings: new Map(),
       following: new Set(),
+      rolesSeen: new Map(),
+      presenceSent: Promise.resolve(),
       alive: true,
       relays: new Map(),
       remote: new Map(),
@@ -642,6 +679,7 @@ export function createServer(options: ServerOptions): QuorumServer {
     connection.auth = auth
     connection.principal = auth.principal
     connection.agents = auth.agents ?? auth.principal.kind === 'person'
+    connection.rolesSeen.clear()
     expireAt(connection, auth)
     for (const [ref, { owner, opening }] of connection.openings) {
       if (!mayEnter(auth, owner.namespace)) {
@@ -803,7 +841,7 @@ export function createServer(options: ServerOptions): QuorumServer {
       return
     }
     connection.following.add(header.namespace)
-    connection.send(encodeFrame(ToClient.PRESENCE, { namespace: header.namespace, entries: presenceIn(header.namespace) }))
+    sendPresence(connection, header.namespace)
   }
 
   // The roles of whoever a change is for; nothing when `authorize` turns them away
@@ -954,6 +992,7 @@ export function createServer(options: ServerOptions): QuorumServer {
         if (!connection.auth || (match.principal !== undefined && match.principal !== who)) {
           continue
         }
+        connection.rolesSeen.clear()
         for (const [ref, { owner, opening }] of connection.openings) {
           if ((match.namespace === undefined || match.namespace === owner.namespace) &&
             (match.id === undefined || match.id === owner.id)) {

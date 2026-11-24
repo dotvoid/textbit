@@ -747,6 +747,11 @@ only:
 createServer({ /* … */, presence: () => ({}) })
 ```
 
+Following a namespace's presence names only the documents the follower may read, as
+`authorize` and the policy say: someone with a hidden document open is not shown to those it is
+hidden from. A follower's roles are asked once per document, and again after
+`server.reauthorize` or a new token.
+
 ## More than one node
 
 One process serves many documents. For more, run several nodes on a shared store that keeps
