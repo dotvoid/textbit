@@ -260,6 +260,7 @@ export { createTextbitEditor, type TextbitEditorOptions as TBEditorOptions } fro
 // Shared documents: text fields of Y.js 14 documents
 export {
   bindField,
+  prepareBinding,
   sharedOf,
   fieldToValue,
   seedField,

@@ -2,7 +2,7 @@ import { createEditor, type Descendant, type Editor } from 'slate'
 import { withHistory } from 'slate-history'
 import type * as Y from '@y/y'
 import type { Awareness } from '@y/protocols/awareness'
-import { bindField, reserveBinding } from '../yjs/binding'
+import { bindField, prepareBinding } from '../yjs/binding'
 import { withSharedCursor, type TBCursorOptions } from '../yjs/cursors'
 import { assertValue, type TBRenderer } from '../yjs/model'
 import type { PluginDefinition } from '../types'
@@ -100,7 +100,7 @@ export function withTextbit(
     editor = withHistory(editor)
   } else if (options.bind === false) {
     // Bound later, at the same place
-    reserveBinding(editor)
+    prepareBinding(editor)
   } else {
     // Innermost, so every operation the plugins make reaches the field. Its
     // undo covers the field only: accepting or rejecting a suggestion writes

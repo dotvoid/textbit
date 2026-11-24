@@ -99,11 +99,14 @@ export function sharedOf(editor: Editor): TBSharedField | undefined {
 const SLOTS = new WeakMap<Editor, { apply: Editor['apply'] }>()
 
 /**
- * @internal Keeps the core of an editor's plugins for a binding made later,
- * so every operation the plugins make, as they make it, reaches the field.
- * Call it before the plugins wrap the editor.
+ * Keeps a place for a binding made later, at the core of the editor: call it
+ * on a Slate editor of your own before any plugin wraps it (`withReact`,
+ * `withHistory`, your own), and `bindField` binds there, so every operation
+ * the plugins make reaches the field as they make it. Bound after the plugins
+ * without it, the field gets the operations before the plugins change them.
+ * `createTextbitEditor` and `Textbit.Root` do this themselves.
  */
-export function reserveBinding(editor: Editor): void {
+export function prepareBinding(editor: Editor): void {
   const slot = { apply: editor.apply }
   editor.apply = (op) => slot.apply(op)
   SLOTS.set(editor, slot)
