@@ -87,6 +87,30 @@ describe('flush', () => {
   })
 })
 
+describe('synced', () => {
+  it('means in step with the server: through a write, a lost connection and coming back', async () => {
+    await start()
+    const { client, handle } = await open('alice')
+    const told: boolean[] = []
+    handle.on('synced', (now) => told.push(now))
+    expect(handle.synced).toBe(true)
+
+    type(handle, 'Cold. ')
+    expect(handle.synced).toBe(false)
+    await handle.flush()
+    expect(handle.synced).toBe(true)
+
+    server.disconnect('person:alice')
+    await expect.poll(() => client.status).not.toBe('connected')
+    expect(handle.synced).toBe(false)
+    // Offline, a change waits; back, it is sent and stored, and only then in step
+    type(handle, 'Very. ')
+    await expect.poll(() => handle.synced, { timeout: 3000 }).toBe(true)
+    expect(await title()).toBe('Very. Cold. Harbour')
+    expect(told).toEqual([false, true, false, true])
+  })
+})
+
 describe('the app is told', () => {
   it('when something waits, and the client says which documents', async () => {
     await start()

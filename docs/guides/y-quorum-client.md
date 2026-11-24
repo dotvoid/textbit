@@ -102,9 +102,15 @@ handle.on('capabilities', (capabilities) => console.log(capabilities.write))
 handle.on('closed', ({ code, reason }) => console.warn(code, reason))
 ```
 
-`open` resolves once the document is in step with the server. It rejects with `not-found` for
-a document that does not exist or that the person may not see, and `not-allowed` where they
-may see it but not read it.
+`open` resolves once the document can be worked on: today, once the server's state is here.
+When local copies come (planned), it will resolve from the local copy at once, offline too.
+Either way, `handle.synced` says whether the document is in step with the server: connected,
+the server's state here, and everything written here stored. It turns false offline, while a
+change waits, and while a refused layer is rebuilt, and true again once caught up; the `synced`
+event says when.
+
+`open` rejects with `not-found` for a document that does not exist or that the person may not
+see, and `not-allowed` where they may see it but not read it.
 
 `on` returns a function that stops listening, as `off` does: `const stop = handle.on('saved',
 show)`, then `stop()`, in a React effect's cleanup say. The client and watch handles do the same.

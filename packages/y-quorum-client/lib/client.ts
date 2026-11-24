@@ -136,6 +136,8 @@ export interface DocumentEvents {
   saved: { log?: number }
   /** A change or record was made that is not stored yet, where all was before */
   unsaved: Record<string, never>
+  /** `synced` changed: true when in step with the server, false when not */
+  synced: boolean
   /** For a type with history: who wrote what in a change just stored */
   attributions: { layer: Layer, attributions: Y.ContentMap }
   /** For a type with history: versions just made */
@@ -276,6 +278,13 @@ export interface DocumentHandle {
   suggestRevert(which: ChangesOf): boolean
   /** Whether there are changes or records the server has not stored yet */
   readonly hasUnsavedChanges: boolean
+  /**
+   * Whether the document is in step with the server: connected, the server's
+   * state here, and everything written here stored. False offline, while
+   * opening or rebuilding, and while a change waits; true again once caught
+   * up after each of them. The `synced` event says when it changes.
+   */
+  readonly synced: boolean
   /**
    * Between `rejected` and `rebuilt`: `doc` is still the old Y.Doc, shown as it
    * was, and what is written into it is not sent. An editor may go read-only.
@@ -460,6 +469,8 @@ interface DocState extends Opening {
   closeWhenSaved: boolean
   /** Whether changes or records were waiting to be stored when last looked */
   unsaved: boolean
+  /** Whether it was in step with the server when last looked */
+  synced: boolean
   /** Who waits for everything to be stored */
   flushes: Array<Waiter<number | undefined>>
   mode?: { mode: 'reading' | 'editing', visible: boolean }
@@ -910,6 +921,7 @@ class QuorumClient implements Client {
     for (const state of [...this.docs.values(), ...this.watches.values()]) {
       state.phase = 'idle'
       if (state.kind === 'doc') {
+        this.syncedAgain(state)
         // Others' carets are unknown until the documents are open again
         const others = [...state.awareness.getStates().keys()]
           .filter((client) => client !== state.awareness.clientID)
@@ -1188,6 +1200,7 @@ class QuorumClient implements Client {
       typed: {},
       closeWhenSaved: false,
       unsaved: false,
+      synced: false,
       flushes: [],
       claims: new WeakMap(),
       handles: new Set(),
@@ -1478,6 +1491,7 @@ class QuorumClient implements Client {
    * `log` is given when what was taken off was stored, not handed back.
    */
   private lookAgain(state: DocState, log?: number | 'stored'): void {
+    this.syncedAgain(state)
     const now = waiting(state)
     if (now === state.unsaved) {
       return
@@ -1489,6 +1503,15 @@ class QuorumClient implements Client {
       emitAll(state.handles, 'unsaved', {})
     } else if (log !== undefined) {
       this.allSaved(state, log === 'stored' ? undefined : log)
+    }
+  }
+
+  // Whether the document is in step with the server now, told when it changes
+  private syncedAgain(state: DocState): void {
+    const now = state.phase === 'open' && this.welcomed && !waiting(state)
+    if (now !== state.synced) {
+      state.synced = now
+      emitAll(state.handles, 'synced', now)
     }
   }
 
@@ -1651,6 +1674,9 @@ class QuorumClient implements Client {
   private closedByServer(state: DocState | WatchState, refusal: Refusal): void {
     this.refs.delete(state.ref)
     state.phase = 'idle'
+    if (state.kind === 'doc') {
+      this.syncedAgain(state)
+    }
     if (state.kind === 'doc' && refusal.code === 'client-id-taken') {
       if (!state.changed) {
         // Nothing was written under the id yet: take another and carry on
@@ -1683,6 +1709,7 @@ class QuorumClient implements Client {
     state.phase = 'closed'
     this.refs.delete(state.ref)
     if (state.kind === 'doc') {
+      this.syncedAgain(state)
       if (this.docs.get(state.key) === state) {
         this.docs.delete(state.key)
       }
@@ -1878,6 +1905,7 @@ class Handle extends Listeners<DocumentEvents> implements DocumentHandle {
     return changed
   }
   get hasUnsavedChanges() { return waiting(this.state) }
+  get synced() { return this.state.synced }
   get rebuilding() { return this.state.aside !== undefined }
 
   flush(): Promise<number | undefined> {
