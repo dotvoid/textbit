@@ -63,7 +63,10 @@ async function start(store: Storage = memory()) {
 }
 
 async function seed(id: string, type = 'example/article') {
-  await server.create('news', id, type, { title: [paragraph(`${id}-t`, 'Harbour')], body: [paragraph(`${id}-b`, 'The harbour in winter.')] })
+  const body = [paragraph(`${id}-b`, 'The harbour in winter.')]
+  await server.create('news', id, type, type === 'example/article'
+    ? { title: [paragraph(`${id}-t`, 'Harbour')], body, status: 'draft' }
+    : { body })
 }
 
 async function open(token: string, id: string) {

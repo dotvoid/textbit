@@ -147,7 +147,8 @@ export function createServer(options: ServerOptions): QuorumServer {
     if (!found) {
       return undefined
     }
-    await create(namespace, id, found.type, found.content, found.comments)
+    // What the host kept opens even when the type has changed since
+    await create(namespace, id, found.type, found.content, found.comments, undefined, false)
     return options.storage.load(namespace, id)
   }
 
@@ -157,14 +158,15 @@ export function createServer(options: ServerOptions): QuorumServer {
     typeName: string,
     initial: Record<string, unknown> = {},
     comments: CommentThread[] = [],
-    actor?: Actor
+    actor?: Actor,
+    check = true
   ): Promise<void> {
     const type = types.get(typeName)
     if (!type) {
       throw new Error(`y-quorum: no type ${typeName}`)
     }
     const doc = new Y.Doc()
-    createContent(doc.get('content'), type.content, initial)
+    createContent(doc.get('content'), type.content, initial, { check })
     // Comments are a Y.Doc of their own beside the content
     const commentsDoc = new Y.Doc()
     if (type.comments && comments.length) {

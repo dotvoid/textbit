@@ -169,7 +169,12 @@ The client exports the same functions from `@dotvoid/y-quorum-client`.
 
 - **Plain values:** `string()`, `number()`, `boolean()`, `date()`, `id()` and
   `oneOf([...])`, each `optional` or not. A plain value is held as a Y.js attribute: two people
-  setting it at once end with one value, the same on every client.
+  setting it at once end with one value, the same on every client. One that is not optional is
+  required: `server.create` refuses a document without it, and a person who removes it gets
+  it back.
+- **The type is closed.** An attribute the type does not have is refused, from anyone, and so
+  is replacing or removing a text field, object or list that is there: that would lose what
+  others type in it at the same time. No merge of valid writes does either.
 - **`text()`** is one textbit body, anywhere in the tree, inside list items too.
   `text({ plugins: 'singleLine' })` names the plugin configuration editors use for it. The
   name is yours: the server keeps it, the MCP module looks it up in the plugins it is given,
@@ -195,7 +200,10 @@ await server.create('team-1', 'article-1', 'example/article', {
 })
 ```
 
-It fails when the document exists. The type is stored with the document, and loading looks
+It fails when the document exists, or when the JSON does not fit the type: a value of the
+wrong kind, a required one missing, or a key the type does not have. A document a host keeps
+as JSON (see [Hosts that store JSON](#hosts-that-store-json)) opens even when its type has changed since: what fits is written,
+and what does not is left for `fieldIssues` to find. The type is stored with the document, and loading looks
 its definition up by that name: a server must have the type of every document it serves. An
 optional fifth argument, an actor, is who made it; otherwise the system.
 
@@ -266,7 +274,9 @@ server share; the policy is the server's alone.
   documents are read-only" must judge `content`, or it would refuse the very write that
   publishes; a rule about the result, such as who may publish, judges `next`.
 - **`paths`** are the paths the write changes, such as `['meta', 'slug']` or
-  `['tasks', '#check', 'notes']`. Inside a text field the path ends at the field. Without
+  `['tasks', '#check', 'notes']`. Inside a text field the path ends at the field. A write
+  always names at least one: a change the type has no place for is refused before the policy
+  is asked. Without
   `paths` (and `next`) the server is asking what the connection may do in general, which is
   what the client is told.
 
@@ -312,6 +322,9 @@ Each document is held by one owner, which handles its writes one at a time, in o
 - **Each layer is judged by its own rules.** A change to the content is judged by the policy on
   the paths it changes, a change to the comments by who wrote what, a change to the suggestions
   by the suggestion rights. A change reaching outside its layer is refused.
+- **The content keeps its type's shape.** A change adding an attribute the type does not
+  have, replacing or removing a text field, object or list, or touching what the type has no
+  place for is refused as `invalid`, whoever sent it. The same holds in the suggestions.
 - **Updates that arrive early are held.** An update that depends on one not here yet waits
   until it can be applied, up to 64 updates or 4 MiB per opening, after which they are refused
   with `conflict`.
