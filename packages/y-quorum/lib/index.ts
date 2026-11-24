@@ -9,7 +9,8 @@ export { StaleLease } from './types'
 export { REPAIRER } from './repairs'
 export { RESERVED_SERVICES, isReserved } from './reserved'
 export {
-  verifyHistory, GENESIS, type ActorKeys, type HistoryEntry, type HistoryKind, type Verification
+  verifyHistory, GENESIS, type ActorKeys, type HistoryEntry, type HistoryKind, type Verification,
+  type VerifyOptions
 } from './history'
 export type {
   Actor,

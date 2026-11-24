@@ -12,6 +12,7 @@ import { generateKeyPairSync, sign } from 'node:crypto'
 import { PGlite } from '@electric-sql/pglite'
 import { createServer, memory, postgres, verifyHistory, type QuorumServer, type ServerOptions, type ServerType, type Storage } from '../lib'
 import { sqlite } from '../lib/sqlite'
+import { historyOf } from './_history'
 
 const paragraph = (id: string, words: string) => ({ id, type: 'base/text', class: 'text', children: [{ text: words }] })
 const article: ServerType = defineType('example/article', { content: object({ body: text() }), history: true, records: { 'status.changed': {} } })
@@ -88,7 +89,7 @@ describe('history', () => {
     await bob.save('Cut')
     await type(bob, 'g')
 
-    const entries = parsed(await server.exportHistory('news', 'h-1'))
+    const entries = parsed(await historyOf(server, 'news', 'h-1'))
     expect(entries.map((entry) => [(entry.actor as { by: string }).by.split(':')[1], entry.from, entry.to])).toEqual([
       ['bob', 1, 3],
       ['alice', 4, 4],
@@ -97,7 +98,7 @@ describe('history', () => {
       ['bob', 7, 7]
     ])
     expect(entries[2].actor).toMatchObject({ onBehalfOf: 'person:bob', run: 'r1' })
-    expect(verifyHistory(await server.exportHistory('news', 'h-1'))).toMatchObject({ ok: true, entries: 5 })
+    expect(verifyHistory(await historyOf(server, 'news', 'h-1'))).toMatchObject({ ok: true, entries: 5 })
   })
 
   it('a restore is an entry of its own, saying what it restored', async () => {
@@ -108,7 +109,7 @@ describe('history', () => {
     await type(alice, 'Cold. ')
     await alice.restore(alice.versions[0].id)
 
-    const entries = parsed(await server.exportHistory('news', 'h-2'))
+    const entries = parsed(await historyOf(server, 'news', 'h-2'))
     const backup = alice.versions.find((version) => version.kind === 'before-restore')!
     expect(entries.at(-1)).toMatchObject({ kind: 'restore', refs: { restored: alice.versions[0].id, backup: backup.id } })
   })
@@ -121,7 +122,7 @@ describe('history', () => {
     await type(bob, 'Cold. ')
     await type(alice, 'Very. ')
     await type(bob, 'Quiet. ')
-    const lines = (await server.exportHistory('news', 'h-3')).split('\n')
+    const lines = (await historyOf(server, 'news', 'h-3')).split('\n')
     expect(lines).toHaveLength(3)
 
     // Someone else's name on a change
@@ -159,7 +160,7 @@ describe('history', () => {
       const alice = await open('alice', 'h-4')
       await type(alice, 'Very. ')
 
-      const exported = await second.exportHistory('news', 'h-4')
+      const exported = await historyOf(second, 'news', 'h-4')
       expect(verifyHistory(exported)).toMatchObject({ ok: true, entries: 2 })
     } finally {
       rmSync(folder, { recursive: true, force: true })
@@ -195,7 +196,7 @@ describe('history', () => {
     await until(() => alice.attributions().deletes.isEmpty() === false)
     expect(await alice.unreviewed()).toEqual([])
 
-    const exported = await server.exportHistory('news', 'h-5')
+    const exported = await historyOf(server, 'news', 'h-5')
     const reviews = parsed(exported).filter((entry) => entry.kind === 'review')
     expect(reviews.map((entry) => [(entry.actor as { by: string }).by.split(':')[1], entry.refs])).toEqual([
       ['alice', { run: 'r1' }],
@@ -250,7 +251,7 @@ describe('a history that survives a crash and shows a gap', () => {
       await type(bob, 'Cold. ')
 
       const second = await start(sqlite(join(folder, 'db.sqlite')))
-      const lines = await second.exportHistory('news', 'r-1')
+      const lines = await historyOf(second, 'news', 'r-1')
       expect(verifyHistory(lines)).toMatchObject({ ok: true })
       const entries = parsed(lines)
       expect(entries.at(-1)).toMatchObject({ actor: { by: 'person:bob' }, refs: { recovered: 'true' } })
@@ -267,7 +268,7 @@ describe('a history that survives a crash and shows a gap', () => {
     const alice = await open('alice', 'r-2')
     await type(alice, 'Two. ')
     await type(bob, 'Three. ')
-    const lines = (await server.exportHistory('news', 'r-2')).split('\n').filter(Boolean)
+    const lines = (await historyOf(server, 'news', 'r-2')).split('\n').filter(Boolean)
     expect(verifyHistory(lines)).toMatchObject({ ok: true })
     // Drop an entry and chain the rest again, as someone covering their tracks would
     const { seal } = await import('../lib/history')
@@ -301,7 +302,7 @@ describe('records in the history', () => {
     bob.appendRecord('status.changed', { to: 'ready' })
     await until(() => bob.records.length === 1)
     await type(bob, 'Very. ')
-    const lines = await server.exportHistory('news', 'rec-1')
+    const lines = await historyOf(server, 'news', 'rec-1')
     expect(verifyHistory(lines)).toMatchObject({ ok: true })
     const record = parsed(lines).find((entry) => entry.kind === 'record')
     expect(record).toMatchObject({ actor: { by: 'person:bob' }, refs: { record: '1', kind: 'status.changed' } })
@@ -327,7 +328,7 @@ describe('signed histories', () => {
     await type(bob, 'One. ')
     await type(bob, 'Two. ')
     await type(bob, 'Three. ')
-    const lines = (await server.exportHistory('news', 's-1')).split('\n').filter(Boolean)
+    const lines = (await historyOf(server, 'news', 's-1')).split('\n').filter(Boolean)
     const entries = lines.map((line) => JSON.parse(line) as { kind: string })
     expect(entries.some((entry) => entry.kind === 'signature')).toBe(true)
 
@@ -396,7 +397,7 @@ describe('requiring signatures', () => {
     await type(bob, 'One. ')
     await bob.save('First')
     await type(bob, 'Two. ')
-    return (await server.exportHistory('news', 'r-1')).split('\n').filter(Boolean)
+    return (await historyOf(server, 'news', 'r-1')).split('\n').filter(Boolean)
   }
 
   it('an export is signed to its end, and says how far', async () => {
@@ -443,7 +444,7 @@ describe('requiring signatures', () => {
     await type(bob, 'One. ')
     await bob.save('First')
     await server.prune('news', 'k-1', Date.now() + 1)
-    const lines = (await server.exportHistory('news', 'k-1')).split('\n').filter(Boolean)
+    const lines = (await historyOf(server, 'news', 'k-1')).split('\n').filter(Boolean)
     expect(verifyHistory(lines, { keys, requireSigned: true })).toMatchObject({ ok: true })
   })
 })
@@ -459,7 +460,7 @@ describe('retention', () => {
       await type(bob, 'Two. ')
       await server.prune('news', 'p-1', Date.now() + 1)
 
-      const lines = (await server.exportHistory('news', 'p-1')).split('\n').filter(Boolean)
+      const lines = (await historyOf(server, 'news', 'p-1')).split('\n').filter(Boolean)
       expect(verifyHistory(lines)).toMatchObject({ ok: true })
       expect(lines.every((line) => !('payload' in (JSON.parse(line) as object)))).toBe(true)
       // The past between versions is gone, and said to be
@@ -479,9 +480,56 @@ describe('who acted, by key', () => {
     await server.create('news', 'k-1', 'example/article', { body: [paragraph('p', 'Calm.')] })
     const bob = await open('bob', 'k-1')
     await type(bob, 'Cold. ')
-    const exported = await server.exportHistory('news', 'k-1')
+    const exported = await historyOf(server, 'news', 'k-1')
     expect(exported).not.toContain('Bob')
     expect(parsed(exported).at(-1)).toMatchObject({ actor: { by: 'person:bob' } })
     expect(await server.people('news', 'k-1')).toMatchObject({ 'person:bob': { kind: 'person', id: 'bob', name: 'Bob' } })
+  })
+})
+
+describe('exporting a long history', () => {
+  it('reads it from the store a page at a time, never whole', async () => {
+    const storage = memory()
+    const asked: Array<number | undefined> = []
+    const { history } = storage
+    storage.history = (namespace, id, from, limit) => {
+      asked.push(limit)
+      return history(namespace, id, from, limit)
+    }
+    const server = await start(storage)
+    await server.create('news', 'long', 'example/article', { body: [paragraph('p', 'Harbour')] })
+    const kept = (await storage.history('news', 'long')).length
+    const entry = (seq: number) => ({
+      doc: 'news/long', seq, from: seq, to: seq, layer: 'content', at: 0, until: 0, actor: { by: 'person:x' },
+      kind: 'edit', payloadHash: '', prevHash: '', hash: ''
+    })
+    await storage.appendHistory('news', 'long', Array.from({ length: 1100 }, (_, i) => entry(kept + i + 1)) as never, undefined)
+    asked.length = 0
+    const lines = (await historyOf(server, 'news', 'long')).split('\n')
+    expect(lines.length).toBeGreaterThanOrEqual(1100 + kept)
+    expect(asked.length).toBe(3)
+    expect(asked.every((limit) => limit === 500)).toBe(true)
+  })
+
+  it.each([['memory', () => memory()], ['SQLite', () => sqlite(':memory:')]] as const)(
+    'takes a page from %s', async (_name, make) => {
+      const storage = make()
+      const server = await start(storage)
+      await server.create('news', 'paged', 'example/article', { body: [paragraph('p', 'Harbour')] })
+      // Two people: two entries
+      await type(await open('bob', 'paged'), 'Cold. ')
+      await type(await open('alice', 'paged'), 'Very. ')
+      await historyOf(server, 'news', 'paged')
+      const all = await storage.history('news', 'paged')
+      expect(all.length).toBeGreaterThan(1)
+      expect(await storage.history('news', 'paged', 0, 1)).toEqual(all.slice(0, 1))
+    })
+
+  it('is checked as it is read', async () => {
+    const server = await start()
+    await server.create('news', 'streamed', 'example/article', { body: [paragraph('p', 'Harbour')] })
+    const bob = await open('bob', 'streamed')
+    await type(bob, 'Cold. ')
+    await expect(verifyHistory(server.exportHistory('news', 'streamed'))).resolves.toMatchObject({ ok: true })
   })
 })

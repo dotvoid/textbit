@@ -148,8 +148,8 @@ export interface Storage {
   addVersion(namespace: string, id: string, version: VersionInfo, state: Uint8Array, epoch: number | undefined): Promise<void>
   /** Adds entries to a document's history, in order; fenced by `epoch` as `append` is */
   appendHistory(namespace: string, id: string, entries: HistoryEntry[], epoch: number | undefined): Promise<void>
-  /** A document's history, after an entry on */
-  history(namespace: string, id: string, from?: number): Promise<HistoryEntry[]>
+  /** A document's history, after an entry on; at most `limit` entries when given */
+  history(namespace: string, id: string, from?: number, limit?: number): Promise<HistoryEntry[]>
   /** The content's state at a version */
   versionState(namespace: string, id: string, versionId: string): Promise<Uint8Array | undefined>
   /**
@@ -431,7 +431,7 @@ export interface QuorumServer {
    * A document's history as JSON Lines, every entry chained to the one before:
    * check it with `verifyHistory`
    */
-  exportHistory(namespace: string, id: string): Promise<string>
+  exportHistory(namespace: string, id: string): AsyncIterable<string>
   /**
    * Appends a record from code in this process, for an actor: checked as a
    * client's record is, by `authorize`, the policy and the type's record kinds

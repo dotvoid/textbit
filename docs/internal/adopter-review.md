@@ -203,3 +203,5 @@ Each fix is listed here as it is merged, with its commit.
   leading `#`; `rpc<T>`.
 - Smaller, server: presence names to a follower only documents it may read.
 - Smaller, server: `maxDocuments` caps what one server holds loaded.
+- Smaller, server: `exportHistory` is an async iterable of lines, read a page at a time
+  (`Storage.history` takes a `limit`); `verifyHistory` checks one as it reads.

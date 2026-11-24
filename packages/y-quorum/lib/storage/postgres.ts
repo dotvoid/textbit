@@ -423,11 +423,11 @@ export function postgres(db: PostgresClient, options: PostgresOptions = {}): Sto
       )
     },
 
-    history: async (namespace, id, from = 0) => {
+    history: async (namespace, id, from = 0, limit) => {
       const rows = await query(
         `SELECT entry::text AS entry, payload FROM ${t('history')}
-          WHERE namespace = $1 AND id = $2 AND seq > $3 ORDER BY seq`,
-        [namespace, id, from]
+          WHERE namespace = $1 AND id = $2 AND seq > $3 ORDER BY seq LIMIT $4`,
+        [namespace, id, from, limit ?? null]
       )
       return rows.map((row): HistoryEntry => ({
         ...json<Omit<HistoryEntry, 'payload'>>(row.entry),

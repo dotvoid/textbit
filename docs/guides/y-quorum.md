@@ -473,16 +473,17 @@ const people = await server.people('team-1', 'plan-1')
 
 ### Exporting and checking
 
-`server.exportHistory(namespace, id)` gives the history as JSON Lines, one entry per line.
-`verifyHistory` checks such an export with nothing but itself: every payload against its hash,
+`server.exportHistory(namespace, id)` gives the history as JSON Lines, one entry per line, as
+an async iterable: it reads the store a page at a time, so a long history is never held whole.
+`verifyHistory` checks such an export with nothing but itself, as it reads it, or a file of it
+as a string: every payload against its hash,
 every entry against its hash and the one before, and that together the entries cover the log
 without a gap. An entry whose payload was removed by retention is checked by the hash it kept.
 
 ```ts
 import { verifyHistory } from '@dotvoid/y-quorum'
 
-const lines = await server.exportHistory('team-1', 'plan-1')
-const verdict = verifyHistory(lines)
+const verdict = await verifyHistory(server.exportHistory('team-1', 'plan-1'))
 if (!verdict.ok) {
   console.error(`Entry ${verdict.seq}: ${verdict.reason}`)
 }
@@ -514,8 +515,10 @@ const server = createServer({
   signer: { keyId: 'history-2026', sign: (message) => sign(null, message, privateKey) }
 })
 
-const lines = await server.exportHistory('team-1', 'plan-1')
-const verdict = verifyHistory(lines, { keys: { 'history-2026': publicKey }, requireSigned: true })
+const verdict = await verifyHistory(server.exportHistory('team-1', 'plan-1'), {
+  keys: { 'history-2026': publicKey },
+  requireSigned: true
+})
 // { ok: true, entries: 42, head: '…', signedThrough: 41 }
 ```
 
@@ -851,7 +854,7 @@ const result = await server.transact('team-1', 'plan-1', importer, (content) => 
 | `reauthorize(match?)` | Asks `authorize` again for open documents, see [Starting a server](#starting-a-server) |
 | `disconnect(key)` | Closes a principal's connections, to sign them out |
 | `unreviewed(namespace, id)` | What agents wrote that no person has reviewed |
-| `exportHistory(namespace, id)` | The history as JSON Lines |
+| `exportHistory(namespace, id)` | The history as JSON Lines, an async iterable of lines: `for await (const line of …) out.write(line + '\n')` |
 | `prune(namespace, id, before)` | Retention |
 | `delete(namespace, id?)` | Deletes a document, or a namespace, everywhere it is kept: with `host`, the host's JSON too |
 | `close()` | Closes connections, stores every loaded document and lets go of its leases |
