@@ -128,3 +128,5 @@ Each fix is listed here as it is merged, with its commit.
   locks a document out.
 - M13, in part: an update that arrives early is held only for who may write its layer; anyone
   else's is refused at once, so a reader cannot make every write retry what it parked.
+- M14: settling, repairs and watcher projections wait for a pause in the writes, but never more
+  than five times their delay after the first, so steady writes no longer put them off.

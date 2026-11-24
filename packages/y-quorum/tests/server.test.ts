@@ -292,6 +292,28 @@ describe('presence, records, watching and saving', () => {
     expect((await watcher.next(ToClient.PROJECTION)).header.projection).toEqual({ due: '2026-12-01', 'meta.slug': 'harbour' })
   })
 
+  it('pushes watched fields while writes keep coming, not only once they stop', async () => {
+    await start()
+    const alice = await enter('alice')
+    const watcher = await enter('bob')
+    watcher.send(ToServer.OPEN, { ref: 3, namespace: 'news', id: 'plan-1', mode: 'watch', paths: ['meta.slug'] })
+    await watcher.next(ToClient.OPENED)
+    const a = await alice.open(1, 'news', 'plan-1')
+    const meta = a.doc.get('content').getAttr('meta') as Y.Node
+    // A write every 30 ms for a second, each sooner than the 100 ms the push waits
+    let seq = 0
+    const writing = setInterval(() => {
+      seq += 1
+      alice.change(1, a.doc, seq, () => meta.setAttr('slug', `harbour-${seq}`))
+    }, 30)
+    try {
+      const pushed = await watcher.next(ToClient.PROJECTION, () => true, 1000)
+      expect(pushed.header.projection).toEqual({ 'meta.slug': expect.stringMatching(/^harbour-/) })
+    } finally {
+      clearInterval(writing)
+    }
+  })
+
   it('tells followers of a namespace who has which document open, and doing what', async () => {
     await start()
     const alice = await enter('alice')

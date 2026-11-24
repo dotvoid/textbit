@@ -67,6 +67,21 @@ afterEach(async () => {
 })
 
 describe('what the host is given', () => {
+  it('the document while writes keep coming, not only once they stop', async () => {
+    const { documents, store } = kept()
+    const quorum = await start(host(store, { cache: memory() }))
+    await quorum.create('news', 'steady', 'example/article', { body: [paragraph('p', 'Harbour')] })
+    const service = { principal: { kind: 'service' as const, id: 'feed', name: 'Feed' } }
+    // A write every 10 ms for a second, each sooner than the 20 ms settling waits
+    const until = Date.now() + 1000
+    while (Date.now() < until && !documents.has('steady')) {
+      await quorum.transact('news', 'steady', service, (content) =>
+        ((content.getAttr('body') as Y.Node).get(0) as Y.Node).insert(0, 'x'))
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    }
+    expect(documents.has('steady')).toBe(true)
+  })
+
   it('the log position and incarnation the JSON is at', async () => {
     const { documents, store } = kept()
     const server = await start(host(store, { cache: memory() }))

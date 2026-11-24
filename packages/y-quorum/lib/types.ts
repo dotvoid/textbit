@@ -339,7 +339,8 @@ export interface ServerOptions {
   checkpointEvery?: number
   /**
    * Milliseconds after the last change before a storage that keeps JSON (`host`)
-   * is given an open document. Default: 2000.
+   * is given an open document; under steady writes, at most five times as long
+   * after the first. Default: 2000.
    */
   settleAfter?: number
   /**
@@ -348,7 +349,10 @@ export interface ServerOptions {
    * ones the editors have. Without, core's rules alone.
    */
   plugins?: Record<string, TBPluginDefinition[]>
-  /** Milliseconds after a person's write before what it broke is repaired. Default: 100. */
+  /**
+   * Milliseconds after a person's write before what it broke is repaired; under
+   * steady writes, at most five times as long after the first. Default: 100.
+   */
   repairAfter?: number
 }
 
