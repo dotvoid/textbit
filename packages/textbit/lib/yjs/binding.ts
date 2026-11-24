@@ -13,7 +13,8 @@
 // normalized, and not translated.
 import * as Y from '@y/y'
 import * as delta from 'lib0/delta'
-import { Editor, Element, Node, Path, Point, Text, type Descendant, type Operation } from 'slate'
+import { Editor, Element, Node, Path, Point, Text, Transforms, type Descendant, type Operation } from 'slate'
+import { rangeToRelativePositions, relativePositionsToRange } from './positions'
 import {
   attrsOf,
   blocksOf,
@@ -136,6 +137,13 @@ export function bindField(editor: Editor, field: Y.Node, options: TBBindOptions 
   let applyingOwn = false
 
   const read = () => fieldToValue(field, renderer)
+  // The selection before the editor's latest own change, for undo to put back
+  let selectionBefore: Positions | undefined
+  const keepSelection = () => {
+    selectionBefore = editor.selection && BOUND.has(editor)
+      ? rangeToRelativePositions(editor, editor.selection)
+      : undefined
+  }
   const write = (node: Y.Node, d: delta.DeltaAny) => {
     node.applyDelta(d, undefined, renderer ? { renderer } : undefined)
   }
@@ -159,6 +167,7 @@ export function bindField(editor: Editor, field: Y.Node, options: TBBindOptions 
       return
     }
     stats.local++
+    keepSelection()
     applyingOwn = true
     try {
       if (op.type === 'move_node') {
@@ -549,10 +558,27 @@ export function bindField(editor: Editor, field: Y.Node, options: TBBindOptions 
     trackedOrigins: new Set([origin]),
     ...(options.captureTimeout !== undefined ? { captureTimeout: options.captureTimeout } : {})
   })
+  // Undo puts the selection back where it was before the change, as Y.js
+  // keeps it: relative positions in the stack item, made before the change
+  // and found again after the undo, wherever others' typing moved the text
+  undoManager.on('stack-item-added', ({ stackItem }: { stackItem: { meta: Map<unknown, unknown> } }) => {
+    if (selectionBefore && !stackItem.meta.has(SELECTION)) {
+      stackItem.meta.set(SELECTION, selectionBefore)
+    }
+  })
+  undoManager.on('stack-item-popped', ({ stackItem }: { stackItem: { meta: Map<unknown, unknown> } }) => {
+    const kept = stackItem.meta.get(SELECTION) as Positions | undefined
+    const range = kept && relativePositionsToRange(editor, kept)
+    if (range) {
+      Transforms.select(editor, range)
+    }
+  })
   editor.undo = () => {
+    keepSelection()
     undoManager.undo()
   }
   editor.redo = () => {
+    keepSelection()
     undoManager.redo()
   }
 
@@ -595,6 +621,9 @@ export function bindField(editor: Editor, field: Y.Node, options: TBBindOptions 
   BOUND.set(editor, shared)
   return shared
 }
+
+type Positions = { anchor: Y.RelativePosition, focus: Y.RelativePosition }
+const SELECTION = 'textbit:selection'
 
 /** The Y.js node of a Slate element in a field, by its path */
 export function yNodeAtPath(editor: Editor, field: Y.Node, path: Path): Y.Node {

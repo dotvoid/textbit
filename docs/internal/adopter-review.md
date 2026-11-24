@@ -159,3 +159,5 @@ Each fix is listed here as it is merged, with its commit.
   told from Slate's own, so it is documented rather than detected.
 - M27: blocks without ids are matched by place and type, so a remote change updates them in
   place and the caret stays; `repairField` gives every element without an id one.
+- M29: a shared editor's undo puts the selection back, kept as relative positions in the stack
+  item's `meta`; redo puts it where it was at the undo.

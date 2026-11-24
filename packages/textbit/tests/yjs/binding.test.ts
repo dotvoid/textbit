@@ -416,3 +416,22 @@ describe('an editor of your own', () => {
     expect(Node.string(editor.children[0]).startsWith('X')).toBe(true)
   })
 })
+
+describe('undo in a shared editor', () => {
+  it('puts the selection back where it was before the change, and redo where it was at the undo', () => {
+    const { field } = seeded()
+    const editor = makeEditor()
+    bindField(editor, field)
+    const end = Editor.end(editor, [0])
+    Transforms.select(editor, end)
+    Transforms.insertText(editor, ' more')
+    // The person goes elsewhere, then undoes
+    const elsewhere = Editor.start(editor, [1])
+    Transforms.select(editor, elsewhere)
+    editor.undo()
+    expect(editor.selection).toEqual({ anchor: end, focus: end })
+    Transforms.select(editor, Editor.start(editor, [2]))
+    editor.redo()
+    expect(editor.selection).toEqual({ anchor: elsewhere, focus: elsewhere })
+  })
+})
