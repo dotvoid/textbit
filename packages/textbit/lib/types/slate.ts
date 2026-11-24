@@ -1,6 +1,6 @@
 import type { BaseEditor, BaseElement, BaseRange, BaseText, Element } from 'slate'
 import type { ReactEditor } from 'slate-react'
-import type { HistoryEditor } from 'slate-history'
+import type { History } from 'slate-history'
 import { DebounceFunction } from '../utils/debounce'
 import type { PendingDropsController } from './pendingDrops'
 
@@ -63,7 +63,19 @@ export type SpellcheckFunction = {
  * `createTextbitEditor`, which has no DOM: the DOM functions of `ReactEditor`
  * do not work on that one.
  */
-export type TextbitEditor = BaseEditor & ReactEditor & HistoryEditor & {
+export type TextbitEditor = BaseEditor & ReactEditor & {
+  /**
+   * Undoes the editor's last change: its own changes only, in a shared
+   * document, through Y.js; otherwise through slate-history
+   */
+  undo(): void
+  /** Redoes what `undo` took back */
+  redo(): void
+  /**
+   * slate-history's stacks, for an editor that is not shared. A shared one
+   * keeps its undo in Y.js, in `sharedOf(editor).undoManager`.
+   */
+  history?: History
   /** @internal The spellcheck results, by top-level element id */
   spellingLookupTable: Map<string, {
     lang: string
@@ -89,7 +101,7 @@ export type TextbitEditor = BaseEditor & ReactEditor & HistoryEditor & {
 /** @inline */
 type BaseTextbitElement = BaseElement & {
   /** What the element is; see {@link TextbitElement} */
-  class: 'leaf' | 'inline' | 'text' | 'block' | 'void'
+  class: 'inline' | 'text' | 'block' | 'void'
   /** The element's type: a plugin's name, or a child's full type such as `base/image/caption` */
   type: string
   /** @internal */
@@ -142,7 +154,7 @@ export type TextbitElement =
       /** A unique id */
       id: string
       /** What the element is; see {@link TextbitElement} */
-      class: 'leaf' | 'inline' | 'block' | 'void'
+      class: 'inline' | 'block' | 'void'
       /** The element's type: a plugin's name, or a child's full type such as `base/image/caption` */
       type: string
       /** What the plugin stores */
