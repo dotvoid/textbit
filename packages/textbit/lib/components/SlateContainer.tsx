@@ -104,7 +104,9 @@ export function SlateContainer(props: SlateContainerProps) {
     }
     const binding = bindField(editor, field, {
       origin: origin.current,
-      renderer
+      renderer,
+      // Others' changes wait for an input method's composition to end
+      isComposing: () => ReactEditor.isComposing(editor)
     })
     const stopCursor = awareness
       ? withSharedCursor(editor, awareness, cursor, () => ReactEditor.isFocused(editor))

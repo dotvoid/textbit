@@ -51,6 +51,12 @@ export interface TBBindOptions {
   undoScope?: Y.Node[]
   /** Milliseconds within which changes are undone together. Default: Y.js's, `500`. */
   captureTimeout?: number
+  /**
+   * Whether the editor is composing, as with an input method: others' changes
+   * wait until it is done, so the composition is not broken off.
+   * `Textbit.Root` gives slate-react's.
+   */
+  isComposing?: () => boolean
 }
 
 /** An editor's link to its text field, from `bindField` or `sharedOf` */
@@ -161,9 +167,16 @@ export function bindField(editor: Editor, field: Y.Node, options: TBBindOptions 
     }
   }
   editor.getDirtyPaths = (op) => (remote ? [] : getDirtyPaths(op))
-  setApply((op: Operation) => {
-    if (remote || op.type === 'set_selection') {
-      apply(op)
+  setApply((given: Operation) => {
+    if (remote || given.type === 'set_selection') {
+      applied?.push(given)
+      apply(given)
+      return
+    }
+    // Others' changes held while composing come first; the editor's own
+    // operation, made before them, moves with what they did
+    const op = held ? afterHeld(given) : given
+    if (!op) {
       return
     }
     stats.local++
@@ -315,6 +328,32 @@ export function bindField(editor: Editor, field: Y.Node, options: TBBindOptions 
     }
   }
 
+  // Others' changes waiting for a composition to end, and the operations
+  // applying them made, while they are recorded
+  let held = false
+  let applied: Operation[] | undefined
+  const composing = () => options.isComposing?.() === true
+  const { onChange } = editor
+  // A composition ends with a change, of the text or the selection
+  editor.onChange = (change) => {
+    onChange(change)
+    if (held && !composing()) {
+      held = false
+      reconcile()
+    }
+  }
+  function afterHeld(op: Operation): Operation | undefined {
+    held = false
+    const through: Operation[] = []
+    applied = through
+    try {
+      reconcile()
+    } finally {
+      applied = undefined
+    }
+    return transformed(op, through)
+  }
+
   // Y.js to Slate: inside blocks, block by block; when blocks come or go, the field
   const observer = (change: delta.DeltaAny) => {
     if (applyingOwn) {
@@ -322,6 +361,10 @@ export function bindField(editor: Editor, field: Y.Node, options: TBBindOptions 
       return
     }
     stats.remote++
+    if (held || composing()) {
+      held = true
+      return
+    }
     const blocks = changedBlocks(change)
     if (!blocks) {
       reconcile()
@@ -356,6 +399,8 @@ export function bindField(editor: Editor, field: Y.Node, options: TBBindOptions 
     if (applyingOwn) {
       // e.g. a renderer passing the editor's own change on to the content
       followOwn = true
+    } else if (composing()) {
+      held = true
     } else if (!remote) {
       reconcile()
     }
@@ -469,6 +514,9 @@ export function bindField(editor: Editor, field: Y.Node, options: TBBindOptions 
       })
       return
     }
+    if (reformat(path, a, b)) {
+      return
+    }
     const selection = editor.selection
     // The caret stays by the same character: past what changed, it moves by
     // what was added or removed before it
@@ -486,6 +534,77 @@ export function bindField(editor: Editor, field: Y.Node, options: TBBindOptions 
         editor.apply({ type: 'set_selection', properties: editor.selection, newProperties: { anchor: newAnchor, focus: newFocus } })
       }
     }
+  }
+
+  // The same text, formatted otherwise: leaves are split where the new ones
+  // begin, given the new marks and joined where they now match, so what did
+  // not change is not replaced and the caret goes with its character.
+  // False, doing nothing, when it is more than formatting.
+  function reformat(path: Path, a: Descendant[], b: Descendant[]): boolean {
+    if (!a.every(Text.isText) || !b.every(Text.isText)) {
+      return false
+    }
+    const before = a as Text[]
+    const after = b as Text[]
+    if (before.map((leaf) => leaf.text).join('') !== after.map((leaf) => leaf.text).join('') ||
+      (after.length > 1 && after.some((leaf) => leaf.text === ''))) {
+      return false
+    }
+    // Where each new leaf ends
+    const ends: number[] = []
+    let offset = 0
+    for (const leaf of after) {
+      offset += leaf.text.length
+      ends.push(offset)
+    }
+    // 1. Split, from the end so the paths before stay
+    let start = before.reduce((sum, leaf) => sum + leaf.text.length, 0)
+    for (let i = before.length - 1; i >= 0; i--) {
+      const leaf = before[i]
+      start -= leaf.text.length
+      for (let at = leaf.text.length - 1; at > 0; at--) {
+        if (ends.includes(start + at)) {
+          const marks = leafProperties(Node.get(editor, path.concat(i)) as Text)
+          editor.apply({ type: 'split_node', path: path.concat(i), position: at, properties: marks })
+        }
+      }
+    }
+    // 2. Each leaf now lies in one of the new ones: their marks
+    const element = Node.get(editor, path) as Element
+    const owner: number[] = []
+    offset = 0
+    let k = 0
+    element.children.forEach((child, i) => {
+      const leaf = child as Text
+      while (k < ends.length - 1 && offset >= ends[k]) {
+        k++
+      }
+      owner.push(k)
+      const wanted = after[k]
+      const properties: Record<string, unknown> = {}
+      const newProperties: Record<string, unknown> = {}
+      for (const key of keysOf(leaf as unknown as Record<string, unknown>, wanted as unknown as Record<string, unknown>)) {
+        const was = (leaf as unknown as Record<string, unknown>)[key]
+        const will = (wanted as unknown as Record<string, unknown>)[key]
+        if (key !== 'text' && canonical(was) !== canonical(will)) {
+          properties[key] = was
+          newProperties[key] = will
+        }
+      }
+      if (Object.keys(newProperties).length) {
+        editor.apply({ type: 'set_node', path: path.concat(i), properties, newProperties })
+      }
+      offset += leaf.text.length
+    })
+    // 3. Joined where they are one new leaf, from the end
+    for (let i = owner.length - 1; i > 0; i--) {
+      if (owner[i] === owner[i - 1]) {
+        const previous = Node.get(editor, path.concat(i - 1)) as Text
+        const marks = leafProperties(Node.get(editor, path.concat(i)) as Text)
+        editor.apply({ type: 'merge_node', path: path.concat(i), position: previous.text.length, properties: marks })
+      }
+    }
+    return true
   }
 
   function replaceText(path: Path, before: string, after: string) {
@@ -613,6 +732,7 @@ export function bindField(editor: Editor, field: Y.Node, options: TBBindOptions 
       undoManager.destroy()
       setApply(apply)
       editor.getDirtyPaths = getDirtyPaths
+      editor.onChange = onChange
       editor.undo = undo
       editor.redo = redo
       BOUND.delete(editor)
@@ -623,6 +743,37 @@ export function bindField(editor: Editor, field: Y.Node, options: TBBindOptions 
 }
 
 type Positions = { anchor: Y.RelativePosition, focus: Y.RelativePosition }
+
+// An operation made before others', moved through what theirs did; none when
+// what it changes is gone
+function transformed(op: Operation, through: Operation[]): Operation | undefined {
+  let current: Operation | undefined = op
+  for (const other of through) {
+    current = current && transformOne(current, other)
+  }
+  return current
+}
+
+function transformOne(op: Operation, other: Operation): Operation | undefined {
+  switch (op.type) {
+    case 'insert_text':
+    case 'remove_text': {
+      const point = Point.transform({ path: op.path, offset: op.offset }, other)
+      return point ? { ...op, path: point.path, offset: point.offset } : undefined
+    }
+    case 'move_node': {
+      const path = Path.transform(op.path, other)
+      const newPath = Path.transform(op.newPath, other)
+      return path && newPath ? { ...op, path, newPath } : undefined
+    }
+    case 'set_selection':
+      return op
+    default: {
+      const path = Path.transform(op.path, other)
+      return path ? { ...op, path } : undefined
+    }
+  }
+}
 const SELECTION = 'textbit:selection'
 
 /** The Y.js node of a Slate element in a field, by its path */
@@ -668,6 +819,11 @@ function changedBlocks(change: delta.DeltaAny): number[] | undefined {
 function at(offset: number): delta.DeltaBuilderAny {
   const d: delta.DeltaBuilderAny = delta.create()
   return offset ? d.retain(offset) : d
+}
+
+// Everything of a leaf but its text, shown-only marks included
+function leafProperties(leaf: Text): Partial<Text> {
+  return Object.fromEntries(Object.entries(leaf).filter(([key]) => key !== 'text')) as Partial<Text>
 }
 
 function keysOf(...objects: object[]): string[] {
