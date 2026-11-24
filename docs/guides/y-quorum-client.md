@@ -101,6 +101,9 @@ handle.on('closed', ({ code, reason }) => console.warn(code, reason))
 a document that does not exist or that the person may not see, and `not-allowed` where they
 may see it but not read it.
 
+`on` returns a function that stops listening, as `off` does: `const stop = handle.on('saved',
+show)`, then `stop()`, in a React effect's cleanup say. The client and watch handles do the same.
+
 - **`handle.content`** is the content's root `Y.Node`. Plain fields are its attributes, read
   with `getAttr` and set with `setAttr`; objects, lists and text fields are nodes held in
   attributes. `handle.doc` is the Y.Doc. `toJSON(node, schema)` gives the content as JSON.

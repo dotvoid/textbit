@@ -75,6 +75,20 @@ describe('the client', () => {
     expect(timers().reconnectTimer?.hasRef()).toBe(true)
   })
 
+  it('stops listening with what on returns', async () => {
+    const client = connect()
+    const handle = await client.open('plans', 'one')
+    const told: string[] = []
+    const stop = handle.on('unsaved', () => told.push('unsaved'))
+    handle.content.setAttr('status', 'first')
+    await handle.flush()
+    stop()
+    handle.content.setAttr('status', 'second')
+    await handle.flush()
+    expect(told).toEqual(['unsaved'])
+    expect(typeof client.on('status', () => undefined)).toBe('function')
+  })
+
   it('opens a document with what the server has', async () => {
     const client = connect()
     const handle = await client.open('plans', 'one')

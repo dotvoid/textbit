@@ -170,7 +170,8 @@ export interface Client {
   readonly ready: Promise<Welcome>
   readonly principal: Principal | undefined
   readonly status: Status
-  on<K extends keyof ClientEvents>(event: K, fn: (arg: ClientEvents[K]) => void): void
+  /** Listens to an event; returns a function that stops listening, as `off` does */
+  on<K extends keyof ClientEvents>(event: K, fn: (arg: ClientEvents[K]) => void): () => void
   off<K extends keyof ClientEvents>(event: K, fn: (arg: ClientEvents[K]) => void): void
   open(namespace: string, id: string, options?: WaitOptions): Promise<DocumentHandle>
   watch(namespace: string, id: string, paths: string[], options?: WaitOptions): Promise<WatchHandle>
@@ -298,14 +299,16 @@ export interface DocumentHandle {
    * log position. For "stored", without a version, `flush`.
    */
   save(label?: string): Promise<number>
-  on<K extends keyof DocumentEvents>(event: K, fn: (arg: DocumentEvents[K]) => void): void
+  /** Listens to an event; returns a function that stops listening, as `off` does */
+  on<K extends keyof DocumentEvents>(event: K, fn: (arg: DocumentEvents[K]) => void): () => void
   off<K extends keyof DocumentEvents>(event: K, fn: (arg: DocumentEvents[K]) => void): void
   release(): void
 }
 
 export interface WatchHandle {
   readonly value: Record<string, unknown>
-  on<K extends keyof WatchEvents>(event: K, fn: (arg: WatchEvents[K]) => void): void
+  /** Listens to an event; returns a function that stops listening, as `off` does */
+  on<K extends keyof WatchEvents>(event: K, fn: (arg: WatchEvents[K]) => void): () => void
   off<K extends keyof WatchEvents>(event: K, fn: (arg: WatchEvents[K]) => void): void
   release(): void
 }
@@ -328,13 +331,14 @@ type Fn<A> = (arg: A) => void
 class Emitter<E extends object> {
   private listeners = new Map<keyof E, Set<Fn<never>>>()
 
-  on<K extends keyof E>(event: K, fn: Fn<E[K]>): void {
+  on<K extends keyof E>(event: K, fn: Fn<E[K]>): () => void {
     let set = this.listeners.get(event)
     if (!set) {
       set = new Set()
       this.listeners.set(event, set)
     }
     set.add(fn)
+    return () => this.off(event, fn)
   }
 
   off<K extends keyof E>(event: K, fn: Fn<E[K]>): void {
@@ -539,8 +543,8 @@ class QuorumClient implements Client {
     this.connect()
   }
 
-  on<K extends keyof ClientEvents>(event: K, fn: Fn<ClientEvents[K]>): void {
-    this.events.on(event, fn)
+  on<K extends keyof ClientEvents>(event: K, fn: Fn<ClientEvents[K]>): () => void {
+    return this.events.on(event, fn)
   }
 
   off<K extends keyof ClientEvents>(event: K, fn: Fn<ClientEvents[K]>): void {
@@ -1729,8 +1733,8 @@ class QuorumClient implements Client {
 class Listeners<E extends object> {
   readonly events = new Emitter<E>()
 
-  on<K extends keyof E>(event: K, fn: Fn<E[K]>): void {
-    this.events.on(event, fn)
+  on<K extends keyof E>(event: K, fn: Fn<E[K]>): () => void {
+    return this.events.on(event, fn)
   }
 
   off<K extends keyof E>(event: K, fn: Fn<E[K]>): void {
