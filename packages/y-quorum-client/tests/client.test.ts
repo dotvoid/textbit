@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as Y from '@y/y'
 import { createClient, type Client, type DocumentHandle, type Rejection } from '../lib/client'
 import { ToServer } from '../lib/protocol'
+import { setPresenceField } from '@dotvoid/textbit/headless'
 import { startServer, waitFor, type FakeServer } from './fakeServer'
 
 let server: FakeServer
@@ -45,6 +46,17 @@ describe('the client', () => {
     expect(refusals).toEqual(['unauthenticated'])
     await new Promise((resolve) => setTimeout(resolve, 300))
     expect(server.framesOf(ToServer.HELLO)).toHaveLength(1)
+  })
+
+  it('sends no presence for a document until something shows itself', async () => {
+    const client = connect()
+    const handle = await client.open('plans', 'one')
+    expect(handle.awareness.getLocalState()).toBeNull()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(server.framesOf(ToServer.AWARENESS)).toHaveLength(0)
+    setPresenceField(handle.awareness, 'selection', { anchor: 1 })
+    await waitFor(() => server.framesOf(ToServer.AWARENESS).length === 1)
+    expect(handle.awareness.getLocalState()).toEqual({ selection: { anchor: 1 } })
   })
 
   it('opens a document with what the server has', async () => {

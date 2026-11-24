@@ -5,6 +5,7 @@ import { Text, Bold, Italic, Link, Image, UnorderedList, Table, Blockquote } fro
 import {
   createAgentPresence, createDocumentAgent, createAgentTools, type EditOperation, type EditResult
 } from '../lib'
+import { fieldAwareness } from './_awareness'
 
 const PLUGINS = [Text(), Bold(), Italic(), Link(), Image(), UnorderedList(), Table(), Blockquote()]
 
@@ -317,9 +318,9 @@ describe('what the review found', () => {
   test('a failed edit leaves the agent idle, not reading', () => {
     const editor = createTextbitEditor({ plugins: PLUGINS, value: document() })
     let status: string | undefined
-    const presence = createAgentPresence({ setLocalStateField: (_field, value) => {
+    const presence = createAgentPresence(fieldAwareness((_field, value) => {
       status = (value as { status?: string } | null)?.status
-    } }, { name: 'Assistant' })
+    }), { name: 'Assistant' })
     const agent = createDocumentAgent(editor, { plugins: PLUGINS, presence })
     agent.read()
     expect(status).toBe('reading')

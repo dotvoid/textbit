@@ -174,7 +174,7 @@ describe('presence', () => {
     const entries: PresenceEntry[][] = []
     watcher.presence('news', (current) => entries.push(current))
     const handle = await open('alice')
-    handle.awareness.setLocalStateField('cursor', 1)
+    handle.awareness.setLocalState({ cursor: 1 })
     const other = await open('bob')
     await until(() => entries.some((current) => current.some((entry) => entry.principal.id === 'alice')) &&
       [...other.awareness.getStates().values()].some((state) => state.cursor === 1))

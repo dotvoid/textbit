@@ -1143,7 +1143,7 @@ class QuorumClient implements Client {
       commentsDoc: new Y.Doc(),
       suggestionsDoc: newFork(),
       forked: false,
-      awareness: new Awareness(doc),
+      awareness: noPresence(new Awareness(doc)),
       detach: () => undefined,
       type: '',
       incarnation: '',
@@ -1607,7 +1607,7 @@ class QuorumClient implements Client {
       state.doc = aside.doc
       state.content = aside.doc.get('content')
       state.awareness.destroy()
-      state.awareness = new Awareness(aside.doc)
+      state.awareness = noPresence(new Awareness(aside.doc))
       state.awareness.setLocalState(presence)
     }
     if (aside.commentsDoc) {
@@ -1964,6 +1964,13 @@ function newFork(): Y.Doc {
 }
 
 /** An empty Y.Doc to start a layer again in, under a client id of its own */
+// An awareness showing nobody until something shows itself, an editor's
+// cursor say: a document open only to be listed sends no presence
+function noPresence(awareness: Awareness): Awareness {
+  awareness.setLocalState(null)
+  return awareness
+}
+
 // Local updates by layer, in order
 function byLayer(local: LocalUpdate[]): Partial<Record<Layer, Uint8Array[]>> {
   const out: Partial<Record<Layer, Uint8Array[]>> = {}

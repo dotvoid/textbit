@@ -6,6 +6,7 @@ import * as Y from '@y/y'
 import type { Awareness } from '@y/protocols/awareness'
 import type { Editor, Range } from 'slate'
 import { pointToRelativePosition, relativePositionToPoint } from './positions'
+import { setPresenceField } from './presence'
 
 /** How a cursor is shared */
 export interface TBCursorOptions {
@@ -47,7 +48,7 @@ export function withSharedCursor(
   const stateField = options.stateField ?? 'selection'
   const dataField = options.dataField ?? 'data'
   if (options.data) {
-    awareness.setLocalStateField(dataField, options.data)
+    setPresenceField(awareness, dataField, options.data)
   }
   let sent = ''
   const { onChange } = editor
@@ -63,7 +64,7 @@ export function withSharedCursor(
     const json = JSON.stringify(state)
     if (json !== sent) {
       sent = json
-      to.setLocalStateField(field, state)
+      setPresenceField(to, field, state)
     }
   }
 

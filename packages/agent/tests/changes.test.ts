@@ -4,6 +4,7 @@ import * as Y from '@y/y'
 import { createTextbitEditor, AGENT_PRESENCE_FIELD, type TBAgentChange as AgentChange, type TBAgentPresence as AgentPresenceState, seedField, relativePositionToPoint } from '@dotvoid/textbit/headless'
 import { Text, Bold } from '@dotvoid/textbit-plugins/definitions'
 import { createDocumentAgent, createAgentPresence } from '../lib'
+import { fieldAwareness } from './_awareness'
 
 const PLUGINS = [Text(), Bold()]
 
@@ -26,11 +27,11 @@ function setup() {
   const person = connect(personDoc)
 
   let state: AgentPresenceState | null = null
-  const presence = createAgentPresence({ setLocalStateField: (field, value) => {
+  const presence = createAgentPresence(fieldAwareness((field, value) => {
     if (field === AGENT_PRESENCE_FIELD) {
       state = value as AgentPresenceState | null
     }
-  } }, { name: 'Assistant' })
+  }), { name: 'Assistant' })
   const agent = createDocumentAgent(server, { plugins: PLUGINS, presence })
   const sync = () => {
     Y.applyUpdate(personDoc, Y.encodeStateAsUpdate(agentDoc, Y.encodeStateVector(personDoc)))

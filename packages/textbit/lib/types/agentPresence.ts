@@ -15,7 +15,7 @@ export type AgentStatus = 'thinking' | 'reading' | 'writing' | 'idle'
  * An agent's presence, the value of its awareness field `textbitAgent`:
  *
  * ```ts
- * awareness.setLocalStateField(AGENT_PRESENCE_FIELD, {
+ * setPresenceField(awareness, AGENT_PRESENCE_FIELD, {
  *   name: 'Writing assistant', color: '#7c3aed', status: 'writing', blocks: [blockId]
  * })
  * ```

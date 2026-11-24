@@ -21,3 +21,4 @@ export {
   type TBCursorOptions,
   type TBRemoteCursor
 } from './cursors'
+export { setPresenceField, type PresenceTarget as TBPresenceTarget } from './presence'

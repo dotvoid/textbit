@@ -4,6 +4,7 @@ import { Editor as SlateEditor } from 'slate'
 import { useSlate } from 'slate-react'
 import * as Y from '@y/y'
 import { pointToRelativePosition, relativePositionToPoint } from '../yjs/positions'
+import { setPresenceField } from '../yjs/presence'
 import { useSharedAwareness } from './SharedAwarenessContext'
 import { PendingDropsContext, type PendingDrop, type PendingDropsContextValue } from './PendingDropsContext'
 
@@ -143,7 +144,7 @@ export function PendingDropsProvider({ editor: editorProp, children }: {
 
     // `null` (rather than []) leaves the field cleared when we have nothing to
     // broadcast, keeping the awareness footprint minimal.
-    awareness.setLocalStateField('pendingDrops', outgoing.length ? outgoing : null)
+    setPresenceField(awareness, 'pendingDrops', outgoing.length ? outgoing : null)
   }, [activeEditor, awareness, entries])
 
   // Clear our field on Provider unmount so peers see it vanish immediately —
@@ -151,7 +152,7 @@ export function PendingDropsProvider({ editor: editorProp, children }: {
   useEffect(() => {
     if (!awareness) return
     return () => {
-      awareness.setLocalStateField('pendingDrops', null)
+      setPresenceField(awareness, 'pendingDrops', null)
     }
   }, [awareness])
 

@@ -4,6 +4,7 @@ import * as Y from '@y/y'
 import { createTextbitEditor, AGENT_PRESENCE_FIELD, seedField } from '@dotvoid/textbit/headless'
 import { Text, Bold } from '@dotvoid/textbit-plugins/definitions'
 import { createDocumentAgent, createAgentPresence } from '../lib'
+import { fieldAwareness } from './_awareness'
 
 const PLUGINS = [Text(), Bold()]
 const paragraph = (id: string, text: string) =>
@@ -100,7 +101,7 @@ describe('a run of agent edits', () => {
 describe('presence', () => {
   test('follows the agent: thinking, reading, back to thinking once an edit is made, idle', () => {
     const states: unknown[] = []
-    const awareness = { setLocalStateField: (field: string, value: unknown) => states.push([field, value]) }
+    const awareness = fieldAwareness((field, value) => states.push([field, value]))
     const editor = createTextbitEditor({ plugins: PLUGINS, value: [paragraph('aaaaaaaa-1', 'One')] })
     const agent = createDocumentAgent(editor, {
       plugins: PLUGINS,
