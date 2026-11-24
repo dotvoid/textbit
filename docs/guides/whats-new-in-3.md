@@ -15,8 +15,8 @@ candidate, `@y/y` 14.0.0-rc.30, and checked again at each new one.
 | `@dotvoid/textbit-plugins` | 1.0.0 |
 | `@dotvoid/textbit-styles` | 1.0.0 |
 | `@dotvoid/textbit-agent` | 1.0.0, new |
-| `@dotvoid/y-quorum` | new: the server |
-| `@dotvoid/y-quorum-client` | new: its client |
+| `@dotvoid/y-quorum` | 1.0.0, new: the server |
+| `@dotvoid/y-quorum-client` | 1.0.0, new: its client |
 
 Coming from 2.x? Read [Upgrading from 2.x](./upgrading-from-2.md).
 

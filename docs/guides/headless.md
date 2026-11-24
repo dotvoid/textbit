@@ -52,7 +52,7 @@ as it is made, as in the editor.
 |---|---|
 | `plugins` | The plugin definitions. Plugins with views work too; the views are not used. Without any, core's plain paragraph. |
 | `value` | The document, when it is not shared |
-| `lang` | The document's language, `'en'` when not given |
+| `lang` | The document's language. Not given: the runtime's, `navigator.language`, which browsers and Node 21 or later have, else `'en'`. On a server, give it: the machine's language is rarely the document's. |
 | `shared` | A text field of a Y.js 14 document to edit, a `Y.Node`. See below. |
 | `origin` | With `shared`: the origin of this editor's own changes, to recognise them elsewhere |
 | `renderer` | With `shared`: show the field through a Y.js 14 renderer, such as the suggestions view of a fork |

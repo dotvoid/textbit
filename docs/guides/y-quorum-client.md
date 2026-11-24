@@ -37,7 +37,8 @@ const { principal, namespaces, limits } = await client.ready
 - **`ready`** resolves when the server has welcomed the client: who it takes the client to be,
   the namespaces it may enter and the limits of the connection. It rejects when the first
   token is refused. A token the server could not check, its identity provider not answering,
-  is not refused: the client tries again and `ready` waits.
+  is not refused: the client tries again and `ready` waits. So does a server that cannot be
+  reached: `ready` never rejects for that. Watch `status`, or race `ready` with a timer.
 - **`status`** is `connecting`, `connected`, `disconnected`, `unauthenticated` or `closed`. A
   lost connection is tried again by itself, after a short wait that grows to ten seconds. The
   client pings the server and gives up on a connection that has been silent for a minute,
@@ -97,7 +98,19 @@ handle.content.setAttr('status', 'ready')
 const title = handle.content.getAttr('title') // a text field: a Y.Node
 console.log(title instanceof Y.Node, toJSON(handle.content, plan.content))
 
-handle.content.on('delta', () => render(toJSON(handle.content, plan.content)))
+// `delta` comes for any change in the tree, typing in a text field included
+const render = () => show(toJSON(handle.content, plan.content))
+let content = handle.content
+content.on('delta', render)
+// A rebuilt content is a new tree: listen to it instead
+handle.on('rebuilt', ({ layer }) => {
+  if (layer === 'content') {
+    content.off('delta', render)
+    content = handle.content
+    content.on('delta', render)
+    render()
+  }
+})
 handle.on('capabilities', (capabilities) => console.log(capabilities.write))
 handle.on('closed', ({ code, reason }) => console.warn(code, reason))
 ```
@@ -208,7 +221,8 @@ editor.release() // closed after the grace period, once everything is stored
   Release each when its view goes.
 - **A released document stays open for a grace period,** two seconds by default (`grace` in
   `createClient`), so a list that renders again does not close and reopen it. It is closed
-  only once everything changed in it is stored.
+  only once every change and record made in it is stored. `client.close()` does not wait:
+  use `close({ flush: true })`.
 
 ## Text fields and editors
 
@@ -485,6 +499,8 @@ await handle.flush()
 ```
 
 - **`hasUnsavedChanges`** is whether some change or record has not been acknowledged yet.
+  After a rejection it is false although nothing was stored: the refused changes were handed
+  back with `rejected`, and are the app's to keep.
   `unsaved` is emitted when one is made where all was stored, and `saved` when everything is.
 - **`flush()`** resolves once everything this client wrote or recorded so far is stored, with
   the log position. It rejects when the server refuses some of it, or the document closes,
