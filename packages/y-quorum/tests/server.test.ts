@@ -96,15 +96,13 @@ describe('the handshake', () => {
     clients.push(stranger)
     stranger.send(ToServer.HELLO, { protocol: 1, token: 'mallory' })
     expect((await stranger.next(ToClient.REFUSED)).header.code).toBe('unauthenticated')
-    await new Promise((resolve) => setTimeout(resolve, 50))
-    expect(stranger.closed?.code).toBe(4401)
+    await expect.poll(() => stranger.closed?.code).toBe(4401)
 
     const old = await RawClient.connect(port)
     clients.push(old)
     old.send(ToServer.HELLO, { protocol: 0, token: 'alice' })
     expect((await old.next(ToClient.REFUSED)).header.code).toBe('stale-protocol')
-    await new Promise((resolve) => setTimeout(resolve, 50))
-    expect(old.closed?.code).toBe(4426)
+    await expect.poll(() => old.closed?.code).toBe(4426)
   })
 
   it('keeps people to their namespaces', async () => {
