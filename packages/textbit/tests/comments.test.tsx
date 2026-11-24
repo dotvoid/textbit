@@ -39,6 +39,15 @@ describe('anchors', () => {
     expect(resolveAnchor(editor, anchor)).toEqual({ anchor: { path: [0, 0], offset: 37 }, focus: { path: [0, 0], offset: 44 } })
   })
 
+  test('follow their text into the block after theirs when the paragraph is split before it', () => {
+    const editor = createTextbitEditor({ value: doc() })
+    const anchor = commentAnchor(editor, second)!
+    // Enter after "winter,": the rest, the quote with it, is a new block
+    Transforms.splitNodes(editor, { at: { path: [0, 0], offset: 22 } })
+    expect(editor.children).toHaveLength(3)
+    expect(resolveAnchor(editor, anchor)).toEqual({ anchor: { path: [1, 0], offset: 9 }, focus: { path: [1, 0], offset: 16 } })
+  })
+
   test('across blocks, are found where they were made', () => {
     const editor = createTextbitEditor({ value: doc() })
     const across = { anchor: { path: [0, 0], offset: 39 }, focus: { path: [1, 0], offset: 5 } }

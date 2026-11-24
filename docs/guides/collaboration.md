@@ -137,6 +137,25 @@ Content no plugin knows is never repaired; see
 missing a plugin leaves that plugin's objects as they are, rather than repairing them to rules
 it does not have.
 
+## What concurrent edits can lose
+
+Y.js merges typing in the same text without loss. Changes to the blocks themselves are another
+matter: Y.js 14 has no split, join or move of a node, so textbit writes them as deletes and
+inserts. Where two people do these at the same moment:
+
+- **Joining two paragraphs** (Backspace at the start of the second) loses what someone else
+  types in the second one at the same time.
+- **Enter in a paragraph** keeps the larger half as it is, and makes the smaller one anew. Typing
+  in the larger half at the same time stays; typing in the smaller half is lost, and positions
+  anchored there (cursors, comments by position) fall to the edge of the split.
+- **Moving a block** is a copy and a delete. Two people moving the same block at once leave two
+  copies, which the repair removes; typing in the block while it moves is lost.
+
+Each is rare, and lasts only the moment the two changes cross. For anything anchored in the
+text, as comments are, keep the block's id and the quoted words beside any relative position:
+the anchor is found again by them when the position is lost. Textbit's comments do this, and
+look for a quote in the few blocks after its own when a paragraph was split before it.
+
 ## Writing from a server
 
 ```ts

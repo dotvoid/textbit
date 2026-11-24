@@ -489,3 +489,24 @@ describe('others’ formatting and an editor composing', () => {
     expect(toSlateValue(other.get('f'))).toEqual(toSlateValue(one.get('f')))
   })
 })
+
+describe('Enter in a paragraph someone is typing in', () => {
+  it('keeps the larger half as it is: what is typed there at the same time stays there', () => {
+    const one = new Y.Doc()
+    seedField(one.get('f'), [{ id: 'p', type: 'base/text', class: 'text', children: [{ text: 'Short. A much longer second half' }] }] as never)
+    const other = new Y.Doc()
+    Y.applyUpdate(other, Y.encodeStateAsUpdate(one))
+    const a = makeEditor()
+    bindField(a, one.get('f'))
+    const b = makeEditor()
+    bindField(b, other.get('f'))
+    // At once: a presses Enter after "Short. ", b types near the end
+    Transforms.splitNodes(a, { at: { path: [0, 0], offset: 7 } })
+    Transforms.insertText(b, ' of it', { at: Editor.end(b, [0]) })
+    Y.applyUpdate(other, Y.encodeStateAsUpdate(one, Y.encodeStateVector(other)))
+    Y.applyUpdate(one, Y.encodeStateAsUpdate(other, Y.encodeStateVector(one)))
+    expect(a.children.map((block) => Node.string(block))).toEqual(['Short. ', 'A much longer second half of it'])
+    expect(b.children.map((block) => Node.string(block))).toEqual(['Short. ', 'A much longer second half of it'])
+    expect((a.children[0] as SlateElement).id).toBe('p')
+  })
+})
