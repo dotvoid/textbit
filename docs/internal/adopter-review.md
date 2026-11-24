@@ -180,3 +180,5 @@ Each fix is listed here as it is merged, with its commit.
 - `TBEditor` has `undo()`, `redo()` and an optional `history`, not slate-history's
   `HistoryEditor`; an element's `class` no longer allows `'leaf'` (a mark plugin's still does).
 - Core's main entry no longer re-exports Slate's values and types: one `Text`, the plugin.
+- `lib0` is a peer of core, the client and the server, shared with Y.js. The Y.js peers stay
+  exact until Y.js 14 is final; the package versions become 3.0.0 at the release.

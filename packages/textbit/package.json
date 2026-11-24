@@ -51,6 +51,7 @@
   "peerDependencies": {
     "@y/protocols": "1.0.6-rc.1",
     "@y/y": "14.0.0-rc.30",
+    "lib0": "^1.0.0-rc.36",
     "react": "^18.0.0 || ^19.0.0",
     "react-dom": "^18.0.0 || ^19.0.0",
     "slate": "^0.147.4",
@@ -73,6 +74,7 @@
     "eslint-plugin-react-refresh": "^0.4.20",
     "globals": "^16.2.0",
     "jsdom": "^27.1.0",
+    "lib0": "^1.0.0-rc.36",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "ts-node": "^10.9.2",
@@ -84,7 +86,6 @@
   },
   "dependencies": {
     "is-hotkey": "^0.2.0",
-    "lib0": "^1.0.0-rc.36",
     "slate-history": "^0.144.0"
   }
 }

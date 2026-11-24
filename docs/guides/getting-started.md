@@ -19,7 +19,8 @@ npm install @dotvoid/textbit @dotvoid/textbit-plugins @dotvoid/textbit-styles
 | `@dotvoid/textbit-styles` | A default look, in plain CSS with custom properties |
 
 The editor's peer dependencies are installed along with it by npm: `react` and `react-dom`
-(18 or 19), `slate` and `slate-react` (0.147), and Y.js 14: `@y/y` and `@y/protocols`. The Y.js
+(18 or 19), `slate` and `slate-react` (0.147), and Y.js 14: `@y/y`, `@y/protocols` and
+`lib0`, which textbit shares with Y.js rather than bringing a copy of its own. The Y.js
 packages are needed even when you do not collaborate: the editor is built to collaborate, and
 loads them either way. Y.js 14 is a release candidate, so npm installs the exact version textbit
 names.
