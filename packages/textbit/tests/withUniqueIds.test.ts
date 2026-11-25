@@ -1,5 +1,5 @@
-import { describe, test, expect } from 'vitest'
-import { Transforms, createEditor, type Descendant, type Editor, type Element } from 'slate'
+import { describe, test, expect, vi } from 'vitest'
+import { Editor, Transforms, createEditor, type Descendant, type Element } from 'slate'
 import * as Y from '@y/y'
 import { bindField, fieldToValue, seedField } from '../lib/yjs'
 import { withUniqueIds } from '../lib/with/withUniqueIds'
@@ -357,5 +357,24 @@ describe('withUniqueIds — remote changes', () => {
     const [first, second] = editor.children as { id?: string }[]
     expect(second.id).not.toBe(first.id)
     expect((fieldToValue(field)[1] as { id?: string }).id).toBe(second.id)
+  })
+})
+
+describe('withUniqueIds — many inserts', () => {
+  test('reads the document’s ids once for a run of inserts, not once per insert', () => {
+    const editor = makeEditor([{ id: 'p0', type: 'base/text', class: 'text', children: [{ text: 'Zero' }] } as Descendant])
+    const nodes = vi.spyOn(Editor, 'nodes')
+    for (let n = 1; n <= 50; n++) {
+      editor.apply({
+        type: 'insert_node',
+        path: [n],
+        node: { id: n % 10 === 0 ? 'p0' : undefined, type: 'base/text', class: 'text', children: [{ text: `${n}` }] } as Descendant
+      })
+    }
+    const walks = nodes.mock.calls.filter(([, options]) => options?.mode === 'all').length
+    nodes.mockRestore()
+    expect(walks).toBeLessThanOrEqual(1)
+    const ids = editor.children.map((node) => (node as Element).id)
+    expect(new Set(ids).size).toBe(51)
   })
 })

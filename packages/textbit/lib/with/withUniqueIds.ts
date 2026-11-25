@@ -1,4 +1,4 @@
-import { Editor, Element, type Node } from 'slate'
+import { Editor, Element, type Descendant, type Node } from 'slate'
 import { sharedOf } from '../yjs/binding'
 
 /*
@@ -8,14 +8,21 @@ import { sharedOf } from '../yjs/binding'
  * or with another id appearing earlier in the same subtree.
  */
 
-type NodeWithId = Partial<Node> & {
-  id?: string
-}
-
 export function withUniqueIds(editor: Editor) {
   const { apply } = editor
+  // The ids in the document, for the document as it was when they were read:
+  // kept up to date across inserts, read again after anything else
+  let index: { children: Descendant[], ids: Set<string> } | undefined
+  let applied = 0
+  const idsNow = (): Set<string> => {
+    if (index?.children !== editor.children) {
+      index = { children: editor.children, ids: collectExistingIds(editor) }
+    }
+    return index.ids
+  }
 
   editor.apply = (operation) => {
+    applied++
     // A remote change is the shared document's state. Rewriting it here would
     // only change this copy, which then disagrees with every other.
     if (isRemote(editor)) {
@@ -23,16 +30,22 @@ export function withUniqueIds(editor: Editor) {
     }
 
     if (operation.type === 'insert_node') {
-      const rewritten = rewriteSubtreeIds(editor, operation.node)
-      if (rewritten) {
-        return apply({ ...operation, node: rewritten })
+      const ids = idsNow()
+      const rewritten = rewriteSubtreeIds(ids, operation.node)
+      const before = applied
+      apply(rewritten ? { ...operation, node: rewritten } : operation)
+      // Nothing else changed the document meanwhile: the index holds, with
+      // the inserted ids in it already
+      if (applied === before && index?.ids === ids) {
+        index.children = editor.children
       }
+      return
     }
 
     if (operation.type === 'split_node') {
       const node = operation.properties
 
-      if ('id' in node && typeof node.id === 'string' && idExists(editor, node)) {
+      if ('id' in node && typeof node.id === 'string' && idsNow().has(node.id)) {
         return apply({
           ...operation,
           properties: {
@@ -60,10 +73,9 @@ function isRemote(editor: Editor): boolean {
  * earlier in the walk). Returns a cloned node with rewrites applied, or null if
  * no rewrite was necessary.
  */
-function rewriteSubtreeIds(editor: Editor, inputNode: Node): Node | null {
+function rewriteSubtreeIds(existing: Set<string>, inputNode: Node): Node | null {
   if (!Element.isElement(inputNode)) return null
 
-  const existing = collectExistingIds(editor)
   let changed = false
 
   const clone = structuredClone(inputNode)
@@ -96,16 +108,4 @@ function collectExistingIds(editor: Editor): Set<string> {
   return ids
 }
 
-function idExists(editor: Editor, node: NodeWithId): boolean {
-  if (!node.id) {
-    return false
-  }
 
-  const existingNodes = Array.from(Editor.nodes(editor, {
-    at: [],
-    mode: 'all',
-    match: (n) => !Editor.isEditor(n) && Element.isElement(n) && n.id === node.id
-  }))
-
-  return existingNodes.length > 0
-}

@@ -52,6 +52,13 @@ export interface TBBindOptions {
   /** Milliseconds within which changes are undone together. Default: Y.js's, `500`. */
   captureTimeout?: number
   /**
+   * An undo to use rather than a new one, tracking this binding's `origin`:
+   * kept, not destroyed, when the binding is released, so binding the field
+   * again keeps what can be undone. `undoScope` and `captureTimeout` are then
+   * its own.
+   */
+  undoManager?: Y.UndoManager
+  /**
    * Whether the editor is composing, as with an input method: others' changes
    * wait until it is done, so the composition is not broken off.
    * `Textbit.Root` gives slate-react's.
@@ -75,6 +82,12 @@ export interface TBSharedField {
    * neither in its undo nor the person's in the document's history.
    */
   withOrigin(origin: unknown, change: () => void): void
+  /**
+   * Makes the editor's changes in `change` one Y.js transaction, under the
+   * origin of now: one update for others, one step to undo. An agent's edit,
+   * many operations, is one change this way.
+   */
+  batch(change: () => void): void
   /** The origin changes are made under now: this editor's, or the one `withOrigin` set */
   currentOrigin(): unknown
   /** Whether the editor is applying someone else's change: plugins must leave those alone */
@@ -141,6 +154,8 @@ export function bindField(editor: Editor, field: Y.Node, options: TBBindOptions 
   // writes is its own by this, not by origin: another editor may write under
   // the same origin, and what it writes this editor has yet to show.
   let applyingOwn = false
+  // Inside `batch`: what Y.js tells at the end of the transaction is this editor's own
+  let batching = 0
 
   const read = () => fieldToValue(field, renderer)
   // The selection before the editor's latest own change, for undo to put back
@@ -371,7 +386,7 @@ export function bindField(editor: Editor, field: Y.Node, options: TBBindOptions 
 
   // Y.js to Slate: inside blocks, block by block; when blocks come or go, the field
   const observer = (change: delta.DeltaAny) => {
-    if (applyingOwn) {
+    if (applyingOwn || batching > 0) {
       followOwn = Boolean(renderer)
       return
     }
@@ -688,25 +703,29 @@ export function bindField(editor: Editor, field: Y.Node, options: TBBindOptions 
     return last
   }
 
-  const undoManager = new Y.UndoManager([field, ...(options.undoScope ?? [])], {
+  // Given, the undo outlives this binding: binding again, say with another
+  // renderer, keeps what can be undone
+  const undoManager = options.undoManager ?? new Y.UndoManager([field, ...(options.undoScope ?? [])], {
     trackedOrigins: new Set([origin]),
     ...(options.captureTimeout !== undefined ? { captureTimeout: options.captureTimeout } : {})
   })
   // Undo puts the selection back where it was before the change, as Y.js
   // keeps it: relative positions in the stack item, made before the change
   // and found again after the undo, wherever others' typing moved the text
-  undoManager.on('stack-item-added', ({ stackItem }: { stackItem: { meta: Map<unknown, unknown> } }) => {
+  const added = ({ stackItem }: { stackItem: { meta: Map<unknown, unknown> } }) => {
     if (selectionBefore && !stackItem.meta.has(SELECTION)) {
       stackItem.meta.set(SELECTION, selectionBefore)
     }
-  })
-  undoManager.on('stack-item-popped', ({ stackItem }: { stackItem: { meta: Map<unknown, unknown> } }) => {
+  }
+  const popped = ({ stackItem }: { stackItem: { meta: Map<unknown, unknown> } }) => {
     const kept = stackItem.meta.get(SELECTION) as Positions | undefined
     const range = kept && relativePositionsToRange(editor, kept)
     if (range) {
       Transforms.select(editor, range)
     }
-  })
+  }
+  undoManager.on('stack-item-added', added)
+  undoManager.on('stack-item-popped', popped)
   editor.undo = () => {
     keepSelection()
     undoManager.undo()
@@ -724,6 +743,18 @@ export function bindField(editor: Editor, field: Y.Node, options: TBBindOptions 
     stats,
     isApplyingRemote: () => remote,
     currentOrigin: () => current,
+    batch: (change) => {
+      batching++
+      try {
+        doc.transact(change, current)
+      } finally {
+        batching--
+      }
+      if (followOwn && batching === 0) {
+        followOwn = false
+        reconcile()
+      }
+    },
     withOrigin: (other, change) => {
       const previous = current
       current = other
@@ -744,7 +775,11 @@ export function bindField(editor: Editor, field: Y.Node, options: TBBindOptions 
     release: () => {
       field.off('delta', observer)
       events?.off('change', shown)
-      undoManager.destroy()
+      undoManager.off('stack-item-added', added)
+      undoManager.off('stack-item-popped', popped)
+      if (!options.undoManager) {
+        undoManager.destroy()
+      }
       setApply(apply)
       editor.getDirtyPaths = getDirtyPaths
       editor.onChange = onChange

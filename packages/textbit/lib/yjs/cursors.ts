@@ -50,26 +50,37 @@ export function withSharedCursor(
   if (options.data) {
     setPresenceField(awareness, dataField, options.data)
   }
-  let sent = ''
+  // What this editor last put there: another editor on the same awareness may
+  // have put something else since, and that one is not this editor's to clear
+  let mine: string | undefined
+  const shown = () => JSON.stringify(awareness.getLocalState()?.[stateField] ?? null)
   const { onChange } = editor
   editor.onChange = (change) => {
     onChange(change)
     if (options.autoSend !== false && isActive()) {
-      sendCursor(editor, awareness, stateField)
+      sendCursor()
     }
   }
 
-  function sendCursor(target: Editor, to: Awareness, field: string) {
-    const state = cursorState(target, target.selection)
+  function sendCursor() {
+    const state = cursorState(editor, editor.selection)
     const json = JSON.stringify(state)
-    if (json !== sent) {
-      sent = json
-      setPresenceField(to, field, state)
+    const now = shown()
+    if (state === null && now !== mine) {
+      return
+    }
+    mine = json
+    if (json !== now) {
+      setPresenceField(awareness, stateField, state)
     }
   }
 
   return () => {
     editor.onChange = onChange
+    // Its cursor goes with it, unless another editor's is showing now
+    if (mine !== undefined && mine !== 'null' && shown() === mine) {
+      setPresenceField(awareness, stateField, null)
+    }
   }
 }
 

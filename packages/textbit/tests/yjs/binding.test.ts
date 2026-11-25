@@ -527,3 +527,19 @@ describe('properties', () => {
     expect((b.children[0] as unknown as { properties: unknown }).properties).toEqual({ crop: { ...crop, w: 0.5 } })
   })
 })
+
+describe('an undo given to a binding', () => {
+  it('outlives the binding: bound again, what was typed can still be undone', () => {
+    const { field } = seeded()
+    const editor = makeEditor()
+    const origin = { textbit: 'mine' }
+    const undo = new Y.UndoManager(field, { trackedOrigins: new Set([origin]) })
+    const first = bindField(editor, field, { origin, undoManager: undo })
+    const before = toSlateValue(field)
+    Transforms.insertText(editor, 'Cold. ', { at: { path: [0, 0], offset: 0 } })
+    first.release()
+    bindField(editor, field, { origin, undoManager: undo })
+    editor.undo()
+    expect(toSlateValue(field)).toEqual(before)
+  })
+})
