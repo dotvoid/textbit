@@ -77,6 +77,8 @@ Also before 3.0:
   for records). The `date` and `oneOf` fixes are not additions and land before 3.0.
 - M23: an open mode for writing, and pools.
 - M30: reconciling only the range a remote change names.
+- The stream: `Storage.changes(after, limit)` over the positions the stores keep, an outbox with a
+  position per consumer, and a gap told to a reader behind a prune.
 - The "make adopting easy" list: local copies in IndexedDB, a React package, inferred types,
   events with an outbox, `stats()`, and a minimal-diff `writeFieldValue`.
 
@@ -293,3 +295,13 @@ Each fix is listed here as it is merged, with its commit.
   `{ actor, ifAbsent }`. Stores keep a deleted id (when, and by whom given to `server.delete`),
   `Storage.create` answers `created`, `exists` or `deleted`, and a deleted id is never used
   again. K3 to K6 stay for 3.x.
+- The log is the stream. `append` keeps its shape. A log entry has `paths`, relative to its layer,
+  for every writer, repairs included; absent means anything may have changed. A record has
+  `logSeq`, the entry it came with or the log position it was made at. `sqlite` and `postgres`
+  give every created, log, record, version and deleted row a position across documents
+  (Postgres: the transaction's `xid8` and a sequence, read below the oldest open transaction;
+  SQLite: a counter, in commit order). The deleted marker keeps the incarnation. Event ids
+  are `incarnation:created`, `:log:seq`, `:record:seq`, `:version:id` and `:deleted`.
+  `HostDocument` stays content and comments; records and versions are read from the log.
+  Reading the stream (`changes(after, limit)`), the outbox, and telling a reader behind a
+  prune that there is a gap are 3.x, written into the contract.

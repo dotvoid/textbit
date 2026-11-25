@@ -82,6 +82,15 @@ export interface LogEntry {
   /** Who made it, by key: names are in the register */
   actor: ActorKeys
   update: Uint8Array
+  /**
+   * What it changed, relative to its layer: in the content and the
+   * suggestions, paths of the type's fields (`['title']`, `['items', '#a1']`);
+   * in the comments, a thread's id. Given for every write, a person's, an
+   * agent's, code's and a repair's alike; empty when nothing anyone sees
+   * changed. Absent, a reader takes it that anything may have changed: older
+   * entries, and stores that do not keep them.
+   */
+  paths?: Path[]
 }
 
 /** What storage keeps of a document besides its log */
@@ -124,6 +133,18 @@ export interface StoredDocument {
 /**
  * Where documents are kept. Small on purpose, so adapters are easy to write:
  * memory, SQLite and a host's own are included.
+ *
+ * The log is the stream of what happened: a document created, a log entry, a
+ * record, a version, a document deleted. A store that keeps the stream for
+ * readers gives each of those rows a position across documents, written in
+ * the same transaction as the row, so it exists exactly when the row does,
+ * and a reader never passes a row committed after one it has read. With
+ * one writer at a time (SQLite), positions in commit order do; where
+ * transactions overlap (Postgres), the position is the transaction's id and
+ * an order within it, and a reader reads only transactions older than the
+ * oldest still open. Ids for those who need them:
+ * `incarnation:created`, `incarnation:log:seq`, `incarnation:record:seq`,
+ * `incarnation:version:id`, `incarnation:deleted`.
  */
 export interface Storage {
   load(namespace: string, id: string): Promise<StoredDocument | undefined>
@@ -170,7 +191,9 @@ export interface Storage {
   /**
    * Retention: drops what is older than `before` (milliseconds) and kept
    * elsewhere: the log's writes up to `upTo`, a checkpoint holding them, and
-   * the history's payloads, whose hashes stay in the chain
+   * the history's payloads, whose hashes stay in the chain. A reader of the
+   * stream behind what was pruned is told so, and reads the document whole,
+   * rather than missing writes without knowing (3.x, with reading the stream).
    */
   prune?(namespace: string, id: string, limits: { before: number, upTo: number }): Promise<void>
   /**

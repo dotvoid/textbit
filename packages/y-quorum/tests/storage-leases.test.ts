@@ -44,7 +44,7 @@ describe('a lease passed on', () => {
         actor: { by: 'person:alice' }, kind: 'edit' as const, payloadHash: 'p', prevHash: 'g', hash: 'h'
       }
       const version = { id: 'v', seq: 0, at: 0, by: 'person:alice', kind: 'saved' as const }
-      const record = { seq: 1, kind: 'note', at: 0, actor: 'person:alice', data: null }
+      const record = { seq: 1, logSeq: 0, kind: 'note', at: 0, actor: 'person:alice', data: null }
       const writes = (epoch: number) => [
         () => store.appendHistory('news', 'd-1', [history], epoch),
         () => store.addVersion('news', 'd-1', version, new Uint8Array([1]), epoch),
@@ -95,7 +95,7 @@ describe('a deleted document', () => {
     await store.appendHistory('news', 'd-1', [
       { seq: 1, from: 1, to: 1, at: 0, kind: 'edit', actor: { by: 'person:alice' }, hash: 'h' }
     ] as never, undefined)
-    await store.appendRecord('news', 'd-1', { seq: 1, kind: 'k', at: 0, actor: 'person:alice', data: {} }, undefined)
+    await store.appendRecord('news', 'd-1', { seq: 1, logSeq: 0, kind: 'k', at: 0, actor: 'person:alice', data: {} }, undefined)
     expect(await store.claimClient('news', 'd-1', 7, 'alice')).toBe(false)
     // Nor is the id used again
     expect(await store.create('news', 'd-1', meta, { states: {} })).toBe('deleted')

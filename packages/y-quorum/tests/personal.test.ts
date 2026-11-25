@@ -76,13 +76,19 @@ describe('what is stored', () => {
     const body = handle.content.getAttr('body') as Y.Node
     ;(body.get(0) as Y.Node).insert(0, 'Calm. ')
     handle.appendRecord('note', { seen: true })
-    handle.comments.create(anchor, 'Which one?')
-    handle.comments.create(anchor, 'Checked', { agent: 'fact', name: 'Fact checker' })
+    const threads = [
+      handle.comments.create(anchor, 'Which one?'),
+      handle.comments.create(anchor, 'Checked', { agent: 'fact', name: 'Fact checker' })
+    ]
     await handle.save('First')
     await until(() => !handle.hasUnsavedChanges)
     await historyOf(server, 'news', 'a-1')
     await server.close()
 
+    // Comments change threads, by id
+    const commented = (await storage.log('news', 'a-1')).filter((entry) => entry.layer === 'comments')
+    expect(new Set(commented.flatMap((entry) => entry.paths ?? [['?']]).map((path) => path.join('.'))))
+      .toEqual(new Set(threads))
     const stored = await storage.load('news', 'a-1')
     const everything = [
       JSON.stringify((await storage.log('news', 'a-1')).map(({ update, ...entry }) => [entry, decoded(update)])),

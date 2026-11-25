@@ -235,6 +235,9 @@ describe('writes', () => {
     await expect.poll(async () => JSON.stringify((await server.read('news', 'plan-1'))?.json.title)).not.toContain('Late ')
     expect((await storage.log('news', 'plan-1')).map((entry) => entry.actor.by))
       .toEqual(['person:alice', 'person:alice', 'service:y-quorum'])
+    // What each changed, the repair's too
+    expect((await storage.log('news', 'plan-1')).map((entry) => entry.paths))
+      .toEqual([[['status']], [['title']], [['title']]])
     const repair = await alice.next(ToClient.UPDATE)
     Y.applyUpdate(a.doc, repair.payload)
     expect(textOf(titleOf(a.doc))).not.toContain('Late ')
@@ -636,6 +639,20 @@ describe('a host given JSON', () => {
     await alice.next(ToClient.ACK)
     alice.send(ToServer.CLOSE, { ref: 1 })
     await expect.poll(() => stored.at(-1)).toMatchObject({ due: '2027-01-01', meta: { slug: 'json' } })
+  })
+})
+
+describe('the log as a stream', () => {
+  it('ties records to the change they came with, or the position they were made at', async () => {
+    await start()
+    const alice = { principal: people.alice }
+    const changed = await server.transact('news', 'plan-1', alice, (content) =>
+      (content.getAttr('meta') as Y.Node).setAttr('slug', 'winter'), { records: [{ kind: 'status.changed', data: {} }] })
+    expect(changed).toMatchObject({ ok: true, seq: 1, records: [{ seq: 1, logSeq: 1 }] })
+    const alone = await server.appendRecord('news', 'plan-1', alice, 'status.changed', {})
+    expect(alone).toMatchObject({ seq: 2, logSeq: 1 })
+    expect((await storage.log('news', 'plan-1')).map((entry) => entry.paths)).toEqual([[['meta', 'slug']]])
+    expect((await storage.load('news', 'plan-1'))?.records.map((record) => record.logSeq)).toEqual([1, 1])
   })
 })
 
