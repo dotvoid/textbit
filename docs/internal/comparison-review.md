@@ -143,3 +143,71 @@ debounced snapshot or keep changes in a cache; fencing inside the write; incarna
 deleted documents deleted; writes judged per path, client ids owned, the schema enforced;
 tokens renewed in a frame, never in the URL, with expiry and revocation; presence stamped by the
 server; refused changes handed back; signed history, versions and records.
+
+## From a stateless service (November 2026)
+
+A second comparison, with a service in front of a document repository: stateless nodes, a
+stream per document in Redis, the Y.js state a working copy saved by snapshots, writes not
+judged, accountability by sessions and archives. Its answers do not fit ours: we store and
+judge every write, and Y.js is the document. What it does well, taken our way:
+
+### Scale
+
+The other scales out by adding nodes and does little per write; we do more per write, by
+design. Our first limits are a database write per change and memory per open document.
+
+- **Group commit.** Writes judged while an append is under way go together in the next one;
+  `append` already takes several entries. Each is still acknowledged only once stored. 3.x.
+- **Checkpoints off the write path.** A checkpoint runs after the write that triggers it, not
+  before its acknowledgement. 3.x.
+- **Evicting quiet documents,** their openings kept, and a byte budget for loaded documents.
+  3.x, already listed.
+- **One link per pair of nodes.** 3.x, already listed.
+- **The old log in object storage.** `s3` keeps checkpoints; it can also keep the log behind
+  the last checkpoint in chunks, so everything is kept without the database growing. The
+  stream's positions and ids stay as they are. 3.x.
+
+### Approving what was seen
+
+The other publishes only when the server has at least the state the user saw. Ours: a record
+from a client takes `ifSeq`, as `transact` already does. The app flushes, then appends the
+record at the log position it has (`handle.log`); a document that moved on meanwhile refuses
+it with `conflict`. The record's `logSeq` then names exactly what was approved. Additive: an
+optional field on the record frame. Before 3.0.
+
+### Why something is not saved
+
+The other tells the person why work waits, apart from what caused it. Ours: the handle gives
+one answer, `handle.saving`, from what the client already knows: `saved`, `sending`,
+`offline`, `waiting` (an update waits for what it depends on), `retrying` (the server was
+`unavailable`), with an event when it changes. Refused and reverted work keep their events.
+Client only, additive. Before 3.0.
+
+### Work that may no longer be written
+
+The other holds writers back while publishing. Ours never holds: a person's write the policy
+no longer allows is stored, kept in the log, and repaired. The open question is what becomes
+of it then. See the decision below.
+
+### Readable history
+
+The other groups changes into bursts and labels them for people. Our history entries already
+fold one writer's turn, and log entries now carry `paths`. A helper reads them as people do:
+who, when, which fields, words added and removed. Additive. 3.x.
+
+### Pacing
+
+A per-connection budget on the server (3.x, listed) and a client that paces itself under it,
+from the limits WELCOME gives. 3.x.
+
+### Local copies and rescue
+
+Already on the 3.x list. Added: work handed back that cannot go into its document, after it
+was deleted and made again, can be made into a new document with `client.create` (K4), so it
+is never only in the app.
+
+### Decisions to take
+
+- What becomes of a person's write repaired away: only in the log, or also offered back, for
+  example as a suggestion in a type that has suggestions.
+- Whether `claim` and `held` keep their names; both mean something else in the other system.
