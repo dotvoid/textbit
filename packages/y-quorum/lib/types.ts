@@ -367,6 +367,14 @@ export interface ServerOptions {
    * Code's `transact` and `read` are not held to it. Default: 10000.
    */
   maxDocuments?: number
+  /** Milliseconds a new connection has to say HELLO before it is closed. Default: 10000. */
+  helloTimeout?: number
+  /**
+   * Milliseconds `authenticate` and `authorize` have to answer; past it, as
+   * if they had thrown: the token or document could not be checked, and the
+   * client tries again. Default: 10000.
+   */
+  authTimeout?: number
   /** Milliseconds a document stays loaded after the last connection leaves. Default: 5000. */
   idle?: number
   /** Log entries between checkpoints. Default: 200. */

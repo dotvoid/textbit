@@ -61,7 +61,7 @@ function openIssue(header: Headers[typeof ToServer.OPEN]): string | undefined {
 /** History entries read from storage at a time, for an export */
 const HISTORY_PAGE = 500
 
-const DEFAULT_LIMITS: Limits = { open: 500, watch: 2000, frame: 4 * 1024 * 1024 }
+const DEFAULT_LIMITS: Limits = { open: 500, watch: 2000, frame: 16 * 1024 * 1024 }
 
 /** A connection's own state */
 interface Connection extends Peer {
@@ -97,6 +97,17 @@ export function createServer(options: ServerOptions): QuorumServer {
   const owners = new Map<string, Promise<DocumentOwner | undefined>>()
   // Documents being loaded for an opening: counted against maxDocuments
   let loading = 0
+
+  // A host's answer within authTimeout, or an error, as if it had thrown: an
+  // identity provider that hangs does not hold connections for good
+  function inTime<T>(answer: Promise<T> | T, what: string): Promise<T> {
+    const most = options.authTimeout ?? 10_000
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const late = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => reject(new Error(`y-quorum: ${what} did not answer within ${most} ms`)), most)
+    })
+    return Promise.race([Promise.resolve(answer), late]).finally(() => clearTimeout(timer))
+  }
   // Documents being stored as they go: loaded again only once that is done
   const unloads = new Map<string, Promise<void>>()
   const unloading = new Map<string, ReturnType<typeof setTimeout>>()
@@ -539,6 +550,15 @@ export function createServer(options: ServerOptions): QuorumServer {
       connection.openings.clear()
     })
     connections.add(connection)
+    // A socket says who it is soon, or goes: one that never does would hold a
+    // connection for good, as cheaply as anyone can open one
+    const hello = setTimeout(() => {
+      if (!connection.auth && !connection.greeting && connections.has(connection)) {
+        refuse(connection, 'unauthenticated', 'Say HELLO first', CloseCode.UNAUTHENTICATED)
+      }
+    }, options.helloTimeout ?? 10_000)
+    hello.unref?.()
+    socket.once('close', () => clearTimeout(hello))
   }
 
   function refuse(connection: Connection, code: ReasonCode, reason: string, close?: number) {
@@ -685,7 +705,7 @@ export function createServer(options: ServerOptions): QuorumServer {
     let auth: Authenticated | null
     connection.greeting = true
     try {
-      auth = fromNode?.auth ?? await options.authenticate(header.token, connection.request)
+      auth = fromNode?.auth ?? await inTime(options.authenticate(header.token, connection.request), 'authenticate')
     } catch (error) {
       // Not refused, only not checked: the client tries again
       report(error, { during: 'authenticate' })
@@ -725,7 +745,7 @@ export function createServer(options: ServerOptions): QuorumServer {
     }
     let auth: Authenticated | null
     try {
-      auth = node?.auth ?? await options.authenticate(token, connection.request)
+      auth = node?.auth ?? await inTime(options.authenticate(token, connection.request), 'authenticate')
     } catch (error) {
       // Not checked: the connection goes on as it was, and the client may renew again
       report(error, { during: 'authenticate' })
@@ -768,9 +788,9 @@ export function createServer(options: ServerOptions): QuorumServer {
     let roles: string[] | null
     try {
       roles = options.authorize
-        ? await options.authorize({
+        ? await inTime(options.authorize({
           principal: connection.principal, namespace: owner.namespace, id: owner.id, type: owner.type.name
-        })
+        }), 'authorize')
         : ['editor']
     } catch (error) {
       // Not answered: the opening goes on as it was
@@ -910,7 +930,7 @@ export function createServer(options: ServerOptions): QuorumServer {
       return undefined
     }
     const roles = options.authorize
-      ? await options.authorize({ principal: connection.principal, namespace: header.namespace, id: header.id, type: owner.type.name })
+      ? await inTime(options.authorize({ principal: connection.principal, namespace: header.namespace, id: header.id, type: owner.type.name }), 'authorize')
       : ['editor']
     if (!roles) {
       closed('not-found', `No document ${header.namespace}/${header.id}`)
@@ -966,7 +986,7 @@ export function createServer(options: ServerOptions): QuorumServer {
       return ['editor']
     }
     const principal = actor.onBehalfOf ?? actor.principal
-    return (await options.authorize({ principal, namespace: owner.namespace, id: owner.id, type: owner.type.name })) ?? null
+    return (await inTime(options.authorize({ principal, namespace: owner.namespace, id: owner.id, type: owner.type.name }), 'authorize')) ?? null
   }
 
   // The server as one caller: their namespaces, and what `authorize` gives them

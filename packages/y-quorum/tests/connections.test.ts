@@ -171,6 +171,31 @@ describe('a frame over the limit', () => {
   })
 })
 
+describe('deadlines', () => {
+  it('closes a socket that never says HELLO', async () => {
+    await start({ helloTimeout: 100 })
+    const silent = await RawClient.connect(port)
+    clients.push(silent)
+    await expect.poll(() => silent.closed?.code).toBe(4401)
+  })
+
+  it('gives authenticate and authorize a time to answer, then treats them as not answering', async () => {
+    const hang = new Promise<never>(() => undefined)
+    await start({ authTimeout: 100, authenticate: () => hang })
+    const waiting = await RawClient.connect(port)
+    clients.push(waiting)
+    waiting.send(ToServer.HELLO, { protocol: PROTOCOL_VERSION, token: 'alice' })
+    expect((await waiting.next(ToClient.REFUSED)).header.code).toBe('unavailable')
+  })
+
+  it('answers an opening whose authorize hangs', async () => {
+    await start({ authTimeout: 100, authorize: () => new Promise<never>(() => undefined) })
+    const alice = await enter('alice')
+    const { frame } = await alice.open(1, 'news', 'm-1')
+    expect(frame.header).toMatchObject({ code: 'unavailable' })
+  })
+})
+
 describe('opening', () => {
   it('refuses a header it does not understand', async () => {
     await start()

@@ -395,6 +395,52 @@ interface LocalUpdate {
   seq?: number
 }
 
+/** The frame size a server takes when it has not said: the server's own default */
+const DEFAULT_FRAME = 16 * 1024 * 1024
+/** Offline typing is merged into updates up to this size, and starts another past it */
+const MERGE_LIMIT = 1024 * 1024
+
+/**
+ * An update in parts of at most about `most` bytes, each a stretch of what
+ * it inserts in clock order, the deletions with the last: applied in order,
+ * they are the whole. One part when it is small enough.
+ */
+export function splitUpdate(update: Uint8Array, most: number): Uint8Array[] {
+  if (update.length <= most) {
+    return [update]
+  }
+  const { inserts, deletes } = Y.createContentIdsFromUpdate(update)
+  const ranges: Array<{ client: number, clock: number, len: number }> = []
+  inserts.forEach((range: { clock: number, len: number }, client: number) => {
+    ranges.push({ client, clock: range.clock, len: range.len })
+  })
+  const total = ranges.reduce((sum, range) => sum + range.len, 0)
+  const count = Math.ceil(update.length / (most * 0.8))
+  const each = Math.max(1, Math.ceil(total / count))
+  const sets: Y.IdSet[] = []
+  let current = Y.createIdSet()
+  let filled = 0
+  for (const range of ranges) {
+    let { clock, len } = range
+    while (len > 0) {
+      const take = Math.min(len, each - filled)
+      current.add(range.client, clock, take)
+      clock += take
+      len -= take
+      filled += take
+      if (filled >= each) {
+        sets.push(current)
+        current = Y.createIdSet()
+        filled = 0
+      }
+    }
+  }
+  sets.push(current)
+  return sets.map((set, i) => Y.intersectUpdateWithContentIds(
+    update, Y.createContentIds(set, i === sets.length - 1 ? deletes : Y.createIdSet())
+  ))
+}
+
 // Whether a document has changes or records the server has not stored yet
 function waiting(state: { local: unknown[], pendingRecords: unknown[] }): boolean {
   return state.local.length > 0 || state.pendingRecords.length > 0
@@ -604,7 +650,7 @@ class QuorumClient implements Client {
   }
 
   private wake(): void {
-    if (this.status === 'disconnected') {
+    if (this.status === 'disconnected' || (this.status === 'unauthenticated' && typeof this.token === 'function')) {
       clearTimeout(this.reconnectTimer)
       this.attempts = 0
       this.connect()
@@ -757,6 +803,12 @@ class QuorumClient implements Client {
     if (typeof token === 'function' || typeof this.token !== 'function') {
       this.token = token
     }
+    // Signed in again while the old token was refused: connect now, not when the wait says
+    if (this.status === 'unauthenticated') {
+      clearTimeout(this.reconnectTimer)
+      this.connect()
+      return
+    }
     void (async () => {
       const value = typeof token === 'function' ? await token({ refused: false }) : token
       this.send(encodeFrame(ToServer.TOKEN, { token: value }))
@@ -816,11 +868,25 @@ class QuorumClient implements Client {
   }
 
   sendUpdate(state: DocState, layer: Layer, update: Uint8Array, claim?: ActorClaim): void {
-    const seq = ++state.seq
-    state.local.push({ layer, update, claim, seq })
-    this.lookAgain(state)
-    const header = { ref: state.ref, layer, seq, ...(claim ? { claim } : {}) }
-    this.send(encodeFrame(ToServer.UPDATE, header, update))
+    // Larger than a frame takes, a big paste or long offline work: sent in
+    // parts, each in order, so the server gets all of it
+    const frame = this.limits?.frame ?? DEFAULT_FRAME
+    const parts = splitUpdate(update, Math.floor(frame * 0.75))
+    if (parts.some((part) => part.length > frame)) {
+      // One value larger than any frame, which no server would take: handed
+      // back now rather than sent for ever, after the change that made it
+      queueMicrotask(() => this.rebuild(state, {
+        code: 'over-limit', reason: `y-quorum: a change larger than ${frame} bytes, in one value`
+      }, true, true, [layer], update))
+      return
+    }
+    for (const part of parts) {
+      const seq = ++state.seq
+      state.local.push({ layer, update: part, claim, seq })
+      this.lookAgain(state)
+      const header = { ref: state.ref, layer, seq, ...(claim ? { claim } : {}) }
+      this.send(encodeFrame(ToServer.UPDATE, header, part))
+    }
   }
 
   appendRecord(state: DocState, record: PendingRecord): void {
@@ -958,7 +1024,10 @@ class QuorumClient implements Client {
     if (ws !== this.ws) {
       return
     }
-    if (Date.now() - this.lastReceived > SILENCE_TIMEOUT) {
+    // Sending a lot, or waiting for a large document, is not silence: given
+    // longer, so a slow link finishes rather than starts over for ever
+    const busy = ws.bufferedAmount > 0 || [...this.docs.values()].some((state) => state.phase === 'opening')
+    if (Date.now() - this.lastReceived > (busy ? SILENCE_TIMEOUT * 5 : SILENCE_TIMEOUT)) {
       // A dead connection can take minutes to report its close: give up on it now
       this.ws = undefined
       ws.close()
@@ -1156,7 +1225,11 @@ class QuorumClient implements Client {
     this.pinned = who
     this.refused = false
     this.welcomed = true
-    this.attempts = 0
+    // A server that welcomes and then drops is no better than one that does
+    // not answer: the wait grows until a document has opened
+    if (!this.docs.size && !this.watches.size) {
+      this.attempts = 0
+    }
     this.principal = welcome.principal
     this.limits = welcome.limits
     this.settleReady?.resolve(welcome)
@@ -1316,7 +1389,8 @@ class QuorumClient implements Client {
         // Sent with the rest of what the server lacks once the document is open:
         // offline typing is one update per layer and claim, not one per key
         const last = state.local.at(-1)
-        if (last && last.seq === undefined && last.layer === layer && last.claim === claim) {
+        if (last && last.seq === undefined && last.layer === layer && last.claim === claim &&
+          last.update.length + update.length < MERGE_LIMIT) {
           last.update = Y.mergeUpdates([last.update, update])
         } else {
           state.local.push({ layer, update, claim })
@@ -1450,6 +1524,7 @@ class QuorumClient implements Client {
     }
     state.phase = 'open'
     state.retries = 0
+    this.attempts = 0
     // Everything the server lacks, offline changes and unacknowledged ones
     // alike, in one update. What an agent wrote goes first, in order with the
     // rest, each with its claim, so it stays the agent's; what it holds is then
@@ -1504,6 +1579,7 @@ class QuorumClient implements Client {
   private watchOpened(state: WatchState, value: Record<string, unknown>): void {
     state.phase = 'open'
     state.retries = 0
+    this.attempts = 0
     state.value = value
     if (state.everOpened) {
       emitAll(state.handles, 'change', value)

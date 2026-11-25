@@ -222,3 +222,25 @@ describe('what a type does not allow', () => {
     expect(content.getAttr('title')).toBe(title)
   })
 })
+
+describe('an update larger than a frame', () => {
+  it('goes in parts that, applied in order, are the whole', async () => {
+    const { splitUpdate } = await import('../lib/client')
+    const doc = new Y.Doc()
+    const text = doc.get('content')
+    text.insert(0, 'x'.repeat(200_000))
+    text.setAttr('status', 'long')
+    text.delete(0, 1)
+    text.insert(0, 'y'.repeat(100_000))
+    const update = Y.encodeStateAsUpdate(doc)
+    const parts = splitUpdate(update, 50_000)
+    expect(parts.length).toBeGreaterThan(1)
+    expect(parts.every((part) => part.length <= 60_000)).toBe(true)
+    const other = new Y.Doc()
+    for (const part of parts) {
+      Y.applyUpdate(other, part)
+    }
+    expect(Y.encodeStateVector(other)).toEqual(Y.encodeStateVector(doc))
+    expect(other.get('content').toJSON()).toEqual(doc.get('content').toJSON())
+  })
+})

@@ -37,6 +37,8 @@ export interface FakeServer {
   refuseNextUpdate: boolean
   /** Answer the next OPEN with client-id-taken */
   takeNextClientId: boolean
+  /** Answer no OPEN at all, as a server that welcomes and then fails */
+  ignoreOpen: boolean
   /** Whether the document's type has comments and suggestions, each layer a Y.Doc here */
   layered: boolean
   layers: Record<Exclude<Layer, 'content'>, Y.Doc>
@@ -62,6 +64,7 @@ export async function startServer(): Promise<FakeServer> {
     incarnation: 'one',
     refuseNextUpdate: false,
     takeNextClientId: false,
+    ignoreOpen: false,
     layered: false,
     layers: { comments: new Y.Doc(), suggestions: new Y.Doc({ gc: false, isSuggestionDoc: true }) },
     framesOf: (type) => server.received.filter((frame) => frame.type === type),
@@ -148,6 +151,8 @@ export async function startServer(): Promise<FakeServer> {
           namespaces: '*',
           limits: server.limits
         })
+      } else if (isFrame(frame, ToServer.OPEN) && server.ignoreOpen) {
+        // Not answered
       } else if (isFrame(frame, ToServer.OPEN)) {
         const { ref, mode } = frame.header
         if (mode === 'open' && server.takeNextClientId) {

@@ -124,8 +124,10 @@ The other options:
 |---|---|---|
 | `rpc` | | Functions clients call by name, see [Code in the server process](#code-in-the-server-process) |
 | `onSave` | | Called when a client saves, see [Versions](#versions-and-restoring) |
-| `limits` | `{ open: 500, watch: 2000, frame: 4 MiB }` | Documents one connection may open and watch, and the largest frame in bytes. Clients are told them when they connect. |
+| `limits` | `{ open: 500, watch: 2000, frame: 16 MiB }` | Documents one connection may open and watch, and the largest frame in bytes. Clients are told them when they connect, and send a change larger than a frame in parts. |
 | `idle` | `5000` | Milliseconds a document stays loaded after the last connection leaves |
+| `helloTimeout` | `10000` | Milliseconds a new connection has to say HELLO before it is closed |
+| `authTimeout` | `10000` | Milliseconds `authenticate` and `authorize` have to answer; past it, as if they had thrown, and the client tries again |
 | `maxDocuments` | `10000` | Documents held loaded at most. Past it, those nobody has open go at once, and an opening that still finds no room is closed as `unavailable`, for the client to try again. `transact` and `read` are not held to it. |
 | `plugins` | | The plugins of text fields, by the name each gives in `text({ plugins })`, `default` for none: what [repairs](#repairs) and checks go by |
 | `repairAfter` | `100` | Milliseconds after a person's write before what it broke is repaired; under steady writes, at most five times that after the first |

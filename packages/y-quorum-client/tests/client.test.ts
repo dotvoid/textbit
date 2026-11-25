@@ -147,6 +147,28 @@ describe('the client', () => {
     await expect(handle.restore('v')).rejects.toMatchObject({ code: 'gone' })
   })
 
+  it('hands back one value larger than any frame, rather than send it for ever', async () => {
+    server.limits = { ...server.limits, frame: 10_000 }
+    const client = connect()
+    const handle = await client.open('plans', 'one')
+    const refused = new Promise<Rejection>((resolve) => handle.on('rejected', resolve))
+    handle.content.setAttr('note', 'x'.repeat(20_000))
+    const rejection = await refused
+    expect(rejection).toMatchObject({ code: 'over-limit', layer: 'content' })
+    expect(rejection.updates.length).toBeGreaterThan(0)
+    expect(server.framesOf(ToServer.UPDATE)).toHaveLength(0)
+  })
+
+  it('waits longer each time a server welcomes and then fails, not every 200 ms', async () => {
+    const client = connect()
+    await client.open('plans', 'one')
+    server.ignoreOpen = true
+    server.drop()
+    await waitFor(() => server.framesOf(ToServer.HELLO).length === 2 && client.status === 'connected')
+    // Welcomed, but the document is not open again: the wait has not started over
+    expect((client as unknown as { attempts: number }).attempts).toBeGreaterThan(0)
+  })
+
   it('opens a document with what the server has', async () => {
     const client = connect()
     const handle = await client.open('plans', 'one')
