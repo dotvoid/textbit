@@ -235,3 +235,9 @@ Each fix is listed here as it is merged, with its commit.
   and `maxDocuments`; a failure while opening is answered `unavailable` and the document let
   go; the client asks again for `unavailable`, waiting longer each time; a document closed for
   good hands back what was never stored as `rejected` before `closed`.
+- Connection: a socket says HELLO within `helloTimeout`; `authenticate` and `authorize` answer
+  within `authTimeout`; the client sends a change larger than a frame in parts (one value
+  larger than any frame is handed back as `over-limit`), merges offline typing up to 1 MiB,
+  keeps its backoff until a document has opened, connects at once on `setToken` or waking from
+  `unauthenticated`, and gives a busy connection longer before taking it for dead. The default
+  frame is 16 MiB.

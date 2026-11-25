@@ -180,6 +180,47 @@ describe('nothing is lost', () => {
     await expect(opening).resolves.toBeDefined()
   })
 
+  it('stores a paste larger than a frame, sent in parts', async () => {
+    storage = memory()
+    server = createServer({
+      types: [memo],
+      storage,
+      authenticate: (token) => ({ principal: people[token], namespaces: ['news'] }),
+      authorize: () => ['editor'],
+      limits: { frame: 64 * 1024 }
+    })
+    url = `ws://localhost:${((await server.listen(0)).address() as AddressInfo).port}`
+    await server.create('news', 'm-1', 'example/memo', { title: [paragraph('t', 'Harbour')] })
+    const { handle } = await open('alice')
+    const long = 'Long. '.repeat(50_000)
+    type(handle, long)
+    await handle.flush()
+    expect((await title()).length).toBe(long.length + 'Harbour'.length)
+  })
+
+  it('connects at once with a new token, after the old one was refused', async () => {
+    let valid = 'first'
+    storage = memory()
+    server = createServer({
+      types: [memo],
+      storage,
+      authenticate: (token) => (token === valid ? { principal: people.alice, namespaces: ['news'] } : null)
+    })
+    url = `ws://localhost:${((await server.listen(0)).address() as AddressInfo).port}`
+    let current = 'first'
+    const client = createClient({ url, token: () => current })
+    clients.push(client)
+    await client.ready
+    valid = 'second'
+    server.disconnect('person:alice')
+    await expect.poll(() => client.status).toBe('unauthenticated')
+    current = 'second'
+    const asked = Date.now()
+    client.setToken(() => current)
+    await expect.poll(() => client.status, { timeout: 1000 }).toBe('connected')
+    expect(Date.now() - asked).toBeLessThan(900)
+  })
+
   it('closing with flush stores what waits first', async () => {
     await start()
     const { client, handle } = await open('alice')
