@@ -107,9 +107,9 @@ async function latestHistory(quorum: QuorumServer, count = 30): Promise<HistoryR
   })
 }
 
-if (!(await server.read('lab', 'article'))) {
-  await server.create('lab', 'article', 'lab/article', { body: article, review: 'apply', created: Date.now() })
-}
+await server.create('lab', 'article', 'lab/article', {
+  body: article, review: 'apply', created: Date.now()
+}, { ifAbsent: true })
 
 await server.listen(PORT)
 console.log(`Lab document server on ws://localhost:${PORT}, document lab/article, state in ${FOLDER}`)

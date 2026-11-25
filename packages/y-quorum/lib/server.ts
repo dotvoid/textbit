@@ -31,7 +31,8 @@ import {
 } from '@dotvoid/y-quorum-client/model'
 import { DocumentOwner, type Opening, type Peer } from './document'
 import type {
-  Actor, Authenticated, ErrorContext, Lease, QuorumServer, ScopedServer, ServerOptions, ServerType,
+  Actor, Authenticated, CreateOptions, CreateResult, ErrorContext, Lease, QuorumServer, ScopedServer,
+  ServerOptions, ServerType,
   TransactResult
 } from './types'
 import { reportError } from './errors'
@@ -209,18 +210,29 @@ export function createServer(options: ServerOptions): QuorumServer {
     typeName: string,
     initial: Record<string, unknown> = {},
     comments: CommentThread[] = [],
-    actor?: Actor
-  ): Promise<void> {
+    { actor, ifAbsent = false }: CreateOptions = {}
+  ): Promise<CreateResult> {
+    const invalid = (reason: string) => ({ ok: false as const, code: 'invalid' as const, reason })
+    if (actor && isReserved(actor.principal)) {
+      return {
+        ok: false, code: 'not-allowed',
+        reason: `service:${actor.principal.id} is the server's own; create with another actor`
+      }
+    }
     const type = types.get(typeName)
     if (!type) {
-      throw new Error(`y-quorum: no type ${typeName}`)
+      return invalid(`No type ${typeName}`)
     }
     if (!isName(namespace) || !isName(id)) {
-      throw new Error(`y-quorum: ${NAMES}; not ${JSON.stringify(namespace)} and ${JSON.stringify(id)}`)
+      return invalid(`${NAMES}; not ${JSON.stringify(namespace)} and ${JSON.stringify(id)}`)
     }
     const doc = new Y.Doc()
     // JSON that does not fit the type is refused, nothing written
-    createContent(doc.get('content'), type.content, initial)
+    try {
+      createContent(doc.get('content'), type.content, initial)
+    } catch (error) {
+      return invalid(error instanceof Error ? error.message.replace(/^y-quorum: /, '') : String(error))
+    }
     // Comments are a Y.Doc of their own beside the content
     const commentsDoc = new Y.Doc()
     if (type.comments && comments.length) {
@@ -237,7 +249,8 @@ export function createServer(options: ServerOptions): QuorumServer {
           return { attributions: { content: Y.encodeContentMap(attributionsOf(ids.inserts, ids.deletes, change)) } }
         })()
       : {}
-    await options.storage.create(namespace, id, { type: typeName, incarnation: randomUUID(), createdAt }, {
+    const incarnation = randomUUID()
+    const created = await options.storage.create(namespace, id, { type: typeName, incarnation, createdAt }, {
       states: {
         content: Y.encodeStateAsUpdate(doc),
         comments: Y.encodeStateAsUpdate(commentsDoc),
@@ -246,6 +259,18 @@ export function createServer(options: ServerOptions): QuorumServer {
       },
       ...history
     })
+    if (created === 'deleted') {
+      return { ok: false, code: 'exists', reason: `${namespace}/${id} was deleted; an id is not used again` }
+    }
+    if (created === 'exists') {
+      // Tried again, say: the one there is the answer when it is of this type
+      const there = ifAbsent ? await options.storage.load(namespace, id) : undefined
+      if (there?.meta.type === typeName) {
+        const seq = there.entries.at(-1)?.seq ?? there.checkpoint?.seq ?? 0
+        return { ok: true, seq, incarnation: there.meta.incarnation, existed: true }
+      }
+      return { ok: false, code: 'exists', reason: `${namespace}/${id} exists` }
+    }
     // Names only in the register: whoever made it, and the comments' authors
     const people: Record<string, Person> = {}
     for (const who of [by, ...authorsOf(type.comments ? comments : [])]) {
@@ -259,6 +284,7 @@ export function createServer(options: ServerOptions): QuorumServer {
         id: randomUUID(), seq: 0, at: createdAt, kind: 'created', label: 'Created', by: actorKey(by)
       }, Y.encodeStateAsUpdate(doc), undefined)
     }
+    return { ok: true, seq: 0, incarnation }
   }
 
   // Something changed about who has a document open: presence, and maybe unload
@@ -1151,12 +1177,8 @@ export function createServer(options: ServerOptions): QuorumServer {
         resolve(http!)
       })
     }),
-    create: async (namespace, id, type, initial, actor) => {
-      if (actor && isReserved(actor.principal)) {
-        throw new Error(`y-quorum: service:${actor.principal.id} is the server's own; create with another actor`)
-      }
-      await create(namespace, id, type, initial, [], actor)
-    },
+    create: (namespace, id, type, initial, createOptions) =>
+      create(namespace, id, type, initial, [], createOptions),
     transact: async (namespace, id, actor, change, transactOptions) => {
       if (isReserved(actor.principal)) {
         return { ok: false, code: 'not-allowed', reason: `service:${actor.principal.id} is the server's own` }
@@ -1263,7 +1285,7 @@ export function createServer(options: ServerOptions): QuorumServer {
       await owner.prune(before)
       changed(owner)
     },
-    delete: async (namespace, id) => {
+    delete: async (namespace, id, actor) => {
       for (const [key, pending] of owners) {
         const owner = await pending
         if (owner && owner.namespace === namespace && (id === undefined || owner.id === id)) {
@@ -1279,7 +1301,7 @@ export function createServer(options: ServerOptions): QuorumServer {
       const under = [...unloads].filter(([key]) =>
         id === undefined ? key.startsWith(`${namespace}\u0000`) : key === keyOf(namespace, id))
       await Promise.allSettled(under.map(([, done]) => done))
-      await options.storage.delete(namespace, id)
+      await options.storage.delete(namespace, id, actor && actorKey(actor.principal))
     },
     close: async () => {
       closing = true

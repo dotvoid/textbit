@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite'
 import type { DocumentRecord, Layer, Person, VersionInfo } from '@dotvoid/y-quorum-client/protocol'
-import { StaleLease, type Checkpoint, type Lease, type LogEntry, type Storage } from '../types'
+import { StaleLease, type Checkpoint, type CreatedAs, type Lease, type LogEntry, type Storage } from '../types'
 import type { ActorKeys, HistoryEntry } from '../history'
 
 /**
@@ -51,6 +51,10 @@ export function sqlite(file: string): Storage {
       holder TEXT NOT NULL, address TEXT NOT NULL, epoch INTEGER NOT NULL, until INTEGER NOT NULL,
       PRIMARY KEY (namespace, id)
     );
+    CREATE TABLE IF NOT EXISTS deleted (
+      namespace TEXT NOT NULL, id TEXT NOT NULL, at INTEGER NOT NULL, by_ TEXT,
+      PRIMARY KEY (namespace, id)
+    );
     CREATE TABLE IF NOT EXISTS claims (
       namespace TEXT NOT NULL, id TEXT NOT NULL, client INTEGER NOT NULL, principal TEXT NOT NULL,
       PRIMARY KEY (namespace, id, client)
@@ -60,6 +64,7 @@ export function sqlite(file: string): Storage {
   const loadLog = db.prepare('SELECT seq, at, layer, actor, update_ FROM log WHERE namespace = ? AND id = ? AND seq > ? ORDER BY seq')
   const loadRecords = db.prepare('SELECT seq, kind, at, actor, on_behalf_of, data, record_id FROM records WHERE namespace = ? AND id = ? ORDER BY seq')
   const insertDocument = db.prepare('INSERT INTO documents VALUES (?, ?, ?, ?, ?, ?, 0, ?)')
+  const findDeleted = db.prepare('SELECT 1 FROM deleted WHERE namespace = ? AND id = ?')
   const touchDocument = db.prepare('UPDATE documents SET updated_at = max(updated_at, ?) WHERE namespace = ? AND id = ?')
   // The content's state is in documents; the rest of a checkpoint beside it,
   // by key: another layer's state, `attributions:<layer>`, or `reviewed`
@@ -187,10 +192,20 @@ export function sqlite(file: string): Storage {
       }
     },
     create: async (namespace, id, meta, checkpoint) => {
+      let created: CreatedAs = 'created'
       transaction(() => {
+        if (loadDocument.get(namespace, id)) {
+          created = 'exists'
+          return
+        }
+        if (findDeleted.get(namespace, id)) {
+          created = 'deleted'
+          return
+        }
         insertDocument.run(namespace, id, meta.type, meta.incarnation, meta.createdAt, checkpoint.states.content ?? new Uint8Array(), meta.createdAt)
         putParts(namespace, id, checkpoint)
       })
+      return created
     },
     append: async (namespace, id, entries, epoch, records = []) => {
       transaction(() => {
@@ -307,7 +322,7 @@ export function sqlite(file: string): Storage {
       })
       return claimed
     },
-    delete: async (namespace, id) => {
+    delete: async (namespace, id, by) => {
       // The lease ended first, with the next epoch: a node still holding the
       // document writes nothing more to it
       // All at once: nobody takes the lease and writes between the two
@@ -315,11 +330,15 @@ export function sqlite(file: string): Storage {
       const tables = [
         'documents', 'layer_checkpoints', 'log', 'records', 'versions', 'history', 'claims', 'people'
       ]
+      // Kept that each was deleted, so its id is not used again
+      const keep = 'INSERT OR IGNORE INTO deleted SELECT namespace, id, ?, ? FROM documents'
       transaction(() => {
         if (id !== undefined) {
           db.prepare(`${fence} WHERE namespace = ? AND id = ?`).run(namespace, id)
+          db.prepare(`${keep} WHERE namespace = ? AND id = ?`).run(Date.now(), by ?? null, namespace, id)
         } else {
           db.prepare(`${fence} WHERE namespace = ?`).run(namespace)
+          db.prepare(`${keep} WHERE namespace = ?`).run(Date.now(), by ?? null, namespace)
         }
         for (const table of tables) {
           if (id !== undefined) {

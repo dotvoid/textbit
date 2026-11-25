@@ -278,10 +278,10 @@ describe('opening', () => {
   it('takes ids a host can build keys from, and refuses others', async () => {
     await start()
     for (const bad of ['', 'a/b', 'a b', '../m-1', 'x'.repeat(129)]) {
-      await expect(server.create('news', bad, 'example/memo', { title: [], status: 'draft' }))
-        .rejects.toThrow(/namespace or id/)
-      await expect(server.create(bad, 'm-9', 'example/memo', { title: [], status: 'draft' }))
-        .rejects.toThrow(/namespace or id/)
+      expect(await server.create('news', bad, 'example/memo', { title: [], status: 'draft' }))
+        .toMatchObject({ ok: false, code: 'invalid', reason: expect.stringMatching(/namespace or id/) })
+      expect(await server.create(bad, 'm-9', 'example/memo', { title: [], status: 'draft' }))
+        .toMatchObject({ ok: false, code: 'invalid', reason: expect.stringMatching(/namespace or id/) })
     }
     await server.create('news', 'urn:doc:2f1c-4a_b.v2', 'example/memo', { title: [], status: 'draft' })
     const alice = await enter('alice')

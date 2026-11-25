@@ -203,21 +203,34 @@ Create a document from code, filled from JSON: text fields as textbit values, li
 in order.
 
 ```ts
-await server.create('team-1', 'article-1', 'example/article', {
+const made = await server.create('team-1', 'article-1', 'example/article', {
   title: [{ id: 't1', type: 'base/text', class: 'text', children: [{ text: 'The harbour' }] }],
   status: 'draft'
 })
+if (!made.ok) {
+  console.warn(made.code, made.reason)
+}
 ```
 
-It fails when the document exists, or when the JSON does not fit the type: a value of the
-wrong kind, a required one missing, or a key the type does not have. Ids are permanent: a
-document keeps its namespace and id for good, and its history names it by them. A namespace
-or an id is letters, digits, `_`, `.`, `:` or `-`, 1 to 128 of them: enough for UUIDs, prefixed
-ids and slugs, and safe in any key a host builds from them. Others are refused, by `create` and
-when a client opens one. The type is
-stored with the document, and loading looks
-its definition up by that name: a server must have the type of every document it serves. An
-optional fifth argument, an actor, is who made it; otherwise the system.
+It answers rather than throws: `{ ok: true, seq, incarnation }`, or `{ ok: false, code, reason }`.
+Only storage that fails throws.
+
+- `exists`: the document is there, or was deleted. Ids are permanent: a document keeps its
+  namespace and id for good, its history names it by them, and a deleted one's id is never
+  used again.
+- `invalid`: the JSON does not fit the type (a value of the wrong kind, a required one
+  missing, a key the type does not have), the type is unknown, or a namespace or id is not
+  allowed. They are letters, digits, `_`, `.`, `:` or `-`, 1 to 128 of them: enough for UUIDs,
+  prefixed ids and slugs, and safe in any key a host builds from them. A client opening one
+  is refused too.
+- `not-allowed`: the actor is one the server keeps for itself.
+
+`{ ifAbsent: true }` makes a create safe to try again, after a timeout say: a document already
+there of the same type answers `{ ok: true, existed: true, seq, incarnation }`. A deleted one is
+still `exists`. `{ actor }` is who made it; otherwise the system.
+
+The type is stored with the document, and loading looks its definition up by that name: a
+server must have the type of every document it serves.
 
 ## Roles, capabilities and policies
 
@@ -683,7 +696,8 @@ const withBlobs = s3(postgres(pool), bucket, { prefix: 'documents' })
   stores that speak its protocol. Turn on the bucket's versioning for as long as you keep
   backups of `inner`: restoring `inner` to an earlier time then still finds the objects it
   points at.
-- **Your own:** the `Storage` interface is small on purpose.
+- **Your own:** the `Storage` interface is small on purpose. Its `create` answers `exists` for
+  a document there and `deleted` for one deleted, whose id `delete` keeps.
 
 ### Giving a host its documents as JSON
 
@@ -747,7 +761,9 @@ the chain and the register: retention limits the content, never the record of wh
 
 `server.delete(namespace, id)` deletes a document everywhere it is kept: log, checkpoints,
 versions, records, history, register and claims. Those who have it open are told it is `gone`.
-`server.delete(namespace)` deletes a whole namespace. With more than one node, the document's
+`server.delete(namespace)` deletes a whole namespace. What stays is that each document was
+deleted, when, and by whom when an actor is given (`server.delete(namespace, id, actor)`), and
+nothing of its content: so its id is not used again. With more than one node, the document's
 lease ends first: the node holding it writes nothing more, and closes it as `gone` when it next
 renews its lease.
 
@@ -873,7 +889,7 @@ const result = await server.transact('team-1', 'plan-1', importer, (content) => 
 
 | Method | Does |
 |---|---|
-| `create(namespace, id, type, initial?, actor?)` | Creates a document, filled from JSON |
+| `create(namespace, id, type, initial?, { actor?, ifAbsent? })` | Creates a document, filled from JSON checked against the type: `{ ok, seq, incarnation, existed? }`, or `{ ok: false, code, reason }` |
 | `transact(namespace, id, actor, change, options?)` | Makes `change` on a copy of the content and sends it through the write pipeline, with the roles `authorize` gives the actor (or whom it acts for), and refused when it adds a problem (see [Repairs](#repairs)). Resolves to `{ ok: true, seq, records }` or `{ ok: false, code, reason }`. |
 | `read(namespace, id)` | `{ json, seq, incarnation, updatedAt }`: the content as JSON at a log position, and when it last changed (milliseconds since the epoch), or nothing when there is no such document |
 | `as(auth)` | The server as one caller, what `rpc` handlers get: `transact`, `read` and `appendRecord` within their namespaces and roles |
@@ -887,7 +903,7 @@ const result = await server.transact('team-1', 'plan-1', importer, (content) => 
 | `unreviewed(namespace, id)` | What agents wrote that no person has reviewed |
 | `exportHistory(namespace, id)` | The history as JSON Lines, an async iterable of lines: `for await (const line of …) out.write(line + '\n')` |
 | `prune(namespace, id, before)` | Retention |
-| `delete(namespace, id?)` | Deletes a document, or a namespace, everywhere it is kept: with `host`, the host's JSON too |
+| `delete(namespace, id?, actor?)` | Deletes a document, or a namespace, everywhere it is kept: with `host`, the host's JSON too. Its id is never used again |
 | `close()` | Closes connections, stores every loaded document and lets go of its leases |
 
 `transact` suits plain fields, list items and structure. To edit text the way an editor does,

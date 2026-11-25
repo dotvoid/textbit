@@ -73,7 +73,9 @@ afterEach(async () => {
 describe('attributions', () => {
   it('say who wrote what, in every editor showing them, an agent as itself for its person', async () => {
     const server = await start()
-    await server.create('news', 'a-1', 'example/article', { body: [paragraph('p', 'The harbour.')] }, { principal: people.alice })
+    await server.create('news', 'a-1', 'example/article', { body: [paragraph('p', 'The harbour.')] }, {
+      actor: { principal: people.alice }
+    })
     const alice = await open('alice', 'a-1')
     const bob = await open('bob', 'a-1')
     const aliceEditor = createTextbitEditor({ shared: body(alice) })

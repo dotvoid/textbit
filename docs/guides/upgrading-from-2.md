@@ -416,7 +416,12 @@ import { fieldToValue } from '@dotvoid/textbit/headless'
 for (const { id, state } of await loadYjs13States()) {
   const old = new Y.Doc()
   Y.applyUpdate(old, state)
-  await server.create('articles', id, 'article', { body: fieldToValue(old.get('content')) })
+  const made = await server.create('articles', id, 'article', {
+    body: fieldToValue(old.get('content'))
+  }, { ifAbsent: true })
+  if (!made.ok) {
+    console.warn(`${id} not moved: ${made.reason}`)
+  }
 }
 ```
 

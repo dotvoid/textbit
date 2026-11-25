@@ -287,3 +287,9 @@ Each fix is listed here as it is merged, with its commit.
 - Namespaces and ids are checked: letters, digits, `_ . : -`, 1 to 128 of them, by `create`
   and at OPEN. Every store keeps when a document last changed (`updated_at`, moved on by each
   append), and `server.read` returns it as `updatedAt`.
+- K1 and K2: `server.create` answers `{ ok, seq, incarnation }` or `{ ok: false, code, reason }`
+  (`exists`, `invalid`, `not-allowed`), throwing only when storage fails; `{ ifAbsent: true }`
+  answers a document of the same type already there with `existed: true`; options are
+  `{ actor, ifAbsent }`. Stores keep a deleted id (when, and by whom given to `server.delete`),
+  `Storage.create` answers `created`, `exists` or `deleted`, and a deleted id is never used
+  again. K3 to K6 stay for 3.x.

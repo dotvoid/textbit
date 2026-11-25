@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { Layer } from '@dotvoid/y-quorum-client/protocol'
-import type { Checkpoint, Storage } from '../types'
+import type { Checkpoint, CreatedAs, Storage } from '../types'
 
 /**
  * What the adapter needs of object storage. Small, so a host plugs in whatever
@@ -225,15 +225,21 @@ export function s3(inner: Storage, bucket: S3Bucket, options: S3Options = {}): S
     load: (namespace, id) => load(namespace, id),
     create: async (namespace, id, meta, checkpoint) => {
       const { base, stored } = await store(namespace, id, checkpoint, 0)
+      let created: CreatedAs
       try {
-        await inner.create(namespace, id, meta, stored)
+        created = await inner.create(namespace, id, meta, stored)
       } catch (error) {
-        // The document exists, say: what was put for this one goes, and the
-        // existing one's objects, in folders of their own, are untouched
         await bucket.delete(base).catch(() => undefined)
         throw error
       }
+      if (created !== 'created') {
+        // What was put for this one goes; the existing one's objects, in
+        // folders of their own, are untouched
+        await bucket.delete(base).catch(() => undefined)
+        return created
+      }
       checkpointAt.set(docKey(namespace, id), base)
+      return created
     },
     append: (namespace, id, entries, epoch, records) => inner.append(namespace, id, entries, epoch, records),
     checkpoint: async (namespace, id, checkpoint, seq, epoch) => {
@@ -274,10 +280,10 @@ export function s3(inner: Storage, bucket: S3Bucket, options: S3Options = {}): S
     },
     claimClient: (namespace, id, client, principal) =>
       inner.claimClient(namespace, id, client, principal),
-    delete: async (namespace, id) => {
+    delete: async (namespace, id, by) => {
       // The references first: a failure between leaves objects nothing points
       // at, never a reference to nothing
-      await inner.delete(namespace, id)
+      await inner.delete(namespace, id, by)
       for (const key of [...checkpointAt.keys()]) {
         const gone = id !== undefined
           ? key === docKey(namespace, id)

@@ -1,5 +1,7 @@
 import type { DocumentRecord, Person, VersionInfo } from '@dotvoid/y-quorum-client/protocol'
-import { StaleLease, type Checkpoint, type Lease, type LogEntry, type Storage, type StoredMeta } from '../types'
+import {
+  StaleLease, type Checkpoint, type CreatedAs, type Lease, type LogEntry, type Storage, type StoredMeta
+} from '../types'
 import type { HistoryEntry } from '../history'
 
 interface Kept {
@@ -16,7 +18,9 @@ interface Kept {
 /** Storage in memory: for tests and trying things out. Gone when the process ends. */
 export function memory(): Storage {
   const documents = new Map<string, Kept>()
-  // Leases outlive what they lease: a document deleted and made again keeps counting epochs
+  // Ids once deleted, with when and by whom: never used again
+  const deleted = new Map<string, { at: number, by?: string }>()
+  // Leases outlive what they lease
   const leases = new Map<string, Lease>()
   const keyOf = (namespace: string, id: string) => `${namespace}\u0000${id}`
   // Fenced: a node whose lease passed to another writes nothing
@@ -45,12 +49,19 @@ export function memory(): Storage {
         ...(kept.history.length ? { historyHead: { seq: kept.history.at(-1)!.seq, hash: kept.history.at(-1)!.hash, to: kept.history.at(-1)!.to } } : {})
       }
     },
-    create: async (namespace, id, meta, checkpoint) => {
+    create: async (namespace, id, meta, checkpoint): Promise<CreatedAs> => {
       const key = keyOf(namespace, id)
       if (documents.has(key)) {
-        throw new Error(`y-quorum: ${namespace}/${id} exists`)
+        return 'exists'
       }
-      documents.set(key, { meta: { ...meta, updatedAt: meta.createdAt }, checkpoint: { ...checkpoint, seq: 0 }, entries: [], records: [], versions: [], history: [], claims: new Map(), people: {} })
+      if (deleted.has(key)) {
+        return 'deleted'
+      }
+      documents.set(key, {
+        meta: { ...meta, updatedAt: meta.createdAt }, checkpoint: { ...checkpoint, seq: 0 },
+        entries: [], records: [], versions: [], history: [], claims: new Map(), people: {}
+      })
+      return 'created'
     },
     append: async (namespace, id, entries, epoch, records = []) => {
       fence(namespace, id, epoch)
@@ -133,7 +144,7 @@ export function memory(): Storage {
       claims.set(client, principal)
       return true
     },
-    delete: async (namespace, id) => {
+    delete: async (namespace, id, by) => {
       // The lease ended first, with the next epoch: a node still holding the
       // document writes nothing more to it
       const gone = (key: string) =>
@@ -146,6 +157,7 @@ export function memory(): Storage {
       for (const key of [...documents.keys()]) {
         if (gone(key)) {
           documents.delete(key)
+          deleted.set(key, { at: Date.now(), ...(by !== undefined ? { by } : {}) })
         }
       }
     }

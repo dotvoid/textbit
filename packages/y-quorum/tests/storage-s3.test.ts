@@ -114,7 +114,7 @@ describe('s3 storage', () => {
 
   it('leaves a document as it was when it is created again', async () => {
     await storage.create('news', 'a', meta, { states: { content: bytes(1) } })
-    await expect(storage.create('news', 'a', meta, { states: { content: bytes(9) } })).rejects.toThrow()
+    expect(await storage.create('news', 'a', meta, { states: { content: bytes(9) } })).toBe('exists')
     expect((await storage.load('news', 'a'))?.checkpoint?.states.content).toEqual(bytes(1))
     expect(keys()).toEqual(['docs/news/a/checkpoint/0/content'])
   })
