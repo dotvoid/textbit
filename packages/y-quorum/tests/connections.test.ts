@@ -10,6 +10,7 @@ import {
   createServer, host, memory, type QuorumServer, type ServerOptions, type ServerType,
   type Storage
 } from '../lib'
+import { sqlite } from '../lib/sqlite'
 import { RawClient } from './_raw'
 import { historyOf } from './_history'
 
@@ -439,6 +440,50 @@ describe('the server', () => {
     await again.next(ToClient.ACK, (header) => header.seq === 1)
     expect(await storage.log('news', 'm-1')).toHaveLength(1)
     expect((await server.read('news', 'm-1'))?.json.status).toBe('embargo')
+  })
+
+  it('reads a document again from the log after a write stored whose answer was lost', async () => {
+    const store = sqlite(':memory:')
+    let lose = true
+    await start({
+      storage: {
+        ...store,
+        append: async (...args: Parameters<Storage['append']>) => {
+          await store.append(...args)
+          if (lose) {
+            lose = false
+            throw new Error('The answer was lost')
+          }
+        }
+      }
+    })
+    const alice = await enter('alice')
+    const a = await alice.open(1, 'news', 'm-1')
+    alice.change(1, a.doc, 1, () => a.doc.get('content').setAttr('status', 'embargo'))
+    await expect.poll(() => alice.closed?.code).toBe(1012)
+    // What the log has, the document has: the next write follows it
+    const again = await enter('alice')
+    const b = await again.open(1, 'news', 'm-1')
+    expect(b.doc.get('content').getAttr('status')).toBe('embargo')
+    again.change(1, b.doc, 1, () => b.doc.get('content').setAttr('status', 'draft'))
+    await again.next(ToClient.ACK, (header) => header.seq === 1)
+    expect((await storage.log('news', 'm-1')).map((entry) => entry.seq)).toEqual([1, 2])
+    expect((await server.read('news', 'm-1'))?.json.status).toBe('draft')
+  })
+
+  it('lets go of a client too far behind in reading, with 1013 to come back', async () => {
+    await start()
+    const alice = await enter('alice')
+    await alice.open(1, 'news', 'm-1')
+    // She stops reading; the server goes on sending
+    alice.socket.pause()
+    const large = 'x'.repeat(1024 * 1024)
+    for (let i = 0; i < 80 && alice.socket.readyState === alice.socket.OPEN; i++) {
+      server.send('news', 'm-1', large)
+      await wait(5)
+    }
+    alice.socket.resume()
+    await expect.poll(() => alice.closed?.code, { timeout: 10_000 }).toBe(1013)
   })
 
   it('writes nothing more of a deleted document', async () => {

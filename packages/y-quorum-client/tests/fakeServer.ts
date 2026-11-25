@@ -39,12 +39,16 @@ export interface FakeServer {
   takeNextClientId: boolean
   /** Answer no OPEN at all, as a server that welcomes and then fails */
   ignoreOpen: boolean
+  /** Answer no PING, as a connection that went quiet */
+  silent: boolean
   /** Whether the document's type has comments and suggestions, each layer a Y.Doc here */
   layered: boolean
   layers: Record<Exclude<Layer, 'content'>, Y.Doc>
   framesOf(type: FrameType): Received[]
   /** Drops every connection, as a network failure would */
   drop(): void
+  /** Sends an awareness update to every opening */
+  sendAwareness(update: Uint8Array): void
   close(): Promise<void>
 }
 
@@ -65,12 +69,20 @@ export async function startServer(): Promise<FakeServer> {
     refuseNextUpdate: false,
     takeNextClientId: false,
     ignoreOpen: false,
+    silent: false,
     layered: false,
     layers: { comments: new Y.Doc(), suggestions: new Y.Doc({ gc: false, isSuggestionDoc: true }) },
     framesOf: (type) => server.received.filter((frame) => frame.type === type),
     drop: () => {
       for (const connection of connections) {
         connection.socket.terminate()
+      }
+    },
+    sendAwareness: (update) => {
+      for (const connection of connections) {
+        for (const ref of connection.refs.keys()) {
+          send(connection, ToClient.AWARENESS, { ref }, update)
+        }
       }
     },
     close: () => new Promise((resolve) => {
@@ -206,7 +218,9 @@ export async function startServer(): Promise<FakeServer> {
       } else if (isFrame(frame, ToServer.SAVE)) {
         send(connection, ToClient.SAVED, { ref: frame.header.ref, call: frame.header.call, log })
       } else if (isFrame(frame, ToServer.PING)) {
-        send(connection, ToClient.PONG, {})
+        if (!server.silent) {
+          send(connection, ToClient.PONG, {})
+        }
       }
     })
   })
