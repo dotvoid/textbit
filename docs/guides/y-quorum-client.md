@@ -532,11 +532,17 @@ they were offline. Nothing is rebuilt; the undoing arrives as any change does, a
 says what was undone, with the change as it was made, which the history keeps too:
 
 ```ts
-handle.on('reverted', ({ reason, paths, updates }) => {
+handle.on('reverted', ({ reason, paths, updates, suggested }) => {
   tell(`${paths.map((path) => path.join('.')).join(', ')}: ${reason}`)
-  keepForLater(updates)
+  if (!suggested) {
+    keepForLater(updates)
+  }
 })
 ```
+
+With `suggested`, the server has already made what it undid the writer's suggestion, in a type
+with suggestions and for someone who may suggest: it waits in the fork for an editor, and the
+app has nothing to keep.
 
 The server refuses a change outright when it comes from a reader, breaks the layer's own rules,
 such as a comment in someone else's name, or comes from an agent, which is told why and tries

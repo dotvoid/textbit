@@ -4,33 +4,48 @@ import * as Y from '@y/y'
 import { Node, Text, Transforms, type Descendant, type Editor, type Element } from 'slate'
 import type { AddressInfo } from 'node:net'
 import { createClient, type Client, type DocumentHandle, type Rejection } from '@dotvoid/y-quorum-client'
-import { defineType, object, string, text } from '@dotvoid/y-quorum-client/model'
+import { defineType, object, oneOf, string, text } from '@dotvoid/y-quorum-client/model'
 import type { Principal } from '@dotvoid/y-quorum-client/protocol'
 import { createTextbitEditor } from '@dotvoid/textbit/headless'
-import { createServer, memory, verifyHistory, type QuorumServer, type ServerType } from '../lib'
+import { createServer, memory, verifyHistory, type QuorumServer, type ServerType, type Storage } from '../lib'
 import { historyOf } from './_history'
 
 const paragraph = (id: string, words: string) => ({ id, type: 'base/text', class: 'text', children: [{ text: words }] })
 const article: ServerType = defineType('example/article', { content: object({ body: text() }), suggestions: true, history: true })
 const note: ServerType = defineType('example/note', { content: object({ body: text() }) })
 const story: ServerType = defineType('example/story', { content: object({ body: text(), slug: string() }), suggestions: true, history: true })
+// Published, it is read-only; its editors may still suggest
+const release: ServerType = {
+  ...defineType('example/release', {
+    content: object({ body: text(), status: oneOf(['draft', 'published']) }), suggestions: true, history: true
+  }),
+  // A writer writes drafts and may not suggest
+  policy: ({ roles, content }) => {
+    const editor = roles.includes('editor')
+    const writes = editor || roles.includes('writer')
+    const published = content.get('status') === 'published'
+    return { read: true, write: writes && !published, suggestions: !editor ? 'none' : published ? 'own' : 'all' }
+  }
+}
 
 const people: Record<string, Principal> = {
   alice: { kind: 'person', id: 'alice', name: 'Alice' },
   sam: { kind: 'person', id: 'sam', name: 'Sam' },
   tess: { kind: 'person', id: 'tess', name: 'Tess' },
-  carol: { kind: 'person', id: 'carol', name: 'Carol' }
+  carol: { kind: 'person', id: 'carol', name: 'Carol' },
+  wes: { kind: 'person', id: 'wes', name: 'Wes' }
 }
-const roles: Record<string, string[]> = { alice: ['editor'], sam: ['suggester'], tess: ['suggester'], carol: ['reader'] }
+const roles: Record<string, string[]> = { alice: ['editor'], sam: ['suggester'], tess: ['suggester'], carol: ['reader'], wes: ['writer'] }
 
 let server: QuorumServer
+let store: Storage
 let url: string
 const clients: Client[] = []
 
 async function start() {
   server = createServer({
-    types: [article, note, story],
-    storage: memory(),
+    types: [article, note, story, release],
+    storage: (store = memory()),
     authenticate: (token) => (people[token] ? { principal: people[token], namespaces: ['news'] } : null),
     authorize: ({ principal }) => roles[principal.id] ?? null,
     idle: 50
@@ -71,6 +86,51 @@ const until = async (check: () => boolean, timeout = 2000) => {
 afterEach(async () => {
   clients.splice(0).forEach((client) => client.close())
   await server?.close()
+})
+
+describe('a write the policy no longer allows', () => {
+  it('is its writer’s suggestion, where they may suggest', async () => {
+    await start()
+    await server.create('news', 'r-1', 'example/release', { body: [paragraph('p', 'Write 600 words.')], status: 'draft' })
+    const client = createClient({ url, token: 'alice', grace: 20 })
+    clients.push(client)
+    const alice = await client.open('news', 'r-1')
+    const told: Array<{ suggested?: boolean }> = []
+    alice.on('reverted', (event) => told.push(event))
+    alice.content.setAttr('status', 'published')
+    await saved(alice)
+    // Typed after publishing: stored, undone, and offered again as hers
+    Transforms.insertText(createTextbitEditor({ shared: field(alice.doc) }), 'Late ', { at: { path: [0, 0], offset: 0 } })
+    await until(() => told.length === 1)
+    expect(told[0].suggested).toBe(true)
+    await until(() => content(alice) === 'Write 600 words.')
+    const { editor } = suggesting(alice)
+    await until(() => pieces(editor).length === 2)
+    expect(pieces(editor)).toEqual([['Late ', 'insert'], ['Write 600 words.', '']])
+    expect((await server.read('news', 'r-1'))?.json.body).toMatchObject([{ children: [{ text: 'Write 600 words.' }] }])
+    // In the log: her write, the repair, and the suggestion, hers
+    expect((await store.log('news', 'r-1')).map((entry) => [entry.layer, entry.actor.by])).toEqual([
+      ['content', 'person:alice'], ['content', 'person:alice'], ['content', 'service:y-quorum'],
+      ['suggestions', 'person:alice']
+    ])
+  })
+
+  it('stays in the log, and with the app, where they may not suggest', async () => {
+    await start()
+    await server.create('news', 'r-2', 'example/release', { body: [paragraph('p', 'Write 600 words.')], status: 'draft' })
+    const client = createClient({ url, token: 'wes', grace: 20 })
+    clients.push(client)
+    const wes = await client.open('news', 'r-2')
+    const told: Array<{ suggested?: boolean, updates: Uint8Array[] }> = []
+    wes.on('reverted', (event) => told.push(event))
+    wes.content.setAttr('status', 'published')
+    await saved(wes)
+    Transforms.insertText(createTextbitEditor({ shared: field(wes.doc) }), 'Late ', { at: { path: [0, 0], offset: 0 } })
+    await until(() => told.length === 1)
+    expect(told[0].suggested).toBeUndefined()
+    expect(told[0].updates).toHaveLength(1)
+    expect((await store.log('news', 'r-2')).map((entry) => entry.layer)).toEqual(['content', 'content', 'content'])
+  })
 })
 
 describe('suggestions', () => {
