@@ -440,6 +440,9 @@ interface Opening {
   counted: boolean
   everOpened: boolean
   graceTimer?: ReturnType<typeof setTimeout>
+  /** Opening again after the server said it could not now */
+  retryTimer?: ReturnType<typeof setTimeout>
+  retries?: number
 }
 
 interface DocState extends Opening {
@@ -1040,12 +1043,6 @@ class QuorumClient implements Client {
       if (this.welcomed && state.kind === 'doc') {
         this.removeLocalAwareness(state)
       }
-      // What was never stored goes back to the app, but never to another
-      // person's: with the principal changed it is only let go
-      if (state.kind === 'doc' && state.local.length && refusal.code !== 'principal-changed') {
-        const { content = [], ...dropped } = byLayer(state.local)
-        emitAll(state.handles, 'rejected', { ...refusal, layer: 'content', updates: content, dropped })
-      }
       this.drop(state, refusal)
     }
     for (const entry of this.calls.values()) {
@@ -1366,6 +1363,8 @@ class QuorumClient implements Client {
   }
 
   private sendOpen(state: DocState | WatchState): void {
+    clearTimeout(state.retryTimer)
+    state.retryTimer = undefined
     if (!this.welcomed || state.phase === 'closed') {
       return
     }
@@ -1450,6 +1449,7 @@ class QuorumClient implements Client {
       this.attributed(state, layer, Y.decodeContentMap(fromBase64(encoded)))
     }
     state.phase = 'open'
+    state.retries = 0
     // Everything the server lacks, offline changes and unacknowledged ones
     // alike, in one update. What an agent wrote goes first, in order with the
     // rest, each with its claim, so it stays the agent's; what it holds is then
@@ -1503,6 +1503,7 @@ class QuorumClient implements Client {
 
   private watchOpened(state: WatchState, value: Record<string, unknown>): void {
     state.phase = 'open'
+    state.retries = 0
     state.value = value
     if (state.everOpened) {
       emitAll(state.handles, 'change', value)
@@ -1756,6 +1757,23 @@ class QuorumClient implements Client {
     if (state.kind === 'doc') {
       this.syncedAgain(state)
     }
+    // Not now, not never: the server is full, or could not load it. Asked
+    // again, waiting longer each time, and nothing written is let go.
+    if (refusal.code === 'unavailable' && this.status !== 'closed') {
+      state.retries = (state.retries ?? 0) + 1
+      const delay = Math.min(BACKOFF_CAP, BACKOFF_START * 2 ** state.retries)
+      clearTimeout(state.retryTimer)
+      state.retryTimer = setTimeout(() => {
+        state.retryTimer = undefined
+        if (state.phase === 'idle') {
+          this.sendOpen(state)
+        }
+      }, delay / 2 + Math.random() * delay / 2)
+      if (!(state.kind === 'doc' && waiting(state))) {
+        unref(state.retryTimer)
+      }
+      return
+    }
     if (state.kind === 'doc' && refusal.code === 'client-id-taken') {
       if (!state.changed) {
         // Nothing was written under the id yet: take another and carry on
@@ -1785,6 +1803,19 @@ class QuorumClient implements Client {
 
   private drop(state: DocState | WatchState, refusal: Refusal): void {
     const live = state.phase !== 'closed'
+    clearTimeout(state.retryTimer)
+    // What was never stored goes back to the app before it hears the document
+    // closed, but never to another person's: with the principal changed it is
+    // only let go
+    if (live && state.kind === 'doc' && refusal.code !== 'principal-changed') {
+      if (state.local.length) {
+        const { content = [], ...dropped } = byLayer(state.local)
+        emitAll(state.handles, 'rejected', { ...refusal, layer: 'content', updates: content, dropped })
+      }
+      for (const { kind, data } of state.pendingRecords) {
+        emitAll(state.handles, 'rejected', { ...refusal, updates: [], record: { kind, data } })
+      }
+    }
     state.phase = 'closed'
     this.refs.delete(state.ref)
     if (state.kind === 'doc') {

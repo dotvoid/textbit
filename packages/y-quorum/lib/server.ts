@@ -40,6 +40,24 @@ import { toJSONLine } from './history'
 import { nodeToken, openRelay, readNodeToken, type Relay } from './cluster'
 import { isReserved } from './reserved'
 
+// What is wrong with an OPEN's header, if anything: it comes from the client as JSON
+function openIssue(header: Headers[typeof ToServer.OPEN]): string | undefined {
+  if (header.mode !== 'open' && header.mode !== 'watch') {
+    return 'mode is open or watch'
+  }
+  if (typeof header.namespace !== 'string' || typeof header.id !== 'string' || !Number.isInteger(header.ref)) {
+    return 'namespace and id are strings, ref a number'
+  }
+  if (header.clientId !== undefined && !Number.isInteger(header.clientId)) {
+    return 'clientId is a number'
+  }
+  if (header.mode === 'watch' && (!Array.isArray(header.paths) ||
+    !header.paths.every((path) => typeof path === 'string' || (Array.isArray(path) && path.every((part) => typeof part === 'string'))))) {
+    return 'paths are dot paths or lists of segments'
+  }
+  return undefined
+}
+
 /** History entries read from storage at a time, for an export */
 const HISTORY_PAGE = 500
 
@@ -64,6 +82,8 @@ interface Connection extends Peer {
   greeting?: boolean
   /** Closes it when its authentication runs out */
   expiry?: ReturnType<typeof setTimeout>
+  /** Openings under way, by ref, with their mode: counted against the limits */
+  opening: Map<number, 'open' | 'watch'>
   /** Its roles in documents others have open, for presence: asked once, until renewed */
   rolesSeen: Map<string, Promise<string[] | null>>
   /** Presence sent in order */
@@ -75,6 +95,8 @@ export function createServer(options: ServerOptions): QuorumServer {
   const limits: Limits = { ...DEFAULT_LIMITS, ...options.limits }
   const tlsForNodes = options.nodeTls ? { tls: options.nodeTls } : {}
   const owners = new Map<string, Promise<DocumentOwner | undefined>>()
+  // Documents being loaded for an opening: counted against maxDocuments
+  let loading = 0
   // Documents being stored as they go: loaded again only once that is done
   const unloads = new Map<string, Promise<void>>()
   const unloading = new Map<string, ReturnType<typeof setTimeout>>()
@@ -251,8 +273,10 @@ export function createServer(options: ServerOptions): QuorumServer {
   // let go, go now when there is none
   async function roomForOne(): Promise<boolean> {
     const most = options.maxDocuments ?? 10_000
+    // Loads under way, this one among them, take their place
+    const full = () => owners.size + loading > most
     for (const key of [...unloading.keys()]) {
-      if (owners.size < most) {
+      if (!full()) {
         break
       }
       const owner = await owners.get(key)
@@ -263,7 +287,7 @@ export function createServer(options: ServerOptions): QuorumServer {
         await unloadOwner(key, owner)
       }
     }
-    return owners.size < most
+    return !full()
   }
 
   // Stores a document as it goes; whoever loads it again waits for that
@@ -467,6 +491,7 @@ export function createServer(options: ServerOptions): QuorumServer {
       openings: new Map(),
       following: new Set(),
       rolesSeen: new Map(),
+      opening: new Map(),
       presenceSent: Promise.resolve(),
       alive: true,
       relays: new Map(),
@@ -796,14 +821,23 @@ export function createServer(options: ServerOptions): QuorumServer {
 
   async function open(connection: Connection, header: Headers[typeof ToServer.OPEN], vector: Uint8Array) {
     const closed = (code: ReasonCode, reason: string) => connection.send(encodeFrame(ToClient.CLOSED, { ref: header.ref, code, reason }))
+    const wrong = openIssue(header)
+    if (wrong) {
+      closed('invalid', wrong)
+      return
+    }
     const auth = connection.auth!
     if (!mayEnter(auth, header.namespace)) {
       closed('not-allowed', `Not allowed in ${header.namespace}`)
       return
     }
+    // Openings under way count too: a burst of OPENs gets no further than one at a time
     const counts = { open: 0, watch: 0 }
     for (const { opening } of connection.openings.values()) {
       counts[opening.mode]++
+    }
+    for (const mode of connection.opening.values()) {
+      counts[mode]++
     }
     // A ref still in use: what it named before is closed first
     const earlier = connection.openings.get(header.ref)
@@ -818,35 +852,74 @@ export function createServer(options: ServerOptions): QuorumServer {
       closed('over-limit', `At most ${limits[header.mode]} documents may be ${header.mode === 'open' ? 'open' : 'watched'} on one connection`)
       return
     }
+    connection.opening.set(header.ref, header.mode)
+    let loaded: DocumentOwner | undefined
+    try {
+      loaded = await openHere(connection, header, vector, closed)
+    } catch (error) {
+      // Answered whatever went wrong, or the client would wait for good; the
+      // document goes again when nobody has it open
+      report(error, { during: 'open', namespace: header.namespace, id: header.id })
+      const held = connection.openings.get(header.ref)
+      if (held && !held.owner.openings.has(held.opening)) {
+        connection.openings.delete(header.ref)
+      }
+      closed('unavailable', 'The document could not be opened; try again')
+      // Loaded before it went wrong: let go of when nobody has it open
+      void owners.get(keyOf(header.namespace, header.id))?.then((owner) => owner && changed(owner), () => undefined)
+    } finally {
+      connection.opening.delete(header.ref)
+      if (loaded) {
+        changed(loaded)
+      }
+    }
+  }
+
+  // Opening a document on this node, or forwarding it: the owner it loaded, if any
+  async function openHere(
+    connection: Connection,
+    header: Headers[typeof ToServer.OPEN],
+    vector: Uint8Array,
+    closed: (code: ReasonCode, reason: string) => void
+  ): Promise<DocumentOwner | undefined> {
     if (node) {
       const where = await place(header.namespace, header.id)
       if (where !== 'here') {
         await forward(connection, header, vector, where)
-        return
+        return undefined
       }
     }
-    if (!owners.has(keyOf(header.namespace, header.id)) && !(await roomForOne())) {
-      closed('unavailable', 'The server holds as many documents as it may; try again in a while')
-      return
+    let owner: DocumentOwner | undefined
+    if (owners.has(keyOf(header.namespace, header.id))) {
+      owner = await ownerOf(header.namespace, header.id)
+    } else {
+      // A slot taken before waiting, so loads under way are counted
+      loading++
+      try {
+        if (!(await roomForOne())) {
+          closed('unavailable', 'The server holds as many documents as it may; try again in a while')
+          return undefined
+        }
+        owner = await ownerOf(header.namespace, header.id)
+      } finally {
+        loading--
+      }
     }
-    const owner = await ownerOf(header.namespace, header.id)
     if (!owner) {
       closed('not-found', `No document ${header.namespace}/${header.id}`)
-      return
+      return undefined
     }
     const roles = options.authorize
       ? await options.authorize({ principal: connection.principal, namespace: header.namespace, id: header.id, type: owner.type.name })
       : ['editor']
     if (!roles) {
       closed('not-found', `No document ${header.namespace}/${header.id}`)
-      changed(owner)
-      return
+      return owner
     }
     const capabilities = owner.capabilitiesFor({ principal: connection.principal }, roles)
     if (!capabilities.read) {
       closed('not-allowed', 'Not allowed to read this document')
-      changed(owner)
-      return
+      return owner
     }
     const opening: Opening = {
       peer: connection,
@@ -862,8 +935,7 @@ export function createServer(options: ServerOptions): QuorumServer {
     }
     // The client may have left while this was looked up: nothing would close it
     if (!connections.has(connection)) {
-      changed(owner)
-      return
+      return owner
     }
     connection.openings.set(header.ref, { owner, opening })
     await owner.open(opening, header, vector)
@@ -873,6 +945,7 @@ export function createServer(options: ServerOptions): QuorumServer {
     } else if (!owner.openings.has(opening)) {
       connection.openings.delete(header.ref)
     }
+    return owner
   }
 
   function follow(connection: Connection, header: Headers[typeof ToServer.PRESENCE]) {
