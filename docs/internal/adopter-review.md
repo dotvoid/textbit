@@ -212,3 +212,8 @@ Each fix is listed here as it is merged, with its commit.
   appended, two inserts at one place apart); `itemsOf` sorts only when out of order;
   `keyInParent` reads the parent's attributes, not Y.js's private item; `repairCounts` are
   pruned; an OPEN bringing state without its incarnation is refused.
+- Smaller, core: an editor clears only its own cursor, compares with what awareness shows, and
+  takes its cursor with it when it stops; `Textbit.Root` rebinds only for the field or the
+  renderer, and keeps its undo across that (`bindField`'s `undoManager`); `shared.batch` makes
+  an agent's edit one Y.js transaction; `Editor.insertText` honours `at`; `withUniqueIds` keeps
+  an index of ids across inserts; the guide says to seed every text field.

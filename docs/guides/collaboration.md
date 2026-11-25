@@ -62,7 +62,8 @@ With `awareness`, each person's cursor and selection are shown to the others, la
 `cursor.data`. A cursor is sent as Y.js relative positions, so it follows the text while others
 type. In `Textbit.Root` it is sent only while the editor has focus: with several editors on one
 document in a page, the one without focus never moves or clears the person's cursor. An editor
-of your own, or a headless one, sends it while `isActive` says, by default always.
+of your own, or a headless one, sends it while `isActive` says, by default always. An editor
+only ever clears the cursor it showed itself, and takes it with it when it stops.
 
 | `cursor` field | Default | |
 |---|---|---|
@@ -84,7 +85,10 @@ cursors.
 
 A new text field is empty. Fill it once, where the document is created, with `seedField`, rather
 than in each client: two clients that both find it empty and both fill it would give the text
-twice, or lose one of them.
+twice, or lose one of them. The same goes for typing: two people typing into a field with no
+block in it at once each make the first block, and the field gets two. Seed every text field
+with at least an empty paragraph, of your paragraph plugin's type. y-quorum's `server.create`
+leaves a field empty when no value is given: give each text field one there.
 
 ```ts
 import * as Y from '@y/y'
@@ -195,11 +199,17 @@ content from the client in Node. See [Without a user interface](./headless.md).
 | `origin` | The origin of the editor's own changes in Y.js transactions. Give `createTextbitEditor` an `origin` to recognise them elsewhere. |
 | `undoManager` | The editor's undo, a `Y.UndoManager` for its own changes only |
 | `withOrigin(origin, change)` | Makes changes through the editor under another origin, such as an agent's working in the person's editor: neither in the person's undo nor theirs in the history |
+| `batch(change)` | Makes the editor's changes in `change` one Y.js transaction: one update for the others, one step to undo. An agent's edit is batched this way. |
 | `currentOrigin()` | The origin changes are made under now |
 | `isApplyingRemote()` | Whether the editor is applying someone else's change: plugins leave those alone |
 | `check()` | Whether the editor shows exactly what the field holds |
 | `reread()` | Brings the editor to what the field holds; returns whether anything differed |
 | `release()` | Unbinds the editor. It keeps its content and stops following the field. |
+
+`bindField` takes an `undoManager` to use instead of a new one, which outlives the binding:
+binding the field again, with another renderer say, keeps what can be undone. `Textbit.Root`
+keeps one per field, and binds again only when the field or the renderer changes, not the
+cursor or the awareness.
 
 `bindField(editor, field, options)` binds a Slate editor of your own the same way. Bind it at
 its core, before any plugin wraps it (`withReact`, `withHistory`, your own): bound outside a

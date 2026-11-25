@@ -15,7 +15,8 @@ export function withInsertText(editor: Editor, plugins: PluginDefinition[]) {
     .filter((plugin): plugin is ElementDefinition => TextbitPlugin.isElementPlugin(plugin) && !!plugin.consumer?.consume && !!plugin.consumer?.consumes)
     .map(({ consumer }) => consumer) as Consumers
 
-  editor.insertText = (text) => {
+  // Slate's options pass through: `at` says where, not the selection
+  editor.insertText = (text, options) => {
     const input = {
       source: 'text',
       type: 'text/plain',
@@ -25,13 +26,13 @@ export function withInsertText(editor: Editor, plugins: PluginDefinition[]) {
     const handle = pasteToConsumers(editor, consumers, input)
     if (handle instanceof Promise === false) {
       // Fallback to Slate
-      insertText(text)
+      insertText(text, options)
       return
     }
 
     void handle.then((response) => {
       const newText = typeof response === 'string' ? response : text
-      insertText(newText)
+      insertText(newText, options)
     })
     return
   }

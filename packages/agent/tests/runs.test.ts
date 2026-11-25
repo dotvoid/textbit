@@ -84,6 +84,22 @@ describe('a run of agent edits', () => {
     expect(listeners()).toBe(kept - 1)
   })
 
+  test('makes an edit of several operations one Y.js update, and one step to undo', () => {
+    const doc = seeded()
+    const editor = sharedEditor(doc)
+    const agent = createDocumentAgent(editor, { plugins: PLUGINS })
+    const updates: Uint8Array[] = []
+    doc.on('update', (update: Uint8Array) => updates.push(update))
+    const run = agent.startRun()
+    expect(agent.edit({ operations: [
+      { op: 'replaceText', id: '11111111', find: 'One', replace: 'First' },
+      { op: 'replaceText', id: '22222222', find: 'Two', replace: 'Second' }
+    ] }).ok).toBe(true)
+    run.finish()
+    expect(updates).toHaveLength(1)
+    expect(strings(editor)).toEqual(['First', 'Second'])
+  })
+
   test('undoes only its own run, not one that came after it', () => {
     const editor = sharedEditor(seeded())
     const agent = createDocumentAgent(editor, { plugins: PLUGINS })

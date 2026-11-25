@@ -35,6 +35,38 @@ describe('a shared editor in a component that renders again', () => {
   })
 })
 
+describe('a shared editor whose cursor or renderer changes', () => {
+  test('keeps its binding when the cursor changes, and its undo when the renderer does', () => {
+    const doc = new Y.Doc()
+    const field = doc.get('body')
+    seedField(field, basicEditorContent as Element[])
+    const awareness = new Awareness(doc)
+    let editor: Editor | undefined
+    const seen: Array<TBSharedField | undefined> = []
+    const Probe = () => {
+      editor = useSlateStatic()
+      seen.push(sharedOf(editor))
+      return null
+    }
+    const page = (name: string, renderer?: Y.AttributionsRenderer) => (
+      <TextbitRoot value={field} awareness={awareness} cursor={{ data: { name } }} {...(renderer ? { renderer } : {})}>
+        <TextbitEditable />
+        <Probe />
+      </TextbitRoot>
+    )
+    const { rerender } = render(page('Ann'))
+    rerender(page('Bea'))
+    expect(new Set(seen.filter(Boolean)).size).toBe(1)
+
+    Transforms.insertText(editor!, 'Cold. ', { at: { path: [0, 0], offset: 0 } })
+    const typed = fieldToValue(field)
+    rerender(page('Bea', new Y.AttributionsRenderer(Y.createContentMap())))
+    expect(sharedOf(editor!)).not.toBe(seen[0])
+    editor!.undo()
+    expect(fieldToValue(field)).not.toEqual(typed)
+  })
+})
+
 describe('a shared editor in Textbit.Root', () => {
   test('writes what its plugins make of an operation, as a headless one does', () => {
     const doc = new Y.Doc()

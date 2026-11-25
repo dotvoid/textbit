@@ -43,8 +43,11 @@ export function asAgent(editor: Editor, change: () => void, record?: (operation:
   try {
     const shared = sharedOf(editor)
     if (origin && shared) {
-      // The binding writes to Y.js as each operation is applied: nothing to flush
-      shared.withOrigin(origin, change)
+      // The binding writes to Y.js as each operation is applied; all of an edit
+      // in one transaction: one update for the others, one step to undo
+      shared.withOrigin(origin, () => shared.batch(change))
+    } else if (shared) {
+      shared.batch(change)
     } else {
       change()
     }

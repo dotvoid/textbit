@@ -98,6 +98,13 @@ export function SlateContainer(props: SlateContainerProps) {
   const cursorKey = JSON.stringify(collaboration?.cursor ?? null)
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const cursor = useMemo(() => collaboration?.cursor, [cursorKey])
+  // One undo per field, kept while the field is: binding again with another
+  // renderer, as switching to suggesting does, keeps what can be undone
+  const undo = useMemo(
+    () => (field ? new Y.UndoManager(field, { trackedOrigins: new Set([origin.current]) }) : undefined),
+    [field]
+  )
+  useEffect(() => () => undo?.destroy(), [undo])
   useLayoutEffect(() => {
     if (!field) {
       return
@@ -105,18 +112,24 @@ export function SlateContainer(props: SlateContainerProps) {
     const binding = bindField(editor, field, {
       origin: origin.current,
       renderer,
+      ...(undo ? { undoManager: undo } : {}),
       // Others' changes wait for an input method's composition to end
       isComposing: () => ReactEditor.isComposing(editor)
     })
-    const stopCursor = awareness
-      ? withSharedCursor(editor, awareness, cursor, () => ReactEditor.isFocused(editor))
-      : undefined
     editor.onChange()
     return () => {
-      stopCursor?.()
       binding.release()
     }
-  }, [editor, field, renderer, awareness, cursor])
+  }, [editor, field, renderer, undo])
+  // The cursor apart from the binding: changing it binds nothing again
+  useLayoutEffect(() => {
+    if (!field || !awareness) {
+      return
+    }
+    const stopCursor = withSharedCursor(editor, awareness, cursor, () => ReactEditor.isFocused(editor))
+    editor.onChange()
+    return stopCursor
+  }, [editor, field, awareness, cursor, renderer])
 
   const sharedAwareness = useMemo(() => ({ awareness: awareness ?? null, cursor }), [awareness, cursor])
 
