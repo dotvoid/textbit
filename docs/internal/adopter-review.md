@@ -252,3 +252,6 @@ Each fix is listed here as it is merged, with its commit.
   `onError`; pongs find their connection directly. The guide says to check `Origin` when
   trusting cookies, to version an `s3` bucket, and that an acknowledgement is as durable as the
   database's commit.
+- Namespaces and ids are checked: letters, digits, `_ . : -`, 1 to 128 of them, by `create`
+  and at OPEN. Every store keeps when a document last changed (`updated_at`, moved on by each
+  append), and `server.read` returns it as `updatedAt`.

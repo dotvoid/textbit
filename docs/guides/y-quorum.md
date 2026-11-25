@@ -211,7 +211,10 @@ await server.create('team-1', 'article-1', 'example/article', {
 
 It fails when the document exists, or when the JSON does not fit the type: a value of the
 wrong kind, a required one missing, or a key the type does not have. Ids are permanent: a
-document keeps its namespace and id for good, and its history names it by them. The type is
+document keeps its namespace and id for good, and its history names it by them. A namespace
+or an id is letters, digits, `_`, `.`, `:` or `-`, 1 to 128 of them: enough for UUIDs, prefixed
+ids and slugs, and safe in any key a host builds from them. Others are refused, by `create` and
+when a client opens one. The type is
 stored with the document, and loading looks
 its definition up by that name: a server must have the type of every document it serves. An
 optional fifth argument, an actor, is who made it; otherwise the system.
@@ -872,7 +875,7 @@ const result = await server.transact('team-1', 'plan-1', importer, (content) => 
 |---|---|
 | `create(namespace, id, type, initial?, actor?)` | Creates a document, filled from JSON |
 | `transact(namespace, id, actor, change, options?)` | Makes `change` on a copy of the content and sends it through the write pipeline, with the roles `authorize` gives the actor (or whom it acts for), and refused when it adds a problem (see [Repairs](#repairs)). Resolves to `{ ok: true, seq, records }` or `{ ok: false, code, reason }`. |
-| `read(namespace, id)` | `{ json, seq, incarnation }`: the content as JSON at a log position, or nothing when there is no such document |
+| `read(namespace, id)` | `{ json, seq, incarnation, updatedAt }`: the content as JSON at a log position, and when it last changed (milliseconds since the epoch), or nothing when there is no such document |
 | `as(auth)` | The server as one caller, what `rpc` handlers get: `transact`, `read` and `appendRecord` within their namespaces and roles |
 | `comments(namespace, id)` | The comment threads, oldest first |
 | `appendRecord(namespace, id, actor, kind, data)` | Appends a record, see [Records](#records) |

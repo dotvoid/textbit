@@ -40,13 +40,24 @@ import { toJSONLine } from './history'
 import { nodeToken, openRelay, readNodeToken, type Relay } from './cluster'
 import { isReserved } from './reserved'
 
+// Namespaces and ids: safe in any key a host builds from them, and enough for
+// UUIDs, prefixed ids and slugs
+const NAME = /^[A-Za-z0-9_.:-]{1,128}$/
+const NAMES = 'A namespace or id is letters, digits, _ . : or -, at most 128 of them'
+function isName(name: unknown): name is string {
+  return typeof name === 'string' && NAME.test(name)
+}
+
 // What is wrong with an OPEN's header, if anything: it comes from the client as JSON
 function openIssue(header: Headers[typeof ToServer.OPEN]): string | undefined {
   if (header.mode !== 'open' && header.mode !== 'watch') {
     return 'mode is open or watch'
   }
-  if (typeof header.namespace !== 'string' || typeof header.id !== 'string' || !Number.isInteger(header.ref)) {
-    return 'namespace and id are strings, ref a number'
+  if (!Number.isInteger(header.ref)) {
+    return 'ref is a number'
+  }
+  if (!isName(header.namespace) || !isName(header.id)) {
+    return NAMES
   }
   if (header.clientId !== undefined && !Number.isInteger(header.clientId)) {
     return 'clientId is a number'
@@ -203,6 +214,9 @@ export function createServer(options: ServerOptions): QuorumServer {
     const type = types.get(typeName)
     if (!type) {
       throw new Error(`y-quorum: no type ${typeName}`)
+    }
+    if (!isName(namespace) || !isName(id)) {
+      throw new Error(`y-quorum: ${NAMES}; not ${JSON.stringify(namespace)} and ${JSON.stringify(id)}`)
     }
     const doc = new Y.Doc()
     // JSON that does not fit the type is refused, nothing written
@@ -1162,7 +1176,7 @@ export function createServer(options: ServerOptions): QuorumServer {
       if (!owner) {
         return undefined
       }
-      const read = { json: owner.json(), seq: owner.position, incarnation: owner.incarnation }
+      const read = { json: owner.json(), seq: owner.position, incarnation: owner.incarnation, updatedAt: owner.updatedAt }
       changed(owner)
       return read
     },

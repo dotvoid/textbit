@@ -155,6 +155,20 @@ describe('writes', () => {
     expect(textOf(titleOf(b.doc))).toBe('Winter Harbour feature')
   })
 
+  it('tells when a document last changed, and keeps it in the store', async () => {
+    await start()
+    const created = (await server.read('news', 'plan-1'))!.updatedAt
+    expect((await storage.load('news', 'plan-1'))?.meta.updatedAt).toBe(created)
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    const alice = await enter('alice')
+    const a = await alice.open(1, 'news', 'plan-1')
+    alice.change(1, a.doc, 1, () => typeInto(titleOf(a.doc), 'Winter '))
+    await alice.next(ToClient.ACK)
+    const changed = (await server.read('news', 'plan-1'))!.updatedAt
+    expect(changed).toBeGreaterThan(created)
+    expect((await storage.load('news', 'plan-1'))?.meta.updatedAt).toBe(changed)
+  })
+
   it('refuses a reader’s change, with the update, so the app can keep it', async () => {
     await start()
     const bob = await enter('bob')

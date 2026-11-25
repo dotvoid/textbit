@@ -50,11 +50,15 @@ export function memory(): Storage {
       if (documents.has(key)) {
         throw new Error(`y-quorum: ${namespace}/${id} exists`)
       }
-      documents.set(key, { meta, checkpoint: { ...checkpoint, seq: 0 }, entries: [], records: [], versions: [], history: [], claims: new Map(), people: {} })
+      documents.set(key, { meta: { ...meta, updatedAt: meta.createdAt }, checkpoint: { ...checkpoint, seq: 0 }, entries: [], records: [], versions: [], history: [], claims: new Map(), people: {} })
     },
     append: async (namespace, id, entries, epoch, records = []) => {
       fence(namespace, id, epoch)
-      get(namespace, id).entries.push(...entries)
+      const kept = get(namespace, id)
+      kept.entries.push(...entries)
+      for (const entry of entries) {
+        kept.meta = { ...kept.meta, updatedAt: Math.max(kept.meta.updatedAt ?? 0, entry.at) }
+      }
       get(namespace, id).records.push(...records)
     },
     fencing: true,

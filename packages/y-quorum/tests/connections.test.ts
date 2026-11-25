@@ -275,6 +275,22 @@ describe('opening', () => {
     expect((await alice.next(ToClient.CLOSED)).header).toMatchObject({ ref: 1, code: 'invalid' })
   })
 
+  it('takes ids a host can build keys from, and refuses others', async () => {
+    await start()
+    for (const bad of ['', 'a/b', 'a b', '../m-1', 'x'.repeat(129)]) {
+      await expect(server.create('news', bad, 'example/memo', { title: [], status: 'draft' }))
+        .rejects.toThrow(/namespace or id/)
+      await expect(server.create(bad, 'm-9', 'example/memo', { title: [], status: 'draft' }))
+        .rejects.toThrow(/namespace or id/)
+    }
+    await server.create('news', 'urn:doc:2f1c-4a_b.v2', 'example/memo', { title: [], status: 'draft' })
+    const alice = await enter('alice')
+    alice.send(ToServer.OPEN, { ref: 1, namespace: 'news', id: 'a/b', mode: 'open' } as never)
+    expect((await alice.next(ToClient.CLOSED)).header).toMatchObject({ ref: 1, code: 'invalid' })
+    const { frame } = await alice.open(2, 'news', 'urn:doc:2f1c-4a_b.v2')
+    expect(frame.type).toBe(ToClient.OPENED)
+  })
+
   it('counts openings under way: a burst gets no further than the limit', async () => {
     await start({ limits: { open: 1 } })
     const alice = await enter('alice')

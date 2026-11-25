@@ -14,7 +14,7 @@ export function sqlite(file: string): Storage {
     CREATE TABLE IF NOT EXISTS documents (
       namespace TEXT NOT NULL, id TEXT NOT NULL,
       type TEXT NOT NULL, incarnation TEXT NOT NULL, created_at INTEGER NOT NULL,
-      checkpoint BLOB NOT NULL, checkpoint_seq INTEGER NOT NULL,
+      checkpoint BLOB NOT NULL, checkpoint_seq INTEGER NOT NULL, updated_at INTEGER NOT NULL,
       PRIMARY KEY (namespace, id)
     );
     CREATE TABLE IF NOT EXISTS layer_checkpoints (
@@ -56,10 +56,11 @@ export function sqlite(file: string): Storage {
       PRIMARY KEY (namespace, id, client)
     );
   `)
-  const loadDocument = db.prepare('SELECT type, incarnation, created_at, checkpoint, checkpoint_seq FROM documents WHERE namespace = ? AND id = ?')
+  const loadDocument = db.prepare('SELECT type, incarnation, created_at, updated_at, checkpoint, checkpoint_seq FROM documents WHERE namespace = ? AND id = ?')
   const loadLog = db.prepare('SELECT seq, at, layer, actor, update_ FROM log WHERE namespace = ? AND id = ? AND seq > ? ORDER BY seq')
   const loadRecords = db.prepare('SELECT seq, kind, at, actor, on_behalf_of, data, record_id FROM records WHERE namespace = ? AND id = ? ORDER BY seq')
-  const insertDocument = db.prepare('INSERT INTO documents VALUES (?, ?, ?, ?, ?, ?, 0)')
+  const insertDocument = db.prepare('INSERT INTO documents VALUES (?, ?, ?, ?, ?, ?, 0, ?)')
+  const touchDocument = db.prepare('UPDATE documents SET updated_at = max(updated_at, ?) WHERE namespace = ? AND id = ?')
   // The content's state is in documents; the rest of a checkpoint beside it,
   // by key: another layer's state, `attributions:<layer>`, or `reviewed`
   const loadLayers = db.prepare('SELECT layer, state FROM layer_checkpoints WHERE namespace = ? AND id = ?')
@@ -136,7 +137,7 @@ export function sqlite(file: string): Storage {
   return {
     load: async (namespace, id) => {
       const row = loadDocument.get(namespace, id) as {
-        type: string, incarnation: string, created_at: number, checkpoint: Uint8Array, checkpoint_seq: number
+        type: string, incarnation: string, created_at: number, updated_at: number, checkpoint: Uint8Array, checkpoint_seq: number
       } | undefined
       if (!row) {
         return undefined
@@ -177,7 +178,7 @@ export function sqlite(file: string): Storage {
         .map((version) => JSON.parse(version.info) as VersionInfo)
       const head = loadHistoryHead.get(namespace, id) as { seq: number, hash: string, entry: string } | undefined
       return {
-        meta: { type: row.type, incarnation: row.incarnation, createdAt: row.created_at },
+        meta: { type: row.type, incarnation: row.incarnation, createdAt: row.created_at, updatedAt: row.updated_at },
         versions,
         ...(head ? { historyHead: { seq: head.seq, hash: head.hash, to: (JSON.parse(head.entry) as { to: number }).to } } : {}),
         checkpoint: { ...checkpoint, seq: row.checkpoint_seq },
@@ -187,7 +188,7 @@ export function sqlite(file: string): Storage {
     },
     create: async (namespace, id, meta, checkpoint) => {
       transaction(() => {
-        insertDocument.run(namespace, id, meta.type, meta.incarnation, meta.createdAt, checkpoint.states.content ?? new Uint8Array())
+        insertDocument.run(namespace, id, meta.type, meta.incarnation, meta.createdAt, checkpoint.states.content ?? new Uint8Array(), meta.createdAt)
         putParts(namespace, id, checkpoint)
       })
     },
@@ -196,6 +197,7 @@ export function sqlite(file: string): Storage {
         fence(namespace, id, epoch)
         for (const entry of entries) {
           insertEntry.run(namespace, id, entry.seq, entry.at, entry.layer, JSON.stringify(entry.actor), entry.update)
+          touchDocument.run(entry.at, namespace, id)
         }
         for (const record of records) {
           putRecord(namespace, id, record)

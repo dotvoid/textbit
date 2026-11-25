@@ -56,7 +56,7 @@ describe('postgres storage', () => {
     })
     const loaded = await storage.load('news', 'a')
     expect(loaded).toEqual({
-      meta,
+      meta: { ...meta, updatedAt: meta.createdAt },
       checkpoint: {
         seq: 0,
         states: { content: bytes(1), comments: bytes(2) },
@@ -271,7 +271,7 @@ describe('postgres storage', () => {
     const other = postgres(pg, { schema: 'tenant one' })
     await other.create('news', 'a', meta, { states: { content: bytes(1) } })
     expect(await storage.load('news', 'a')).toBeUndefined()
-    expect((await other.load('news', 'a'))?.meta).toEqual(meta)
+    expect((await other.load('news', 'a'))?.meta).toEqual({ ...meta, updatedAt: meta.createdAt })
   })
 })
 

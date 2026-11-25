@@ -237,6 +237,8 @@ export class DocumentOwner {
   readonly records: DocumentRecord[]
   private recordIds = new Set<string>()
   readonly incarnation: string
+  /** When it last changed, in milliseconds since the epoch */
+  updatedAt: number
   /** Each layer a Y.Doc of its own, the content's being `doc` */
   private readonly layers: Map<Layer, Y.Doc>
   /** Copies the next write of each layer is tried on first */
@@ -326,6 +328,8 @@ export class DocumentOwner {
     this.recordIds = new Set(stored.records.flatMap((record) => (record.id !== undefined ? [record.id] : [])))
     this.recordSeq = stored.records.length ? stored.records[stored.records.length - 1].seq : 0
     this.incarnation = stored.meta.incarnation
+    this.updatedAt = Math.max(stored.meta.updatedAt ?? stored.meta.createdAt,
+      ...stored.entries.map((entry) => entry.at))
     for (const layer of this.layers.keys()) {
       this.shadows.set(layer, this.copy(layer))
     }
@@ -1189,6 +1193,7 @@ export class DocumentOwner {
   ): Promise<number> {
     const { layer, actor, update } = entry
     this.seq = entry.seq
+    this.updatedAt = Math.max(this.updatedAt, entry.at)
     if (this.type.history) {
       await this.fold(entry, from?.peer.id, kind, refs, echoed)
     }
