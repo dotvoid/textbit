@@ -209,8 +209,7 @@ What the 3.0 work has left open, to come in later releases:
   claim, so history groups an agent's work by run; resources, prompts and subscriptions;
   confirming edits through elicitation; OAuth helpers; revisions that survive the connection
   closing.
-- **Hosts and clients.** Outside changes to a host's JSON merged into a live document; local
-  copies in IndexedDB; the client giving up documents it has not used in a while; an HTTP API
+- **Hosts and clients.** Local copies in IndexedDB; the client giving up documents it has not used in a while; an HTTP API
   for writers in other processes; comment events and mentions.
 - **More than one node.** Presence per namespace sees only the node a follower is on. A node
   whose storage stalls while its network lives keeps taking traffic, and its documents hang until

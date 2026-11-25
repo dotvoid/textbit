@@ -129,7 +129,7 @@ The other options:
 | `maxDocuments` | `10000` | Documents held loaded at most. Past it, those nobody has open go at once, and an opening that still finds no room is closed as `unavailable`, for the client to try again. `transact` and `read` are not held to it. |
 | `plugins` | | The plugins of text fields, by the name each gives in `text({ plugins })`, `default` for none: what [repairs](#repairs) and checks go by |
 | `repairAfter` | `100` | Milliseconds after a person's write before what it broke is repaired; under steady writes, at most five times that after the first |
-| `settleAfter` | `2000` | Milliseconds after the last change before a storage that keeps JSON is given an open document, at most five times that under steady writes; see [Hosts that store JSON](#hosts-that-store-json) |
+| `settleAfter` | `2000` | Milliseconds after the last change before `host` gives an open document as JSON, at most five times that under steady writes; see [Giving a host its documents as JSON](#giving-a-host-its-documents-as-json) |
 | `checkpointEvery` | `200` | Log entries between checkpoints |
 | `signer` | | Signs the history, see [Signing](#signing) |
 | `presence` | the name | What others see of someone in presence and awareness, beside their kind and id: `(principal) => fields`. See [Personal data](#personal-data). |
@@ -205,9 +205,9 @@ await server.create('team-1', 'article-1', 'example/article', {
 ```
 
 It fails when the document exists, or when the JSON does not fit the type: a value of the
-wrong kind, a required one missing, or a key the type does not have. A document a host keeps
-as JSON (see [Hosts that store JSON](#hosts-that-store-json)) opens even when its type has changed since: what fits is written,
-and what does not is left for `fieldIssues` to find. The type is stored with the document, and loading looks
+wrong kind, a required one missing, or a key the type does not have. Ids are permanent: a
+document keeps its namespace and id for good, and its history names it by them. The type is
+stored with the document, and loading looks
 its definition up by that name: a server must have the type of every document it serves. An
 optional fifth argument, an actor, is who made it; otherwise the system.
 
@@ -659,47 +659,43 @@ const withBlobs = s3(postgres(pool), bucket, { prefix: 'documents' })
   stores that speak its protocol.
 - **Your own:** the `Storage` interface is small on purpose.
 
-### Hosts that store JSON
+### Giving a host its documents as JSON
 
-A host that keeps documents as JSON in its own database uses `host`. Y.js state, the log and
-the rest are kept in `cache`, which must be given; a document the cache lacks is made from the
-host's JSON (its content, and its comments for a type with them). The JSON goes back to the
-host a while after each change to the content or the comments (`settleAfter`, 2 seconds by
-default) while the document is open, and when it is unloaded. Under steady writes it goes no
-later than five times that after the first of them. A store that fails is reported
-to `onError` and given the document again, waiting longer each time, up to a minute.
+The documents live in the server's storage: their Y.js state, log and history. A host that
+wants them as JSON as well, for listing, search, a feed of changes or its own API, wraps that
+storage in `host`. The JSON is an export: the server never reads it back, and a document is
+never made from it. To make a document from JSON, call `server.create`, which checks it against
+the type.
+
+The JSON goes to the host a while after each change to the content or the comments
+(`settleAfter`, 2 seconds by default) while the document is open, and when it is unloaded.
+Under steady writes it goes no later than five times that after the first of them. A store that
+fails is reported to `onError` and given the document again, waiting longer each time, up to a
+minute.
 
 ```ts
 import { host } from '@dotvoid/y-quorum'
 import { sqlite } from '@dotvoid/y-quorum/sqlite'
 
 const storage = host({
-  load: (namespace, id) => loadFromDatabase(namespace, id),
   store: (namespace, id, document, { seq, incarnation }) =>
     saveToDatabase(namespace, id, document, { seq, incarnation }),
   delete: (namespace, id) => deleteFromDatabase(namespace, id)
-}, { cache: sqlite('cache.sqlite') })
+}, { cache: sqlite('documents.sqlite') })
 ```
 
-`store` is told where the JSON stands: `seq`, the log position, and `incarnation`, made anew
-whenever the document is. With more than one node, a node that has just lost a document may
-still store an older copy, so keep both beside the JSON and store only what is newer: a higher
-`seq` in the same incarnation, or another incarnation. `delete` is called by `server.delete`,
-after the cache's: without it, the next read would make the document again from your JSON. An
+`cache` is where the documents are kept; it must be given. `store` is told where the JSON
+stands: `seq`, the log position, and `incarnation`, made anew whenever the document is. With
+more than one node, a node that has just lost a document may still store an older copy, so keep
+both beside the JSON and store only what is newer: a higher `seq` in the same incarnation, or
+another incarnation. `delete` is called by `server.delete`, after the documents are deleted. An
 unload under way when a document is deleted stores first, and is deleted with the rest.
 
-Seeding is the `seed` method of `Storage`, which `host` fills in. A storage of your own wrapped
-around `host`, like `s3` is, passes it through.
-
 **When a change is stored.** A client's change is acknowledged, and `saved` fires, once it is
-in the log of the server's storage: with `host`, in the cache. So the cache decides what
-survives a crash. Use `sqlite(path)` on one node and `postgres` on several. Choose `memory()`
-only knowingly: a crash or deploy before the JSON reaches the host then loses changes people
-saw saved, and every restart seeds documents from the JSON again, with a new incarnation, so
-clients drop the copies they hold. The host's JSON follows the log, a `settleAfter` behind.
-
-> **Not yet:** changes made to the JSON outside the server are not merged into a live
-> document; a document is seeded from the host only when the cache lacks it.
+in the log of the server's storage, the `cache`. That decides what survives a crash, not the
+JSON. Use `sqlite(path)` on one node, on a disk that lasts, and `postgres` on several. With
+`memory()` a restart loses every document. The host's JSON follows the log, a `settleAfter`
+behind.
 
 ### Retention
 
@@ -736,7 +732,7 @@ it. Choose ids that say nothing about the person, since they stay.
 `server.erasePerson(key)` removes someone from every document's register. What they did stays,
 named by key: their writes, records, comments and history entries are unchanged, and the chain
 still verifies. Clients show the key from their next opening. A host that keeps JSON (see
-[Hosts that store JSON](#hosts-that-store-json)) is given comments with names, and erases its
+[Giving a host its documents as JSON](#giving-a-host-its-documents-as-json)) is given comments with names, and erases its
 own copy itself.
 
 ```ts

@@ -369,24 +369,19 @@ describe('comments', () => {
     expect(range).toEqual({ anchor: { path: [0, 0], offset: 10 }, focus: { path: [0, 0], offset: 17 } })
   })
 
-  it('a host that stores JSON keeps the comments with the content', async () => {
+  it('a host given JSON gets the comments with the content', async () => {
     const kept = new Map<string, HostDocument>()
-    const thread: CommentThread = {
-      id: 't1', author: people.carol, at: 1, anchor: anchor('h-1'),
-      comments: [{ id: 'c1', author: people.carol, at: 1, body: 'Which harbour?' }]
-    }
-    kept.set('h-1', { type: 'example/article', content: { body: [paragraph('h-1-b', 'The harbour in winter.')] }, comments: [thread] })
     await start(host({
-      load: async (_namespace, id) => kept.get(id),
       delete: async () => undefined,
       store: async (_namespace, id, document) => {
         kept.set(id, document)
       }
     }, { cache: memory() }))
+    await seed('h-1')
 
     const alice = await open('alice', 'h-1')
-    expect(alice.comments.threads).toEqual([thread])
-    alice.comments.reply('t1', 'The old one')
+    const thread = alice.comments.create(anchor('h-1'), 'Which harbour?')
+    alice.comments.reply(thread, 'The old one')
     await saved(alice)
     alice.release()
 

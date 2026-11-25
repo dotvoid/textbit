@@ -50,7 +50,6 @@ describe('a host whose store fails', () => {
     let failures = 2
     const errors: ErrorContext[] = []
     const client = await start({
-      load: async (_namespace, id) => kept.get(id),
       delete: async () => undefined,
       store: async (_namespace, id, document) => {
         if (failures-- > 0) {
@@ -59,6 +58,7 @@ describe('a host whose store fails', () => {
         kept.set(id, document)
       }
     }, errors)
+    await server!.create('news', 'd-1', 'example/article', kept.get('d-1')!.content)
     const handle = await client.open('news', 'd-1')
     type(handle, 'Still ')
     await expect.poll(() => textOf(kept.get('d-1')), { timeout: 3000 }).toBe('Still Calm.')
@@ -73,7 +73,6 @@ describe('a host whose store fails', () => {
     ])
     const errors: ErrorContext[] = []
     const client = await start({
-      load: async (_namespace, id) => kept.get(id),
       delete: async () => undefined,
       store: async (_namespace, id, document) => {
         if (id === 'bad') {
@@ -82,6 +81,9 @@ describe('a host whose store fails', () => {
         kept.set(id, document)
       }
     }, errors)
+    for (const id of ['bad', 'good']) {
+      await server!.create('news', id, 'example/article', kept.get(id)!.content)
+    }
     const bad = await client.open('news', 'bad')
     const good = await client.open('news', 'good')
     type(bad, 'Very ')

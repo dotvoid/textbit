@@ -1,7 +1,7 @@
 import type { CommentThread } from '@dotvoid/y-quorum-client/model'
 import type { Storage } from '../types'
 
-/** A document as a host keeps it in JSON */
+/** A document as JSON, as a host is given it */
 export interface HostDocument {
   type: string
   content: Record<string, unknown>
@@ -20,10 +20,8 @@ export interface HostVersion {
   incarnation: string
 }
 
-/** A host's own store, in JSON */
+/** Where a host keeps the JSON it is given: an export, never read back */
 export interface HostStore {
-  /** A document as the host keeps it */
-  load(namespace: string, id: string): Promise<HostDocument | undefined>
   /**
    * The document as JSON: a while after it last changed (the server's
    * `settleAfter`), and when it is unloaded. With more than one node, a node
@@ -31,18 +29,18 @@ export interface HostStore {
    * and store only what is newer, or of another incarnation.
    */
   store(namespace: string, id: string, document: HostDocument, version: HostVersion): Promise<void>
-  /** Deletes a document, or a whole namespace: without it, the server would seed it again */
+  /** Deletes a document's JSON, or a whole namespace's, when the server deletes them */
   delete(namespace: string, id?: string): Promise<void>
 }
 
 /**
- * Storage for a host that keeps documents as JSON in its own database. Y.js
- * state and the log are kept in `cache`, which a change is in when the client
- * is told it is saved: `sqlite(path)` on one node, `postgres` on several. Only
- * with `memory()`, chosen knowingly, is a saved change lost in a crash before
- * the JSON reaches the host. A document the cache lacks is seeded from the
- * host's JSON. The JSON goes back to the host a while after each change, again
- * after a failure, and when a document is unloaded.
+ * Storage that also gives a host each document as JSON, to keep for its own
+ * use: listing, search, a feed of changes, its own API. The documents are kept
+ * in `storage`, Y.js state and log, and that is where a change is when the
+ * client is told it is saved: `sqlite(path)` on one node, `postgres` on
+ * several. The JSON is an export: nothing is ever made from it. It goes to the
+ * host a while after each change, again after a failure, and when a document
+ * is unloaded. To make a document from JSON, use `server.create`.
  */
 export function host(store: HostStore, { cache }: { cache: Storage }): Storage {
   const give = (document: Parameters<NonNullable<Storage['settled']>>[0]) =>
@@ -53,7 +51,6 @@ export function host(store: HostStore, { cache }: { cache: Storage }): Storage {
     }, { seq: document.seq, incarnation: document.incarnation })
   return {
     ...cache,
-    seed: async (namespace, id) => (await cache.seed?.(namespace, id)) ?? store.load(namespace, id),
     settled: async (document) => {
       await cache.settled?.(document)
       await give(document)
@@ -63,8 +60,8 @@ export function host(store: HostStore, { cache }: { cache: Storage }): Storage {
       await give(document)
     },
     delete: async (namespace, id) => {
-      // The cache first: a failure between leaves JSON the next read seeds
-      // from, never a cache the host no longer has
+      // The documents first: a failure between leaves JSON of a deleted
+      // document, never a document whose JSON is gone
       await cache.delete(namespace, id)
       await store.delete(namespace, id)
     }

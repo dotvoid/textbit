@@ -155,7 +155,6 @@ describe('serving', () => {
   it('gives a host the JSON a while after a change, not only when it unloads', async () => {
     const stored: Array<Record<string, unknown>> = []
     const kept = host({
-      load: async () => undefined,
       delete: async () => undefined,
       store: async (_namespace, _id, document) => void stored.push(document.content)
     }, { cache: memory() })

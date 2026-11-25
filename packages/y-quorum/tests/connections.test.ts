@@ -280,7 +280,6 @@ describe('the server', () => {
   it('writes nothing more of a deleted document', async () => {
     const stored: string[] = []
     const kept = host({
-      load: async () => undefined,
       delete: async () => undefined,
       store: async (_namespace, id) => void stored.push(id)
     }, { cache: memory() })

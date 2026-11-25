@@ -500,27 +500,25 @@ describe('SQLite', () => {
 })
 
 
-describe('a host that keeps JSON', () => {
-  it('seeds a document from the host’s JSON, and hands JSON back when it unloads', async () => {
-    const kept = new Map<string, { type: string, content: Record<string, unknown> }>([
-      ['news/plan-9', { type: 'example/plan', content: { title: [paragraph('h', 'From the host')], status: 'draft', meta: { slug: 'host' } } }]
-    ])
+describe('a host given JSON', () => {
+  it('gets a created document’s JSON back when it unloads, and nothing is ever made from it', async () => {
     const stored: Array<Record<string, unknown>> = []
     await start(host({
-      load: async (namespace, id) => kept.get(`${namespace}/${id}`),
       delete: async () => undefined,
       store: async (_namespace, _id, document) => {
         stored.push(document.content)
       }
     }, { cache: memory() }))
+    await server.create('news', 'plan-9', 'example/plan', {
+      title: [paragraph('h', 'From JSON')], status: 'draft', meta: { slug: 'json' }
+    })
     const alice = await enter('alice')
     const a = await alice.open(1, 'news', 'plan-9')
-    expect(textOf(titleOf(a.doc))).toBe('From the host')
+    expect(textOf(titleOf(a.doc))).toBe('From JSON')
     alice.change(1, a.doc, 1, () => a.doc.get('content').setAttr('due', '2027-01-01'))
     await alice.next(ToClient.ACK)
     alice.send(ToServer.CLOSE, { ref: 1 })
-    await new Promise((resolve) => setTimeout(resolve, 200))
-    expect(stored.at(-1)).toMatchObject({ due: '2027-01-01', meta: { slug: 'host' } })
+    await expect.poll(() => stored.at(-1)).toMatchObject({ due: '2027-01-01', meta: { slug: 'json' } })
   })
 })
 

@@ -31,7 +31,7 @@ import {
 } from '@dotvoid/y-quorum-client/model'
 import { DocumentOwner, type Opening, type Peer } from './document'
 import type {
-  Actor, Authenticated, ErrorContext, Lease, QuorumServer, ScopedServer, ServerOptions, ServerType, StoredDocument,
+  Actor, Authenticated, ErrorContext, Lease, QuorumServer, ScopedServer, ServerOptions, ServerType,
   TransactResult
 } from './types'
 import { reportError } from './errors'
@@ -122,10 +122,8 @@ export function createServer(options: ServerOptions): QuorumServer {
 
   async function load(namespace: string, id: string): Promise<DocumentOwner | undefined> {
     await unloads.get(keyOf(namespace, id))
-    let stored = await options.storage.load(namespace, id)
-    if (!stored) {
-      stored = await seedFromHost(namespace, id)
-    }
+    // The storage holds the documents: nothing is made from JSON kept elsewhere
+    const stored = await options.storage.load(namespace, id)
     if (!stored) {
       return undefined
     }
@@ -156,32 +154,21 @@ export function createServer(options: ServerOptions): QuorumServer {
     return owner
   }
 
-  // A storage that seeds, as a host that keeps JSON: a document it lacks is made from that
-  async function seedFromHost(namespace: string, id: string): Promise<StoredDocument | undefined> {
-    const found = await options.storage.seed?.(namespace, id)
-    if (!found) {
-      return undefined
-    }
-    // What the host kept opens even when the type has changed since
-    await create(namespace, id, found.type, found.content, found.comments, undefined, false)
-    return options.storage.load(namespace, id)
-  }
-
   async function create(
     namespace: string,
     id: string,
     typeName: string,
     initial: Record<string, unknown> = {},
     comments: CommentThread[] = [],
-    actor?: Actor,
-    check = true
+    actor?: Actor
   ): Promise<void> {
     const type = types.get(typeName)
     if (!type) {
       throw new Error(`y-quorum: no type ${typeName}`)
     }
     const doc = new Y.Doc()
-    createContent(doc.get('content'), type.content, initial, { check })
+    // JSON that does not fit the type is refused, nothing written
+    createContent(doc.get('content'), type.content, initial)
     // Comments are a Y.Doc of their own beside the content
     const commentsDoc = new Y.Doc()
     if (type.comments && comments.length) {

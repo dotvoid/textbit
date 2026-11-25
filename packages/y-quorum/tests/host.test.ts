@@ -1,4 +1,4 @@
-// A host that keeps documents as JSON: what it is given, deleting, and seeding
+// A host given documents as JSON: what it is given, deleting, and that JSON is only an export
 // through other storage wrapped around it
 import { afterEach, describe, expect, it } from 'vitest'
 import * as Y from '@y/y'
@@ -24,7 +24,6 @@ const clients: Client[] = []
 function kept() {
   const documents = new Map<string, { document: HostDocument, version: HostVersion }>()
   const store: HostStore = {
-    load: async (_namespace, id) => documents.get(id)?.document,
     store: async (_namespace, id, document, version) => {
       documents.set(id, { document, version })
     },
@@ -96,14 +95,13 @@ describe('what the host is given', () => {
 })
 
 describe('deleting', () => {
-  it('deletes the host’s JSON too, so nothing seeds it again', async () => {
+  it('deletes the host’s JSON too', async () => {
     const { documents, store } = kept()
-    documents.set('h-2', {
-      document: { type: 'example/article', content: { body: [paragraph('p', 'From the host.')] } },
-      version: { seq: 0, incarnation: 'old' }
-    })
     const server = await start(host(store, { cache: memory() }))
-    expect(await server.read('news', 'h-2')).toBeDefined()
+    await server.create('news', 'h-2', 'example/article', { body: [paragraph('p', 'Calm.')] })
+    const { handle } = await open('h-2')
+    type(handle, 'Very ')
+    await expect.poll(() => documents.has('h-2')).toBe(true)
     await server.delete('news', 'h-2')
     expect(documents.has('h-2')).toBe(false)
     expect(await server.read('news', 'h-2')).toBeUndefined()
@@ -136,13 +134,19 @@ describe('deleting', () => {
   })
 })
 
-describe('seeding through other storage', () => {
-  it('works with s3 wrapped around host', async () => {
+describe('the JSON', () => {
+  it('is never read back: a document the storage lacks stays missing, whatever JSON the host has', async () => {
     const { documents, store } = kept()
     documents.set('h-4', {
-      document: { type: 'example/article', content: { body: [paragraph('p', 'From the host.')] } },
-      version: { seq: 0, incarnation: 'old' }
+      document: { type: 'example/article', content: { body: [paragraph('p', 'Only JSON.')] } },
+      version: { seq: 3, incarnation: 'gone' }
     })
+    const server = await start(host(store, { cache: memory() }))
+    expect(await server.read('news', 'h-4')).toBeUndefined()
+  })
+
+  it('reaches the host with s3 wrapped around host', async () => {
+    const { documents, store } = kept()
     const objects = new Map<string, Uint8Array>()
     const bucket: S3Bucket = {
       put: async (key, body) => void objects.set(key, body),
@@ -151,6 +155,9 @@ describe('seeding through other storage', () => {
         .forEach((key) => objects.delete(key))
     }
     const server = await start(s3(host(store, { cache: memory() }), bucket))
-    expect(JSON.stringify((await server.read('news', 'h-4'))?.json)).toContain('From the host.')
+    await server.create('news', 'h-5', 'example/article', { body: [paragraph('p', 'Calm.')] })
+    const { handle } = await open('h-5')
+    type(handle, 'Very ')
+    await expect.poll(() => JSON.stringify(documents.get('h-5')?.document.content)).toContain('Very Calm.')
   })
 })

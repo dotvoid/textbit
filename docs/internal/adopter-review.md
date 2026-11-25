@@ -221,3 +221,6 @@ Each fix is listed here as it is merged, with its commit.
   so a failed write deletes only what it put, a create over an existing document leaves it be,
   and a stale delete never reaches a newer document. Fixes a regression from the cleanup above.
 - A socket's `error` is listened for: a frame over the limit closed the whole process.
+- `host()` is an export only: `HostStore.load`, `Storage.seed` and making documents from the
+  host's JSON are gone, so a deleted document stays deleted. Documents are made from JSON
+  through `server.create`, always checked against the type. Ids are documented as permanent.
