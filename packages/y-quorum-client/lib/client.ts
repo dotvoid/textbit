@@ -324,7 +324,13 @@ export interface DocumentHandle {
   readonly comments: Comments
   /** An origin whose transactions are sent in frames of their own, carrying the claim */
   claimOrigin(claim: ActorClaim): object
-  appendRecord(kind: string, data: unknown, claim?: ActorClaim): void
+  /**
+   * Appends a record. With `ifSeq`, only while the document is at that log
+   * position, so it names the content it concerns: flush, then give
+   * `handle.log`; a document that moved on meanwhile refuses it with
+   * `conflict`, as `rejected`. With `claim`, as an agent.
+   */
+  appendRecord(kind: string, data: unknown, options?: RecordOptions): void
   setMode(mode: 'reading' | 'editing', visible?: boolean): void
   /**
    * Makes a version holding everything this client has; resolves with its
@@ -464,10 +470,19 @@ function runsOf(local: LocalUpdate[]) {
   return runs
 }
 
+/** How a record is appended */
+export interface RecordOptions {
+  /** As an agent acting for the connection's principal */
+  claim?: ActorClaim
+  /** Only while the document is at this log position */
+  ifSeq?: number
+}
+
 interface PendingRecord {
   kind: string
   data: unknown
   claim?: ActorClaim
+  ifSeq?: number
   seq?: number
   /** The same each time it is sent, so the server stores it once */
   id?: string
@@ -1631,9 +1646,10 @@ class QuorumClient implements Client {
 
   private sendRecord(state: DocState, record: PendingRecord): void {
     record.seq = ++state.seq
-    const { kind, data, claim, id } = record
+    const { kind, data, claim, id, ifSeq } = record
     const header = {
-      ref: state.ref, seq: record.seq, kind, data, id, ...(claim ? { claim } : {})
+      ref: state.ref, seq: record.seq, kind, data, id, ...(claim ? { claim } : {}),
+      ...(ifSeq !== undefined ? { ifSeq } : {})
     }
     this.send(encodeFrame(ToServer.RECORD, header))
   }
@@ -2124,9 +2140,11 @@ class Handle extends Listeners<DocumentEvents> implements DocumentHandle {
     return origin
   }
 
-  appendRecord(kind: string, data: unknown, claim?: ActorClaim): void {
+  appendRecord(kind: string, data: unknown, { claim, ifSeq }: RecordOptions = {}): void {
     if (!this.released) {
-      this.client.appendRecord(this.state, { kind, data, ...(claim ? { claim } : {}) })
+      this.client.appendRecord(this.state, {
+        kind, data, ...(claim ? { claim } : {}), ...(ifSeq !== undefined ? { ifSeq } : {})
+      })
     }
   }
 

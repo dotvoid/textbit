@@ -261,6 +261,8 @@ export interface Headers {
   /** `id`: the same for a record sent again, so it is stored once */
   [ToServer.RECORD]: {
     ref: number, seq: number, kind: string, data: unknown, claim?: ActorClaim, id?: string
+    /** Only while the document is at this log position: otherwise refused with `conflict` */
+    ifSeq?: number
   }
   [ToServer.RPC]: { call: number, name: string, args: unknown }
   [ToServer.TOKEN]: { token: string }
