@@ -117,6 +117,13 @@ export interface DocumentEvents {
   message: unknown
   rejected: Rejection
   /**
+   * A change was stored, and then undone by the server where the policy does
+   * not allow it, a document made read-only while offline say: nothing to
+   * rebuild, the undoing arrives as any change does. `updates` is the change
+   * as it was made, kept in the history too, for the app to offer again.
+   */
+  reverted: { code: ReasonCode, reason: string, paths: string[][], updates: Uint8Array[] }
+  /**
    * A layer was replaced after a refusal: for the content, bind to `handle.doc`
    * and `handle.awareness` again; for the fork, to `handle.suggestionsDoc`
    * through a new `suggestionsRenderer`, the old one destroyed; for the
@@ -1194,6 +1201,11 @@ class QuorumClient implements Client {
     } else if (isFrame(frame, ToClient.AWARENESS)) {
       applyAwarenessUpdate(state.awareness, frame.payload, this.remote)
     } else if (isFrame(frame, ToClient.ACK)) {
+      const { reverted } = frame.header
+      if (reverted) {
+        const updates = state.local.filter((entry) => entry.seq === frame.header.seq).map((entry) => entry.update)
+        emitAll(state.handles, 'reverted', { ...reverted, updates })
+      }
       this.acked(state, frame.header.seq, frame.header.log)
     } else if (isFrame(frame, ToClient.REJECTED)) {
       this.rejected(state, frame.header, frame.payload)
