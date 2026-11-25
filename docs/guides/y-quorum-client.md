@@ -123,6 +123,20 @@ the server's state here, and everything written here stored. It turns false offl
 change waits, and while a refused layer is rebuilt, and true again once caught up; the `synced`
 event says when.
 
+To tell the person where their work is, `handle.saving` gives one answer, and the `saving` event
+says when it changes:
+
+| `saving` | The work written here |
+|----------|-----------------------|
+| `saved` | is stored |
+| `sending` | is on its way, and acknowledged once stored |
+| `offline` | is kept here while there is no connection |
+| `signed-out` | is kept here until the person signs in again (`setToken`) |
+| `retrying` | waits for the server, which could not take it just now and is asked again |
+
+Nothing written is let go in any of them. What the server refuses or undoes is told apart, by
+`rejected` and `reverted`.
+
 `open` rejects with `not-found` for a document that does not exist or that the person may not
 see, and `not-allowed` where they may see it but not read it. When the server cannot open it
 now, full or its storage away, the client asks again, waiting longer each time. A document the
