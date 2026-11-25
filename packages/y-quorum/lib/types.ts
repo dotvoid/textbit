@@ -89,6 +89,12 @@ export interface StoredMeta {
   type: string
   incarnation: string
   createdAt: number
+  /**
+   * When it last changed, in milliseconds since the epoch: the time of the
+   * latest write stored, or its creation. A store keeps it on the document,
+   * for retention, audits and listing to query. Not given to `create`.
+   */
+  updatedAt?: number
 }
 
 /** What a checkpoint keeps: the whole of a document at a log position */
@@ -253,6 +259,8 @@ export interface DocumentRead {
   /** The log position the JSON is at, e.g. for a published copy to name */
   seq: number
   incarnation: string
+  /** When it last changed, in milliseconds since the epoch */
+  updatedAt: number
 }
 
 /** The server as one caller, see `QuorumServer.as` */

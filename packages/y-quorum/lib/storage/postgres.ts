@@ -42,7 +42,7 @@ export function postgresSchema(options: Pick<PostgresOptions, 'schema'> = {}): s
     `CREATE TABLE IF NOT EXISTS ${t('documents')} (
       namespace text NOT NULL, id text NOT NULL,
       type text NOT NULL, incarnation text NOT NULL, created_at bigint NOT NULL,
-      checkpoint_seq bigint NOT NULL,
+      checkpoint_seq bigint NOT NULL, updated_at bigint NOT NULL,
       PRIMARY KEY (namespace, id))`,
     // A checkpoint by part: a layer's state, `attributions:<layer>` or `reviewed`
     `CREATE TABLE IF NOT EXISTS ${t('checkpoint_parts')} (
@@ -206,7 +206,7 @@ export function postgres(db: PostgresClient, options: PostgresOptions = {}): Sto
       // The document and its checkpoint in one statement, so a checkpoint
       // written meanwhile is not read half old, half new
       const parts = await query(
-        `SELECT d.type, d.incarnation, d.created_at, d.checkpoint_seq, p.part, p.state
+        `SELECT d.type, d.incarnation, d.created_at, d.updated_at, d.checkpoint_seq, p.part, p.state
           FROM ${t('documents')} d
           JOIN ${t('checkpoint_parts')} p ON p.namespace = d.namespace AND p.id = d.id
           WHERE d.namespace = $1 AND d.id = $2`,
@@ -256,7 +256,8 @@ export function postgres(db: PostgresClient, options: PostgresOptions = {}): Sto
         meta: {
           type: str(first.type),
           incarnation: str(first.incarnation),
-          createdAt: num(first.created_at)
+          createdAt: num(first.created_at),
+          updatedAt: num(first.updated_at)
         },
         versions: versions.map((row) => json<VersionInfo>(row.info)),
         ...(head
@@ -284,7 +285,7 @@ export function postgres(db: PostgresClient, options: PostgresOptions = {}): Sto
       const parts = values(partsOf(checkpoint), ['text', 'bytea'], 6)
       await query(
         `WITH doc AS (
-          INSERT INTO ${t('documents')} VALUES ($1, $2, $3, $4, $5, 0) RETURNING namespace, id
+          INSERT INTO ${t('documents')} VALUES ($1, $2, $3, $4, $5, 0, $5) RETURNING namespace, id
         )
         INSERT INTO ${t('checkpoint_parts')} (namespace, id, part, state)
         SELECT doc.namespace, doc.id, v.part, v.state
@@ -328,6 +329,15 @@ export function postgres(db: PostgresClient, options: PostgresOptions = {}): Sto
           RETURNING seq
         )`)
       }
+      // When it last changed, on the document, for retention and listing to query
+      const touched = 4 + log.params.length + kept.params.length
+      if (entries.length) {
+        statements.push(`touched AS (
+          UPDATE ${t('documents')} SET updated_at = GREATEST(updated_at, $${touched}::bigint)
+          WHERE namespace = $1 AND id = $2 AND ${holds(3)}
+          RETURNING 1
+        )`)
+      }
       if (records.length) {
         statements.push(`recorded AS (
           INSERT INTO ${t('records')}
@@ -340,7 +350,8 @@ export function postgres(db: PostgresClient, options: PostgresOptions = {}): Sto
       const [row] = await query(
         `WITH ${statements.join(', ')}
         SELECT ${holds(3)} AS held`,
-        [namespace, id, epoch ?? null, ...log.params, ...kept.params]
+        [namespace, id, epoch ?? null, ...log.params, ...kept.params,
+          ...(entries.length ? [Math.max(...entries.map((entry) => entry.at))] : [])]
       )
       if (!row?.held) {
         throw new StaleLease(namespace, id)
