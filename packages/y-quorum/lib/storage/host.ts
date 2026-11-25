@@ -1,7 +1,11 @@
 import type { CommentThread } from '@dotvoid/y-quorum-client/model'
 import type { Storage } from '../types'
 
-/** A document as JSON, as a host is given it */
+/**
+ * A document as JSON, as a host is given it: the content and the comments.
+ * Records and versions are not here: they are read from the log, the stream
+ * every store keeps, where each is stored with the change it belongs to.
+ */
 export interface HostDocument {
   type: string
   content: Record<string, unknown>

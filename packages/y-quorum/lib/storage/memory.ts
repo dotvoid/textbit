@@ -19,7 +19,7 @@ interface Kept {
 export function memory(): Storage {
   const documents = new Map<string, Kept>()
   // Ids once deleted, with when and by whom: never used again
-  const deleted = new Map<string, { at: number, by?: string }>()
+  const deleted = new Map<string, { at: number, by?: string, incarnation: string }>()
   // Leases outlive what they lease
   const leases = new Map<string, Lease>()
   const keyOf = (namespace: string, id: string) => `${namespace}\u0000${id}`
@@ -155,9 +155,12 @@ export function memory(): Storage {
         }
       }
       for (const key of [...documents.keys()]) {
-        if (gone(key)) {
+        const document = documents.get(key)
+        if (document && gone(key)) {
           documents.delete(key)
-          deleted.set(key, { at: Date.now(), ...(by !== undefined ? { by } : {}) })
+          deleted.set(key, {
+            at: Date.now(), incarnation: document.meta.incarnation, ...(by !== undefined ? { by } : {})
+          })
         }
       }
     }

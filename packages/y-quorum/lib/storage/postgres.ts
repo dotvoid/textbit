@@ -2,6 +2,7 @@ import type { DocumentRecord, Layer, Person, VersionInfo } from '@dotvoid/y-quor
 import {
   StaleLease, type Checkpoint, type Lease, type LogEntry, type Storage
 } from '../types'
+import type { Path } from '@dotvoid/y-quorum-client/model'
 import type { ActorKeys, HistoryEntry } from '../history'
 
 /**
@@ -34,8 +35,16 @@ export const POSTGRES_SCHEMA_VERSION = 1
 export function postgresSchema(options: Pick<PostgresOptions, 'schema'> = {}): string[] {
   const schema = quoted(options.schema)
   const t = (table: string) => `${schema}.${table}`
+  // A row's place in the stream across documents: the transaction that wrote
+  // it, and an order within. A reader reads only transactions older than the
+  // oldest still open, `tx < pg_snapshot_xmin(pg_current_snapshot())`, in the
+  // order of (tx, position): one committing later never lands behind it.
+  const sequence = t('positions').replaceAll("'", "''")
+  const stream = `position bigint NOT NULL DEFAULT nextval('${sequence}'),
+      tx xid8 NOT NULL DEFAULT pg_current_xact_id()`
   return [
     `CREATE SCHEMA IF NOT EXISTS ${schema}`,
+    `CREATE SEQUENCE IF NOT EXISTS ${t('positions')}`,
     `CREATE TABLE IF NOT EXISTS ${t('schema_version')} (version integer NOT NULL)`,
     `INSERT INTO ${t('schema_version')} (version)
       SELECT ${POSTGRES_SCHEMA_VERSION} WHERE NOT EXISTS (SELECT 1 FROM ${t('schema_version')})`,
@@ -43,6 +52,7 @@ export function postgresSchema(options: Pick<PostgresOptions, 'schema'> = {}): s
       namespace text NOT NULL, id text NOT NULL,
       type text NOT NULL, incarnation text NOT NULL, created_at bigint NOT NULL,
       checkpoint_seq bigint NOT NULL, updated_at bigint NOT NULL,
+      ${stream},
       PRIMARY KEY (namespace, id))`,
     // A checkpoint by part: a layer's state, `attributions:<layer>` or `reviewed`
     `CREATE TABLE IF NOT EXISTS ${t('checkpoint_parts')} (
@@ -51,17 +61,17 @@ export function postgresSchema(options: Pick<PostgresOptions, 'schema'> = {}): s
     `CREATE TABLE IF NOT EXISTS ${t('log')} (
       namespace text NOT NULL, id text NOT NULL, seq bigint NOT NULL,
       at bigint NOT NULL, layer text NOT NULL, actor jsonb NOT NULL, body bytea NOT NULL,
+      paths jsonb, ${stream},
       PRIMARY KEY (namespace, id, seq))`,
     `CREATE TABLE IF NOT EXISTS ${t('records')} (
       namespace text NOT NULL, id text NOT NULL, seq bigint NOT NULL,
       kind text NOT NULL, at bigint NOT NULL, actor jsonb NOT NULL, on_behalf_of jsonb,
-      data jsonb NOT NULL, record_id text,
+      data jsonb NOT NULL, record_id text, log_seq bigint NOT NULL, ${stream},
       PRIMARY KEY (namespace, id, seq))`,
-    // `position` keeps the order versions were added in, for versions at one seq
+    // `position` also keeps the order versions were added in, for versions at one seq
     `CREATE TABLE IF NOT EXISTS ${t('versions')} (
       namespace text NOT NULL, id text NOT NULL, version_id text NOT NULL,
-      position bigint GENERATED ALWAYS AS IDENTITY,
-      seq bigint NOT NULL, info jsonb NOT NULL, state bytea NOT NULL,
+      seq bigint NOT NULL, info jsonb NOT NULL, state bytea NOT NULL, ${stream},
       PRIMARY KEY (namespace, id, version_id))`,
     `CREATE TABLE IF NOT EXISTS ${t('history')} (
       namespace text NOT NULL, id text NOT NULL, seq bigint NOT NULL,
@@ -73,6 +83,7 @@ export function postgresSchema(options: Pick<PostgresOptions, 'schema'> = {}): s
     // Ids once deleted, with when and by whom (a key): never used again
     `CREATE TABLE IF NOT EXISTS ${t('deleted')} (
       namespace text NOT NULL, id text NOT NULL, at bigint NOT NULL, by_ text,
+      incarnation text NOT NULL, ${stream},
       PRIMARY KEY (namespace, id))`,
     `CREATE TABLE IF NOT EXISTS ${t('claims')} (
       namespace text NOT NULL, id text NOT NULL, client bigint NOT NULL,
@@ -196,11 +207,12 @@ export function postgres(db: PostgresClient, options: PostgresOptions = {}): Sto
     at: num(row.at),
     layer: str(row.layer) as Layer,
     actor: json<ActorKeys>(row.actor),
-    update: bytes(row.body)
+    update: bytes(row.body),
+    ...(row.paths !== null && row.paths !== undefined ? { paths: json<Path[]>(row.paths) } : {})
   })
 
   const readLog = (namespace: string, id: string, from: number) => query(
-    `SELECT seq, at, layer, actor::text AS actor, body FROM ${t('log')}
+    `SELECT seq, at, layer, actor::text AS actor, body, paths::text AS paths FROM ${t('log')}
       WHERE namespace = $1 AND id = $2 AND seq > $3 ORDER BY seq`,
     [namespace, id, from]
   )
@@ -240,7 +252,7 @@ export function postgres(db: PostgresClient, options: PostgresOptions = {}): Sto
         readLog(namespace, id, seq),
         query(
           `SELECT seq, kind, at, actor::text AS actor, on_behalf_of::text AS on_behalf_of,
-            data::text AS data, record_id
+            data::text AS data, record_id, log_seq
             FROM ${t('records')} WHERE namespace = $1 AND id = $2 ORDER BY seq`,
           [namespace, id]
         ),
@@ -271,6 +283,7 @@ export function postgres(db: PostgresClient, options: PostgresOptions = {}): Sto
         entries: entries.map(logEntry),
         records: records.map((row): DocumentRecord => ({
           seq: num(row.seq),
+          logSeq: num(row.log_seq),
           kind: str(row.kind),
           at: num(row.at),
           actor: json<DocumentRecord['actor']>(row.actor),
@@ -317,18 +330,19 @@ export function postgres(db: PostgresClient, options: PostgresOptions = {}): Sto
       // $1 and $2 name the document, $3 the epoch; the log's rows, then the records'
       const log = values(
         entries.map((entry) => [
-          entry.seq, entry.at, entry.layer, JSON.stringify(entry.actor), entry.update
+          entry.seq, entry.at, entry.layer, JSON.stringify(entry.actor), entry.update,
+          entry.paths ? JSON.stringify(entry.paths) : null
         ]),
-        ['bigint', 'bigint', 'text', 'jsonb', 'bytea'],
+        ['bigint', 'bigint', 'text', 'jsonb', 'bytea', 'jsonb'],
         4
       )
       const kept = values(
         records.map((record) => [
           record.seq, record.kind, record.at, JSON.stringify(record.actor),
           record.onBehalfOf ? JSON.stringify(record.onBehalfOf) : null,
-          JSON.stringify(record.data ?? null), record.id ?? null
+          JSON.stringify(record.data ?? null), record.id ?? null, record.logSeq
         ]),
-        ['bigint', 'text', 'bigint', 'jsonb', 'jsonb', 'jsonb', 'text'],
+        ['bigint', 'text', 'bigint', 'jsonb', 'jsonb', 'jsonb', 'text', 'bigint'],
         4 + log.params.length
       )
       // The lease row is share-locked while the log is written: a node taking the
@@ -338,9 +352,9 @@ export function postgres(db: PostgresClient, options: PostgresOptions = {}): Sto
       const statements = [`${held(3)}`]
       if (entries.length) {
         statements.push(`logged AS (
-          INSERT INTO ${t('log')} (namespace, id, seq, at, layer, actor, body)
-          SELECT $1, $2, v.seq, v.at, v.layer, v.actor, v.body
-          FROM (VALUES ${log.sql}) AS v(seq, at, layer, actor, body)
+          INSERT INTO ${t('log')} (namespace, id, seq, at, layer, actor, body, paths)
+          SELECT $1, $2, v.seq, v.at, v.layer, v.actor, v.body, v.paths
+          FROM (VALUES ${log.sql}) AS v(seq, at, layer, actor, body, paths)
           WHERE ${holds(3)}
           RETURNING seq
         )`)
@@ -357,8 +371,9 @@ export function postgres(db: PostgresClient, options: PostgresOptions = {}): Sto
       if (records.length) {
         statements.push(`recorded AS (
           INSERT INTO ${t('records')}
-          SELECT $1::text, $2::text, v.seq, v.kind, v.at, v.actor, v.on_behalf_of, v.data, v.record_id
-          FROM (VALUES ${kept.sql}) AS v(seq, kind, at, actor, on_behalf_of, data, record_id)
+          SELECT $1::text, $2::text, v.seq, v.kind, v.at, v.actor, v.on_behalf_of, v.data, v.record_id,
+            v.log_seq
+          FROM (VALUES ${kept.sql}) AS v(seq, kind, at, actor, on_behalf_of, data, record_id, log_seq)
           WHERE ${holds(3)}
           RETURNING seq
         )`)
@@ -405,12 +420,12 @@ export function postgres(db: PostgresClient, options: PostgresOptions = {}): Sto
       await query(
         `WITH ${held(10)} INSERT INTO ${t('records')}
           SELECT $1::text, $2::text, $3::bigint, $4::text, $5::bigint, $6::jsonb, $7::jsonb,
-            $8::jsonb, $9::text
+            $8::jsonb, $9::text, $11::bigint
           WHERE ${there()} AND ${holds(10)}`,
         [
           namespace, id, record.seq, record.kind, record.at, JSON.stringify(record.actor),
           record.onBehalfOf ? JSON.stringify(record.onBehalfOf) : null,
-          JSON.stringify(record.data ?? null), record.id ?? null, epoch ?? null
+          JSON.stringify(record.data ?? null), record.id ?? null, epoch ?? null, record.logSeq
         ]
       )
       await fenced(namespace, id, epoch)
@@ -582,8 +597,9 @@ export function postgres(db: PostgresClient, options: PostgresOptions = {}): Sto
           UPDATE ${t('leases')} SET holder = '', address = '', epoch = epoch + 1, until = 0
           WHERE ${where}
         ), kept AS (
-          INSERT INTO ${t('deleted')} (namespace, id, at, by_)
-          SELECT namespace, id, $${at}::bigint, $${at + 1}::text FROM ${t('documents')} WHERE ${where}
+          INSERT INTO ${t('deleted')} (namespace, id, at, by_, incarnation)
+          SELECT namespace, id, $${at}::bigint, $${at + 1}::text, incarnation
+          FROM ${t('documents')} WHERE ${where}
           ON CONFLICT DO NOTHING
         ), ${deletes.join(', ')}
         SELECT 1`,

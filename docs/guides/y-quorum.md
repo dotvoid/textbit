@@ -658,6 +658,10 @@ A record from code is checked as a client's is: `authorize` gives the actor's ro
 of whom it acts for), the policy's `records` must allow the kind, and the type must keep it.
 Otherwise `appendRecord` throws.
 
+A record's `seq` counts the document's records. Its `logSeq` ties it to the content: the log
+entry it was stored with, as `transact`'s records are, or for a record on its own, the log
+position the document was at.
+
 ## Storage
 
 A storage keeps each document's log, checkpoints, records, versions, history, register of
@@ -707,6 +711,10 @@ storage in `host`. The JSON is an export: the server never reads it back, and a 
 never made from it. To make a document from JSON, call `server.create`, which checks it against
 the type.
 
+The host is given the content and the comments, nothing else. Records and versions are not in
+`HostDocument`: they are read from the log, as above, where each is stored with the change it
+belongs to. A host need not build a way of its own to get them.
+
 The JSON goes to the host a while after each change to the content or the comments
 (`settleAfter`, 2 seconds by default) while the document is open, and when it is unloaded. The
 same JSON is never given twice, so a document opened only to read costs the host nothing. A
@@ -740,6 +748,41 @@ in the log of the server's storage, the `cache`. That decides what survives a cr
 JSON. Use `sqlite(path)` on one node, on a disk that lasts, and `postgres` on several. With
 `memory()` a restart loses every document. The host's JSON follows the log, a `settleAfter`
 behind.
+
+### The log is the stream
+
+Everything that happens to a document is a row the store writes in one transaction with it:
+the document created, each log entry, each record, each version, and the document deleted. So
+an event exists exactly when its change does, and nothing more needs writing to have one. Each
+has an id that stays the same however often it is read:
+
+| Row | Id | Carries |
+|-----|----|---------|
+| Created | `incarnation:created` | the type, when |
+| Log entry | `incarnation:log:seq` | the layer, who, when, and `paths`: what it changed |
+| Record | `incarnation:record:seq` | the kind, who, when, the data, and `logSeq` |
+| Version | `incarnation:version:id` | the version's info, with its `seq` |
+| Deleted | `incarnation:deleted` | when, and by whom when given |
+
+A log entry's `paths` are relative to its layer: in the content and the suggestions, paths of
+the type's fields (`['title']`, `['items', '#a1']`); in the comments, a thread's id. Every write
+has them, a person's, an agent's, code's and a repair's alike; an empty list means nothing
+anyone sees changed. A reader given an entry without them takes it that anything may have
+changed: older entries, and stores of your own that do not keep them.
+
+Within a document, read it with `storage.log(namespace, id, from)`, and the records and
+versions that `load` gives. Across documents, `sqlite` and `postgres` give every row a
+position in one order: SQLite has one writer at a time, so positions follow the order of
+commits. In Postgres, transactions overlap, so a position is the transaction's id and an order
+within it, and a reader takes only transactions older than the oldest one still open
+(`tx < pg_snapshot_xmin(pg_current_snapshot())`), in that order. A row committed later then
+never lands behind one already read.
+
+> **Not yet (3.x):** `storage.changes(after, limit)`, reading that order across documents, and
+> an outbox that keeps a position for each consumer, webhooks among them. A store that prunes
+> will then tell a reader behind what it pruned that there is a gap, and the reader reads the
+> document whole rather than missing writes; the outbox can keep pruning behind its slowest
+> consumer.
 
 ### Retention
 

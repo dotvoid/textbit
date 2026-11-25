@@ -209,7 +209,13 @@ export interface PresenceEntry {
 
 /** A record of a document: something that happened, never edited */
 export interface DocumentRecord {
+  /** Its number among the document's records, from 1 */
   seq: number
+  /**
+   * The log position it belongs to: the entry it was stored with, or for a
+   * record on its own, the position the log was at
+   */
+  logSeq: number
   kind: string
   at: number
   /** Who made it, by key, e.g. `person:alice`: the name is in the document's people */

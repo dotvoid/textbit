@@ -304,7 +304,7 @@ if (notes instanceof Y.Node) {
 
 ```ts
 handle.appendRecord('status.changed', { from: 'draft', to: 'ready' })
-showLog(handle.records) // [{ seq, kind, at, actor: 'person:alice', onBehalfOf, data }]
+showLog(handle.records) // [{ seq, logSeq, kind, at, actor: 'person:alice', onBehalfOf, data }]
 handle.on('records', (added) => showLog(added))
 handle.on('message', (message) => console.log('from the host', message))
 ```

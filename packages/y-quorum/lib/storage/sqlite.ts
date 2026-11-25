@@ -1,12 +1,26 @@
 import { DatabaseSync } from 'node:sqlite'
 import type { DocumentRecord, Layer, Person, VersionInfo } from '@dotvoid/y-quorum-client/protocol'
 import { StaleLease, type Checkpoint, type CreatedAs, type Lease, type LogEntry, type Storage } from '../types'
+import type { Path } from '@dotvoid/y-quorum-client/model'
 import type { ActorKeys, HistoryEntry } from '../history'
 
 /**
  * Storage in one SQLite file, through Node's built-in `node:sqlite`: the
  * default for a server in one process, no other software needed.
  */
+type LogRow = { seq: number, at: number, layer: string, actor: string, update_: Uint8Array, paths: string | null }
+
+function logEntry(entry: LogRow): LogEntry {
+  return {
+    seq: entry.seq,
+    at: entry.at,
+    layer: entry.layer as Layer,
+    actor: JSON.parse(entry.actor) as ActorKeys,
+    update: new Uint8Array(entry.update_),
+    ...(entry.paths !== null ? { paths: JSON.parse(entry.paths) as Path[] } : {})
+  }
+}
+
 export function sqlite(file: string): Storage {
   const db = new DatabaseSync(file)
   db.exec(`
@@ -15,6 +29,7 @@ export function sqlite(file: string): Storage {
       namespace TEXT NOT NULL, id TEXT NOT NULL,
       type TEXT NOT NULL, incarnation TEXT NOT NULL, created_at INTEGER NOT NULL,
       checkpoint BLOB NOT NULL, checkpoint_seq INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+      position INTEGER NOT NULL,
       PRIMARY KEY (namespace, id)
     );
     CREATE TABLE IF NOT EXISTS layer_checkpoints (
@@ -24,17 +39,18 @@ export function sqlite(file: string): Storage {
     CREATE TABLE IF NOT EXISTS log (
       namespace TEXT NOT NULL, id TEXT NOT NULL, seq INTEGER NOT NULL,
       at INTEGER NOT NULL, layer TEXT NOT NULL, actor TEXT NOT NULL, update_ BLOB NOT NULL,
+      paths TEXT, position INTEGER NOT NULL,
       PRIMARY KEY (namespace, id, seq)
     );
     CREATE TABLE IF NOT EXISTS records (
       namespace TEXT NOT NULL, id TEXT NOT NULL, seq INTEGER NOT NULL,
       kind TEXT NOT NULL, at INTEGER NOT NULL, actor TEXT NOT NULL, on_behalf_of TEXT, data TEXT NOT NULL,
-      record_id TEXT,
+      record_id TEXT, log_seq INTEGER NOT NULL, position INTEGER NOT NULL,
       PRIMARY KEY (namespace, id, seq)
     );
     CREATE TABLE IF NOT EXISTS versions (
       namespace TEXT NOT NULL, id TEXT NOT NULL, version_id TEXT NOT NULL, seq INTEGER NOT NULL,
-      info TEXT NOT NULL, state BLOB NOT NULL,
+      info TEXT NOT NULL, state BLOB NOT NULL, position INTEGER NOT NULL,
       PRIMARY KEY (namespace, id, version_id)
     );
     CREATE TABLE IF NOT EXISTS history (
@@ -53,32 +69,42 @@ export function sqlite(file: string): Storage {
     );
     CREATE TABLE IF NOT EXISTS deleted (
       namespace TEXT NOT NULL, id TEXT NOT NULL, at INTEGER NOT NULL, by_ TEXT,
+      incarnation TEXT NOT NULL, position INTEGER NOT NULL,
       PRIMARY KEY (namespace, id)
     );
+    -- The stream's last position, across documents: one writer at a time, so
+    -- positions are taken in the order transactions commit
+    CREATE TABLE IF NOT EXISTS positions (n INTEGER NOT NULL);
+    INSERT INTO positions SELECT 0 WHERE NOT EXISTS (SELECT 1 FROM positions);
     CREATE TABLE IF NOT EXISTS claims (
       namespace TEXT NOT NULL, id TEXT NOT NULL, client INTEGER NOT NULL, principal TEXT NOT NULL,
       PRIMARY KEY (namespace, id, client)
     );
   `)
   const loadDocument = db.prepare('SELECT type, incarnation, created_at, updated_at, checkpoint, checkpoint_seq FROM documents WHERE namespace = ? AND id = ?')
-  const loadLog = db.prepare('SELECT seq, at, layer, actor, update_ FROM log WHERE namespace = ? AND id = ? AND seq > ? ORDER BY seq')
-  const loadRecords = db.prepare('SELECT seq, kind, at, actor, on_behalf_of, data, record_id FROM records WHERE namespace = ? AND id = ? ORDER BY seq')
-  const insertDocument = db.prepare('INSERT INTO documents VALUES (?, ?, ?, ?, ?, ?, 0, ?)')
+  const loadLog = db.prepare('SELECT seq, at, layer, actor, update_, paths FROM log WHERE namespace = ? AND id = ? AND seq > ? ORDER BY seq')
+  const loadRecords = db.prepare(
+    'SELECT seq, kind, at, actor, on_behalf_of, data, record_id, log_seq FROM records WHERE namespace = ? AND id = ? ORDER BY seq'
+  )
+  const insertDocument = db.prepare('INSERT INTO documents VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)')
+  // The next position in the stream; taken inside the transaction that writes the row
+  const takePosition = db.prepare('UPDATE positions SET n = n + 1 RETURNING n')
+  const position = () => (takePosition.get() as { n: number }).n
   const findDeleted = db.prepare('SELECT 1 FROM deleted WHERE namespace = ? AND id = ?')
   const touchDocument = db.prepare('UPDATE documents SET updated_at = max(updated_at, ?) WHERE namespace = ? AND id = ?')
   // The content's state is in documents; the rest of a checkpoint beside it,
   // by key: another layer's state, `attributions:<layer>`, or `reviewed`
   const loadLayers = db.prepare('SELECT layer, state FROM layer_checkpoints WHERE namespace = ? AND id = ?')
   const putLayer = db.prepare('INSERT OR REPLACE INTO layer_checkpoints VALUES (?, ?, ?, ?)')
-  const insertEntry = db.prepare('INSERT INTO log VALUES (?, ?, ?, ?, ?, ?, ?)')
+  const insertEntry = db.prepare('INSERT INTO log VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
   const updateCheckpoint = db.prepare('UPDATE documents SET checkpoint = ?, checkpoint_seq = ? WHERE namespace = ? AND id = ?')
-  const insertRecord = db.prepare('INSERT INTO records VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+  const insertRecord = db.prepare('INSERT INTO records VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
   const insertHistory = db.prepare('INSERT INTO history VALUES (?, ?, ?, ?, ?, ?)')
   const loadHistory = db.prepare(
     'SELECT entry, payload FROM history WHERE namespace = ? AND id = ? AND seq > ? ORDER BY seq LIMIT ?'
   )
   const loadHistoryHead = db.prepare('SELECT seq, hash, entry FROM history WHERE namespace = ? AND id = ? ORDER BY seq DESC LIMIT 1')
-  const insertVersion = db.prepare('INSERT INTO versions VALUES (?, ?, ?, ?, ?, ?)')
+  const insertVersion = db.prepare('INSERT INTO versions VALUES (?, ?, ?, ?, ?, ?, ?)')
   const loadVersions = db.prepare('SELECT info FROM versions WHERE namespace = ? AND id = ? ORDER BY seq, rowid')
   const loadVersionState = db.prepare('SELECT state FROM versions WHERE namespace = ? AND id = ? AND version_id = ?')
   const findClaim = db.prepare('SELECT principal FROM claims WHERE namespace = ? AND id = ? AND client = ?')
@@ -110,7 +136,7 @@ export function sqlite(file: string): Storage {
     insertRecord.run(
       namespace, id, record.seq, record.kind, record.at, JSON.stringify(record.actor),
       record.onBehalfOf ? JSON.stringify(record.onBehalfOf) : null,
-      JSON.stringify(record.data ?? null), record.id ?? null
+      JSON.stringify(record.data ?? null), record.id ?? null, record.logSeq, position()
     )
   }
 
@@ -147,15 +173,7 @@ export function sqlite(file: string): Storage {
       if (!row) {
         return undefined
       }
-      const entries = (loadLog.all(namespace, id, row.checkpoint_seq) as Array<{
-        seq: number, at: number, layer: string, actor: string, update_: Uint8Array
-      }>).map((entry): LogEntry => ({
-        seq: entry.seq,
-        at: entry.at,
-        layer: entry.layer as Layer,
-        actor: JSON.parse(entry.actor) as ActorKeys,
-        update: new Uint8Array(entry.update_)
-      }))
+      const entries = (loadLog.all(namespace, id, row.checkpoint_seq) as LogRow[]).map(logEntry)
       const checkpoint: Checkpoint = { states: { content: new Uint8Array(row.checkpoint) } }
       for (const part of loadLayers.all(namespace, id) as Array<{ layer: string, state: Uint8Array }>) {
         const bytes = new Uint8Array(part.state)
@@ -169,9 +187,10 @@ export function sqlite(file: string): Storage {
       }
       const records = (loadRecords.all(namespace, id) as Array<{
         seq: number, kind: string, at: number, actor: string, on_behalf_of: string | null, data: string,
-        record_id: string | null
+        record_id: string | null, log_seq: number
       }>).map((record): DocumentRecord => ({
         seq: record.seq,
+        logSeq: record.log_seq,
         kind: record.kind,
         at: record.at,
         actor: JSON.parse(record.actor) as DocumentRecord['actor'],
@@ -202,7 +221,7 @@ export function sqlite(file: string): Storage {
           created = 'deleted'
           return
         }
-        insertDocument.run(namespace, id, meta.type, meta.incarnation, meta.createdAt, checkpoint.states.content ?? new Uint8Array(), meta.createdAt)
+        insertDocument.run(namespace, id, meta.type, meta.incarnation, meta.createdAt, checkpoint.states.content ?? new Uint8Array(), meta.createdAt, position())
         putParts(namespace, id, checkpoint)
       })
       return created
@@ -211,7 +230,10 @@ export function sqlite(file: string): Storage {
       transaction(() => {
         fence(namespace, id, epoch)
         for (const entry of entries) {
-          insertEntry.run(namespace, id, entry.seq, entry.at, entry.layer, JSON.stringify(entry.actor), entry.update)
+          insertEntry.run(
+            namespace, id, entry.seq, entry.at, entry.layer, JSON.stringify(entry.actor), entry.update,
+            entry.paths ? JSON.stringify(entry.paths) : null, position()
+          )
           touchDocument.run(entry.at, namespace, id)
         }
         for (const record of records) {
@@ -225,15 +247,7 @@ export function sqlite(file: string): Storage {
         putParts(namespace, id, checkpoint)
       })
     },
-    log: async (namespace, id, from = 0) =>
-      (loadLog.all(namespace, id, from) as Array<{ seq: number, at: number, layer: string, actor: string, update_: Uint8Array }>)
-        .map((entry): LogEntry => ({
-          seq: entry.seq,
-          at: entry.at,
-          layer: entry.layer as Layer,
-          actor: JSON.parse(entry.actor) as ActorKeys,
-          update: new Uint8Array(entry.update_)
-        })),
+    log: async (namespace, id, from = 0) => (loadLog.all(namespace, id, from) as LogRow[]).map(logEntry),
     appendHistory: async (namespace, id, entries, epoch) => {
       whileThere(namespace, id, epoch, () => {
         for (const entry of entries) {
@@ -249,7 +263,7 @@ export function sqlite(file: string): Storage {
       })),
     addVersion: async (namespace, id, version, state, epoch) => {
       whileThere(namespace, id, epoch, () => {
-        insertVersion.run(namespace, id, version.id, version.seq, JSON.stringify(version), state)
+        insertVersion.run(namespace, id, version.id, version.seq, JSON.stringify(version), state, position())
       })
     },
     versionState: async (namespace, id, versionId) => {
@@ -330,15 +344,18 @@ export function sqlite(file: string): Storage {
       const tables = [
         'documents', 'layer_checkpoints', 'log', 'records', 'versions', 'history', 'claims', 'people'
       ]
-      // Kept that each was deleted, so its id is not used again
-      const keep = 'INSERT OR IGNORE INTO deleted SELECT namespace, id, ?, ? FROM documents'
+      // Kept that each was deleted, so its id is not used again, each at a
+      // position of its own in the stream
+      const keep = db.prepare('INSERT OR IGNORE INTO deleted VALUES (?, ?, ?, ?, ?, ?)')
+      const which = id !== undefined ? 'namespace = ? AND id = ?' : 'namespace = ?'
+      const named = id !== undefined ? [namespace, id] : [namespace]
       transaction(() => {
-        if (id !== undefined) {
-          db.prepare(`${fence} WHERE namespace = ? AND id = ?`).run(namespace, id)
-          db.prepare(`${keep} WHERE namespace = ? AND id = ?`).run(Date.now(), by ?? null, namespace, id)
-        } else {
-          db.prepare(`${fence} WHERE namespace = ?`).run(namespace)
-          db.prepare(`${keep} WHERE namespace = ?`).run(Date.now(), by ?? null, namespace)
+        db.prepare(`${fence} WHERE ${which}`).run(...named)
+        const gone = db.prepare(`SELECT id, incarnation FROM documents WHERE ${which}`)
+          .all(...named) as Array<{ id: string, incarnation: string }>
+        const at = Date.now()
+        for (const document of gone) {
+          keep.run(namespace, document.id, at, by ?? null, document.incarnation, position())
         }
         for (const table of tables) {
           if (id !== undefined) {

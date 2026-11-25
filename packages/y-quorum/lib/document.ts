@@ -190,6 +190,9 @@ const HELD_BYTES = 4 * 1024 * 1024
  * What judging a write found: refused, waiting, or allowed into a layer of
  * the log; `null` when it changes nothing, so there is nothing to store
  */
+// What judging saw change on the shadow
+interface Seen { changed?: Map<Y.Node, Set<string | null>> }
+
 type Judgement = { code: ReasonCode, reason: string } | 'pending' | {
   layer: Layer | null
   kind?: HistoryKind
@@ -202,6 +205,18 @@ type Judgement = { code: ReasonCode, reason: string } | 'pending' | {
    * not allow it: the paths the server's repair takes back, and why
    */
   revert?: { paths: Path[], reason: string }
+  /** What it changes, relative to the layer */
+  paths?: Path[]
+}
+
+// How a write is committed: where it came from, and what it is
+interface Commit {
+  from?: Opening
+  kind?: HistoryKind
+  refs?: Record<string, string>
+  echoed?: boolean
+  records?: DocumentRecord[]
+  paths?: Path[]
 }
 
 const CONTENT = 'content'
@@ -588,7 +603,10 @@ export class DocumentOwner {
           return 'refused'
         }
       }
-      log = await this.commit(actor!, judgement.layer, update, opening, judgement.kind, judgement.refs, judgement.echoed)
+      log = await this.commit(actor!, judgement.layer, update, {
+        from: opening, kind: judgement.kind, refs: judgement.refs, echoed: judgement.echoed,
+        paths: judgement.paths
+      })
     } catch (error) {
       if (error instanceof StaleLease || this.lost) {
         throw error
@@ -690,9 +708,10 @@ export class DocumentOwner {
       return
     }
     const repair = Y.intersectUpdateWithContentIds(Y.encodeStateAsUpdate(before, vector), own)
-    Y.applyUpdate(this.shadows.get('content')!, repair)
-    await this.commit(actor, 'content', repair, undefined, 'repair', {
-      reverted: paths.map((path) => path.join('.')).join(',')
+    await this.commit(actor, 'content', repair, {
+      kind: 'repair',
+      refs: { reverted: paths.map((path) => path.join('.')).join(',') },
+      paths: this.toShadow('content', repair)
     })
   }
 
@@ -773,14 +792,17 @@ export class DocumentOwner {
       if ('code' in judgement) {
         return { ok: false, code: judgement.code, reason: judgement.reason }
       }
-      const records = (options.records ?? []).map(({ kind, data }, index) => this.newRecord(actor, kind, data, index))
+      // With a change, they belong to the entry it is stored as
+      const logSeq = judgement.layer === null ? this.seq : this.seq + 1
+      const records = (options.records ?? [])
+        .map(({ kind, data }, index) => this.newRecord(actor, kind, data, index, logSeq))
       if (judgement.layer === null) {
         // Nothing changed: the records alone
         for (const record of records) {
           await this.storeRecord(record, actor)
         }
       } else {
-        await this.commit(actor, judgement.layer, update, undefined, 'edit', undefined, false, records)
+        await this.commit(actor, judgement.layer, update, { records, paths: judgement.paths })
         await this.retryHeld()
       }
       for (const record of records) {
@@ -809,7 +831,8 @@ export class DocumentOwner {
     return true
   }
 
-  // Whether a write to a layer may be applied, judged on that layer alone
+  // Whether a write to a layer may be applied, judged on that layer alone; if
+  // so, with the paths it changes
   private async judge(
     principalId: string,
     actor: Actor,
@@ -817,6 +840,23 @@ export class DocumentOwner {
     layer: Layer,
     update: Uint8Array,
     from?: Opening
+  ): Promise<Judgement> {
+    const seen: Seen = {}
+    const judgement = await this.judgeOn(principalId, actor, roles, layer, update, from, seen)
+    if (judgement === 'pending' || 'code' in judgement || judgement.layer === null) {
+      return judgement
+    }
+    return { ...judgement, paths: seen.changed ? this.pathsOf(layer, seen.changed) : [] }
+  }
+
+  private async judgeOn(
+    principalId: string,
+    actor: Actor,
+    roles: string[],
+    layer: Layer,
+    update: Uint8Array,
+    from: Opening | undefined,
+    seen: Seen
   ): Promise<Judgement> {
     const doc = this.layer(layer)
     // 1. New content only under the writer's own client ids, but for what is
@@ -859,6 +899,7 @@ export class DocumentOwner {
     let changed: Map<Y.Node, Set<string | null>> | undefined
     const capture = (transaction: { changed: Map<Y.Node, Set<string | null>> }) => {
       changed = transaction.changed
+      seen.changed = changed
     }
     shadow.on('afterTransaction', capture)
     try {
@@ -970,7 +1011,7 @@ export class DocumentOwner {
         acceptedDeletes = accepted
       }
     }
-    const paths = this.pathsOf(changed)
+    const paths = this.pathsOf(layer, changed)
     const allowed = this.type.policy
       ? this.type.policy({
         actor, roles, layer: CONTENT, content: viewOf(this.root, this.type.content),
@@ -1107,10 +1148,31 @@ export class DocumentOwner {
     return keys.size ? { suggestedBy: [...keys].sort().join(',') } : {}
   }
 
-  private pathsOf(changed: Map<Y.Node, Set<string | null>>): Path[] {
-    const root = this.shadows.get('content')!.get(CONTENT)
+  // What a transaction on a layer's shadow changed, relative to the layer:
+  // fields of the type, or for the comments, the threads by id
+  private pathsOf(layer: Layer, changed: Map<Y.Node, Set<string | null>>): Path[] {
+    const root = this.shadows.get(layer)!.get(ROOTS[layer])
     const found = new Map<string, Path>()
     for (const [node, keys] of changed) {
+      if (layer === 'comments') {
+        if (node === root) {
+          for (const key of keys) {
+            if (key !== null) {
+              found.set(key, [key])
+            }
+          }
+          continue
+        }
+        let top = node
+        while (top.parent && top.parent !== root) {
+          top = top.parent
+        }
+        const thread = top.parent === root ? top.getAttr('id') : undefined
+        if (typeof thread === 'string') {
+          found.set(thread, [thread])
+        }
+        continue
+      }
       const base = node === root ? [] : pathOf(node, root, this.type.content)
       if (!base) {
         continue
@@ -1124,18 +1186,32 @@ export class DocumentOwner {
     return [...found.values()]
   }
 
+  // An update the owner makes itself, on its shadow first: what it changes
+  private toShadow(layer: Layer, update: Uint8Array): Path[] {
+    const shadow = this.shadows.get(layer)!
+    let changed: Map<Y.Node, Set<string | null>> | undefined
+    const capture = (transaction: { changed: Map<Y.Node, Set<string | null>> }) => {
+      changed = transaction.changed
+    }
+    shadow.on('afterTransaction', capture)
+    try {
+      Y.applyUpdate(shadow, update)
+    } finally {
+      shadow.off('afterTransaction', capture)
+    }
+    return changed ? this.pathsOf(layer, changed) : []
+  }
+
   // Accepted: logged, applied, passed on
   private async commit(
     actor: Actor,
     layer: Layer,
     update: Uint8Array,
-    from?: Opening,
-    kind: HistoryKind = 'edit',
-    refs?: Record<string, string>,
-    echoed = false,
-    records: DocumentRecord[] = []
+    { from, kind = 'edit', refs, echoed = false, records = [], paths }: Commit = {}
   ): Promise<number> {
-    const entry: LogEntry = { seq: this.seq + 1, at: Date.now(), layer, actor: keysOf(actor), update }
+    const entry: LogEntry = {
+      seq: this.seq + 1, at: Date.now(), layer, actor: keysOf(actor), update, ...(paths ? { paths } : {})
+    }
     try {
       // Named in the register before the log names them by key
       await this.enrol(actor)
@@ -1317,8 +1393,7 @@ export class DocumentOwner {
     }
     const update = Y.intersectUpdateWithContentIds(Y.encodeStateAsUpdate(copy, before), own)
     // Not judged: the owner's own, on what it has. The shadow follows it.
-    Y.applyUpdate(this.shadows.get('content')!, update)
-    await this.commit(actor, 'content', update, undefined, 'repair')
+    await this.commit(actor, 'content', update, { kind: 'repair', paths: this.toShadow('content', update) })
   }
 
   /** A storage that keeps JSON is given the document a while after it last changed */
@@ -1587,9 +1662,10 @@ export class DocumentOwner {
   }
 
   // The next record, numbered after those stored; the number is taken once it is
-  private newRecord(actor: Actor, kind: string, data: unknown, index = 0): DocumentRecord {
+  private newRecord(actor: Actor, kind: string, data: unknown, index = 0, logSeq = this.seq): DocumentRecord {
     return {
       seq: this.recordSeq + 1 + index,
+      logSeq,
       kind,
       at: Date.now(),
       actor: actorKey(actor.principal),
@@ -2018,7 +2094,9 @@ export class DocumentOwner {
         label: `Before restoring ${version.label ?? 'a version'}`
       }, actor, this.seq, Y.encodeStateAsUpdate(this.doc))
       const log = judgement.layer
-        ? await this.commit(actor, judgement.layer, update, undefined, 'restore', { restored: version.id, backup: backup.id })
+        ? await this.commit(actor, judgement.layer, update, {
+          kind: 'restore', refs: { restored: version.id, backup: backup.id }, paths: judgement.paths
+        })
         : this.seq
       await this.retryHeld()
       this.sendTo(opening, ToClient.RESULT, { call: header.call, ok: true, value: { log, backup } })

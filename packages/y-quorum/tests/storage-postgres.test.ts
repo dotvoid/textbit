@@ -98,8 +98,8 @@ describe('postgres storage', () => {
   it('keeps records, with and without whom they were for', async () => {
     await storage.create('news', 'a', meta, { states: { content: bytes(1) } })
     const records: DocumentRecord[] = [
-      { seq: 1, kind: 'status.changed', at: 5, actor: 'person:alice', data: { to: 'done' } },
-      { seq: 2, kind: 'note', at: 6, actor: 'agent:copy', onBehalfOf: 'person:alice', data: 'plain' }
+      { seq: 1, logSeq: 0, kind: 'status.changed', at: 5, actor: 'person:alice', data: { to: 'done' } },
+      { seq: 2, logSeq: 0, kind: 'note', at: 6, actor: 'agent:copy', onBehalfOf: 'person:alice', data: 'plain' }
     ]
     for (const record of records) {
       await storage.appendRecord('news', 'a', record, undefined)
@@ -169,7 +169,7 @@ describe('postgres storage', () => {
     await storage.delete('news', 'a')
     await storage.appendHistory('news', 'a', [historyEntry(1, 1)], undefined)
     await storage.addVersion('news', 'a', version('v', 1), bytes(2), undefined)
-    await storage.appendRecord('news', 'a', { seq: 1, kind: 'k', at: 0, actor: 'person:alice', data: {} }, undefined)
+    await storage.appendRecord('news', 'a', { seq: 1, logSeq: 0, kind: 'k', at: 0, actor: 'person:alice', data: {} }, undefined)
     expect(await storage.claimClient('news', 'a', 7, 'alice')).toBe(false)
     await storage.addPeople('news', 'a', { 'person:alice': alice })
     // Nor is the id used again
@@ -204,7 +204,7 @@ describe('postgres storage', () => {
     const old = await lease('n1')
     await storage.releaseLease!('news', 'a', 'n1')
     const taken = await lease('n2')
-    const record = { seq: 1, kind: 'note', at: 1, actor: 'person:alice', data: null }
+    const record = { seq: 1, logSeq: 0, kind: 'note', at: 1, actor: 'person:alice', data: null }
     const writes = (epoch: number) => [
       () => storage.appendHistory('news', 'a', [historyEntry(1, 0)], epoch),
       () => storage.addVersion('news', 'a', version('v', 0), bytes(7), epoch),
@@ -230,7 +230,7 @@ describe('postgres storage', () => {
       const states = { content: bytes(1), comments: bytes(2) }
       await storage.create(namespace, id, meta, { states })
       await storage.append(namespace, id, [entry(1)], undefined)
-      const record = { seq: 1, kind: 'k', at: 1, actor: 'person:alice', data: null }
+      const record = { seq: 1, logSeq: 0, kind: 'k', at: 1, actor: 'person:alice', data: null }
       await storage.appendRecord(namespace, id, record, undefined)
       await storage.addVersion(namespace, id, version('v1', 1), bytes(1), undefined)
       await storage.appendHistory(namespace, id, [historyEntry(1, 1)], undefined)
@@ -251,6 +251,43 @@ describe('postgres storage', () => {
     expect(kept?.entries).toEqual([entry(1)])
     expect(kept?.records).toHaveLength(1)
     expect(kept?.versions).toHaveLength(1)
+  })
+
+  it('places each row in one stream across documents, by transaction, and keeps paths and logSeq', async () => {
+    const stream = async () => (await pg.query<{ kind: string, id: string, tx: string, safe: boolean }>(
+      `SELECT kind, id, tx::text AS tx, tx < pg_snapshot_xmin(pg_current_snapshot()) AS safe FROM (
+        SELECT 'created' AS kind, id, position, tx FROM y_quorum.documents
+        UNION ALL SELECT 'log', id, position, tx FROM y_quorum.log
+        UNION ALL SELECT 'record', id, position, tx FROM y_quorum.records
+        UNION ALL SELECT 'version', id, position, tx FROM y_quorum.versions
+        UNION ALL SELECT 'deleted', id, position, tx FROM y_quorum.deleted
+      ) AS rows ORDER BY tx, position`)).rows
+    await storage.create('news', 'a', meta, { states: { content: bytes(1) } })
+    await storage.create('news', 'b', meta, { states: { content: bytes(1) } })
+    const record: DocumentRecord = { seq: 1, logSeq: 1, kind: 'k', at: 1, actor: 'person:alice', data: null }
+    await storage.append('news', 'a', [{ ...entry(1), paths: [['title'], ['items', '#x']] }], undefined, [record])
+    await storage.append('news', 'a', [entry(2)], undefined)
+    await storage.addVersion('news', 'b', version('v', 0), bytes(1), undefined)
+    expect((await storage.log('news', 'a')).map((logged) => logged.paths))
+      .toEqual([[['title'], ['items', '#x']], undefined])
+    expect((await storage.load('news', 'a'))?.records).toEqual([record])
+
+    await storage.delete('news', 'a')
+    const rows = await stream()
+    // A delete is in the stream, after what it deleted; its rows are gone
+    expect(rows.map((row) => [row.kind, row.id])).toEqual([['created', 'b'], ['version', 'b'], ['deleted', 'a']])
+    expect(rows.every((row) => row.safe)).toBe(true)
+    const [gone] = (await pg.query<{ incarnation: string }>('SELECT incarnation FROM y_quorum.deleted')).rows
+    expect(gone.incarnation).toBe(meta.incarnation)
+  })
+
+  it('writes a change and its records in one transaction of the stream', async () => {
+    await storage.create('news', 'a', meta, { states: { content: bytes(1) } })
+    const record: DocumentRecord = { seq: 1, logSeq: 1, kind: 'k', at: 1, actor: 'person:alice', data: null }
+    await storage.append('news', 'a', [entry(1)], undefined, [record])
+    const rows = (await pg.query<{ tx: string }>(
+      'SELECT tx::text AS tx FROM y_quorum.log UNION ALL SELECT tx::text FROM y_quorum.records')).rows
+    expect(new Set(rows.map((row) => row.tx)).size).toBe(1)
   })
 
   it('ends a deleted document’s lease: its holder writes nothing more', async () => {
