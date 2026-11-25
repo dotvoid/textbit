@@ -829,6 +829,16 @@ export class DocumentOwner {
         return { code: 'not-allowed', reason: `Not a suggestion as it was made: ${forged}` }
       }
     }
+    // Someone who may not write this layer and never has here is refused at
+    // once, before any lookup or copy is spent on what they sent
+    if (from && !from.writer && !this.mayWriteLayer(actor, roles, layer) && !fresh.isEmpty()) {
+      const reasons: Record<Layer, string> = {
+        content: 'Not allowed to change the content',
+        comments: 'Not allowed to comment here',
+        suggestions: 'Not allowed to suggest here'
+      }
+      return { code: 'not-allowed', reason: reasons[layer] }
+    }
     const clients = new Set(Y.diffIdSet(fresh, suggested).clients.keys())
     const claims: number[] = []
     for (const client of clients) {

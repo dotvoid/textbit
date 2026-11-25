@@ -512,7 +512,7 @@ export function createServer(options: ServerOptions): QuorumServer {
 
   // ---- Connections --------------------------------------------------------
 
-  function connect(socket: WebSocket, request?: IncomingMessage) {
+  function connect(socket: WebSocket, request?: IncomingMessage): Connection {
     const connection: Connection = {
       id: randomUUID(),
       socket,
@@ -588,6 +588,7 @@ export function createServer(options: ServerOptions): QuorumServer {
     }, options.helloTimeout ?? 10_000)
     hello.unref?.()
     socket.once('close', () => clearTimeout(hello))
+    return connection
   }
 
   function refuse(connection: Connection, code: ReasonCode, reason: string, close?: number) {
@@ -1074,6 +1075,8 @@ export function createServer(options: ServerOptions): QuorumServer {
       const value = await handler(header.args, { principal: connection.principal, auth, server: scoped(auth) })
       connection.send(encodeFrame(ToClient.RESULT, { call: header.call, ok: true, value }))
     } catch (error) {
+      // The host hears of it too: a function that fails is not only the caller's business
+      report(error, { during: 'rpc' })
       connection.send(encodeFrame(ToClient.RESULT, { call: header.call, ok: false, code: 'invalid', reason: error instanceof Error ? error.message : String(error) }))
     }
   }
@@ -1114,14 +1117,10 @@ export function createServer(options: ServerOptions): QuorumServer {
           ws.close(1012, 'The server is shutting down')
           return
         }
+        const connection = connect(ws, request)
         ws.on('pong', () => {
-          for (const connection of connections) {
-            if (connection.socket === ws) {
-              connection.alive = true
-            }
-          }
+          connection.alive = true
         })
-        connect(ws, request)
       })
     })
   }

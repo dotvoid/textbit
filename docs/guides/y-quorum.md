@@ -81,7 +81,10 @@ await server.listen(1234)
   may work through this connection (`agents`, `true` by default for people). Nothing refuses
   the connection. A throw is not a refusal: the token could not be checked, say the identity
   provider did not answer, and the client is told to try again (`unavailable`, close code
-  1013). The error goes to `onError`.
+  1013). The error goes to `onError`. An `authenticate` that trusts a cookie in `request`
+  must check its `Origin` header too: browsers do not apply CORS to WebSockets, so any page
+  the person visits could otherwise connect with their cookie. A token sent in HELLO, as the
+  client does, has no such risk.
 - **`onError(error, { during, namespace, id })`** hears the errors the server deals with and
   goes on after: a token that could not be checked, a frame that failed, a checkpoint, repair
   or lease renewal that failed, a document that failed to unload. Without it they go to
@@ -674,7 +677,9 @@ const withBlobs = s3(postgres(pool), bucket, { prefix: 'documents' })
   states, attribution maps from `inline` bytes, 16 KiB by default) in object storage, and
   everything else in `inner`. `bucket` is three functions, `put`, `get` and `delete` by prefix;
   the adapter's source shows them written for `@aws-sdk/client-s3`, which works for S3 and for
-  stores that speak its protocol.
+  stores that speak its protocol. Turn on the bucket's versioning for as long as you keep
+  backups of `inner`: restoring `inner` to an earlier time then still finds the objects it
+  points at.
 - **Your own:** the `Storage` interface is small on purpose.
 
 ### Giving a host its documents as JSON
@@ -819,6 +824,9 @@ await server.listen(1234)
   it on from what they wrap. A server given `node` with any other storage will not start. An
   adapter of your own takes `epoch` on every write (`undefined` on a single node), refuses an
   older one with a `StaleLease`, and then says `fencing: true`.
+- **An acknowledgement is as durable as the database's commit.** With Postgres replicated
+  asynchronously, a failover can lose writes clients saw saved, and move a lease's epoch back.
+  Use synchronous replication, or a database that does not fail over to a replica behind.
 - **A deleted document takes nothing more.** Deleting ends its lease with the next epoch, and
   the stores keep nothing written beside it afterwards: history, records, versions, claims.
 

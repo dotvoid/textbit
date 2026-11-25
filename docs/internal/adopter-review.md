@@ -248,3 +248,7 @@ Each fix is listed here as it is merged, with its commit.
 - Frames about a document whose OPEN is under way wait for it (a CLOSE or a call sent meanwhile
   is no longer lost); a frame that fails is answered: a failed RESULT for a call, the client let
   go to send again for a write or a record.
+- Smaller: a reader's update is refused before anything is looked up; a failing `rpc` reaches
+  `onError`; pongs find their connection directly. The guide says to check `Origin` when
+  trusting cookies, to version an `s3` bucket, and that an acknowledgement is as durable as the
+  database's commit.
