@@ -777,18 +777,39 @@ anyone sees changed. A reader given an entry without them takes it that anything
 changed: older entries, and stores of your own that do not keep them.
 
 Within a document, read it with `storage.log(namespace, id, from)`, and the records and
-versions that `load` gives. Across documents, `sqlite` and `postgres` give every row a
-position in one order: SQLite has one writer at a time, so positions follow the order of
-commits. In Postgres, transactions overlap, so a position is the transaction's id and an order
-within it, and a reader takes only transactions older than the oldest one still open
-(`tx < pg_snapshot_xmin(pg_current_snapshot())`), in that order. A row committed later then
-never lands behind one already read.
+versions that `load` gives. Across documents, read it with `storage.changes(after, limit)`:
 
-> **Not yet (3.x):** `storage.changes(after, limit)`, reading that order across documents, and
-> an outbox that keeps a position for each consumer, webhooks among them. A store that prunes
-> will then tell a reader behind what it pruned that there is a gap, and the reader reads the
-> document whole rather than missing writes; the outbox can keep pruning behind its slowest
-> consumer.
+```ts
+let cursor = await loadCursor() // undefined the first time
+for (;;) {
+  const { changes, next } = await storage.changes(cursor, 500)
+  for (const change of changes) {
+    await index(change) // by change.id, so seeing one twice does no harm
+  }
+  await saveCursor(next)
+  cursor = next
+  if (!changes.length) {
+    await sleep(1000)
+  }
+}
+```
+
+Each change has its `id`, `kind`, `namespace`, `document` and `incarnation`, and what its kind
+carries: `created` its type; `log` the entry without its update (who, when, the layer and
+`paths`); `record` the record; `version` the version's info; `deleted` when and by whom;
+`pruned` the log position pruned up to. A reader that meets `pruned` for a document it had not
+read that far reads the document whole, `server.read`, rather than missing what went. `next`
+is the cursor to keep, the same when nothing is new yet.
+
+`sqlite` and `postgres` keep the order, and `memory` does for tests; `s3` and `host` pass it
+on. SQLite has one writer at a time, so positions follow the order of commits. In Postgres,
+transactions overlap, so a position is the transaction's id, then the kind of row and an order
+within it, and only transactions older than the oldest one still open are read
+(`tx < pg_snapshot_xmin(pg_current_snapshot())`). A row committed later never lands behind one
+already read. A store of your own may leave `changes` out.
+
+> **Not yet (3.x):** an outbox that keeps a position for each consumer, webhooks among them,
+> and keeps pruning behind its slowest consumer.
 
 ### Retention
 

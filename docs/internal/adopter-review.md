@@ -319,7 +319,8 @@ Everything that changes a shape has landed. What lets an adopter switch, in thei
    incarnation, `not-found`, `not-allowed` and sign-out; and `handle.saving` tells "kept on
    this device" apart from "stored". The 3.x list above has the rest of what to get right.
 3. **Reading the stream across documents,** `Storage.changes(after, limit)`, over the stored
-   positions, before the outbox built on it.
+   positions, before the outbox built on it. Done: `changes` in `sqlite`, `postgres` and `memory`, with
+   `pruned` in the stream.
 4. **Model kinds,** in this order: a set of plain values, merged per value; `json`, a value set
    whole, last writer wins; rules on values (number ranges, string lengths); `nullable`. Maps
    and variants later.

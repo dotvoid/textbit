@@ -1,6 +1,6 @@
 import type { DocumentRecord, Layer, Person, VersionInfo } from '@dotvoid/y-quorum-client/protocol'
 import {
-  StaleLease, type Checkpoint, type Lease, type LogEntry, type Storage
+  StaleLease, changeId, type Change, type ChangeOf, type Checkpoint, type Lease, type LogEntry, type Storage
 } from '../types'
 import type { Path } from '@dotvoid/y-quorum-client/model'
 import type { ActorKeys, HistoryEntry } from '../history'
@@ -85,6 +85,12 @@ export function postgresSchema(options: Pick<PostgresOptions, 'schema'> = {}): s
       namespace text NOT NULL, id text NOT NULL, at bigint NOT NULL, by_ text,
       incarnation text NOT NULL, ${stream},
       PRIMARY KEY (namespace, id))`,
+    // That the log was pruned up to a position, so a reader of the stream behind it knows
+    `CREATE TABLE IF NOT EXISTS ${t('pruned')} (
+      namespace text NOT NULL, id text NOT NULL, up_to bigint NOT NULL, at bigint NOT NULL,
+      incarnation text NOT NULL, ${stream})`,
+    ...['documents', 'log', 'records', 'versions', 'pruned', 'deleted'].map((table) =>
+      `CREATE INDEX IF NOT EXISTS ${table}_stream ON ${t(table)} (tx, position)`),
     `CREATE TABLE IF NOT EXISTS ${t('claims')} (
       namespace text NOT NULL, id text NOT NULL, client bigint NOT NULL,
       principal text NOT NULL,
@@ -116,7 +122,8 @@ export function postgres(db: PostgresClient, options: PostgresOptions = {}): Sto
   const t = (table: string) => `${schema}.${table}`
   // Leases are not deleted with a document: their epochs keep growing
   const tables = [
-    'documents', 'checkpoint_parts', 'log', 'records', 'versions', 'history', 'claims', 'people'
+    'documents', 'checkpoint_parts', 'log', 'records', 'versions', 'history', 'claims', 'people',
+    'pruned'
   ]
 
   let ready: Promise<void> | undefined
@@ -456,13 +463,93 @@ export function postgres(db: PostgresClient, options: PostgresOptions = {}): Sto
     },
 
     prune: async (namespace, id, { before, upTo }) => {
-      await query(`DELETE FROM ${t('log')} WHERE namespace = $1 AND id = $2 AND at < $3 AND seq <= $4`, [namespace, id, before, upTo])
+      // With a mark in the stream, in the same statement: a reader that had not
+      // read what went reads the document whole
+      await query(
+        `WITH gone AS (
+          DELETE FROM ${t('log')} WHERE namespace = $1 AND id = $2 AND at < $3 AND seq <= $4 RETURNING seq
+        )
+        INSERT INTO ${t('pruned')} (namespace, id, up_to, at, incarnation)
+        SELECT d.namespace, d.id, (SELECT max(seq) FROM gone), $5, d.incarnation
+        FROM ${t('documents')} d
+        WHERE d.namespace = $1 AND d.id = $2 AND EXISTS (SELECT 1 FROM gone)`,
+        [namespace, id, before, upTo, Date.now()]
+      )
       // A signature is what proves the rest: it is never let go
       await query(
         `UPDATE ${t('history')} SET payload = NULL WHERE namespace = $1 AND id = $2
           AND (entry->>'until')::bigint < $3 AND entry->>'kind' <> 'signature'`,
         [namespace, id, before]
       )
+    },
+
+    changes: async (after, limit) => {
+      // The cursor is the transaction, then within it the kind of row and its
+      // position: the statements of one transaction take positions in no set
+      // order, so a write's entry and its records read in the order they mean
+      const [tx, rank, at] = after ? after.split('.') : [null, null, null]
+      const joined = `JOIN ${t('documents')} d ON d.namespace = x.namespace AND d.id = x.id`
+      // One statement: one snapshot of all of it. Only transactions older than
+      // the oldest still open: one committing later never lands behind the cursor.
+      const rows = await query(
+        `SELECT kind, rank, namespace, id, incarnation, tx::text AS tx, position, body::text AS body FROM (
+          SELECT 'created' AS kind, 0 AS rank, x.namespace, x.id, x.incarnation, x.tx, x.position,
+            jsonb_build_object('type', x.type, 'at', x.created_at) AS body
+            FROM ${t('documents')} x
+          UNION ALL SELECT 'log', 1, x.namespace, x.id, d.incarnation, x.tx, x.position,
+            jsonb_build_object('seq', x.seq, 'at', x.at, 'layer', x.layer, 'actor', x.actor, 'paths', x.paths)
+            FROM ${t('log')} x ${joined}
+          UNION ALL SELECT 'record', 2, x.namespace, x.id, d.incarnation, x.tx, x.position,
+            jsonb_build_object('seq', x.seq, 'logSeq', x.log_seq, 'kind', x.kind, 'at', x.at, 'actor', x.actor,
+              'onBehalfOf', x.on_behalf_of, 'data', x.data, 'id', x.record_id)
+            FROM ${t('records')} x ${joined}
+          UNION ALL SELECT 'version', 3, x.namespace, x.id, d.incarnation, x.tx, x.position, x.info
+            FROM ${t('versions')} x ${joined}
+          UNION ALL SELECT 'pruned', 4, x.namespace, x.id, x.incarnation, x.tx, x.position,
+            jsonb_build_object('upTo', x.up_to, 'at', x.at)
+            FROM ${t('pruned')} x
+          UNION ALL SELECT 'deleted', 5, x.namespace, x.id, x.incarnation, x.tx, x.position,
+            jsonb_build_object('at', x.at, 'by', x.by_)
+            FROM ${t('deleted')} x
+        ) AS rows
+        WHERE rows.tx < pg_snapshot_xmin(pg_current_snapshot())
+          AND ($1::xid8 IS NULL OR (rows.tx, rows.rank, rows.position) > ($1::xid8, $2::int, $3::bigint))
+        ORDER BY rows.tx, rows.rank, rows.position
+        LIMIT $4`,
+        [tx, rank === null ? null : Number(rank), at === null ? null : Number(at), limit]
+      )
+      const changes: Change[] = rows.map((row) => {
+        const where = { namespace: str(row.namespace), document: str(row.id), incarnation: str(row.incarnation) }
+        const body = json<Record<string, unknown>>(row.body)
+        const change: ChangeOf = (() => {
+          switch (str(row.kind)) {
+            case 'created': return { ...where, kind: 'created', type: String(body.type), at: Number(body.at) }
+            case 'log': return {
+              ...where, kind: 'log',
+              entry: {
+                seq: Number(body.seq), at: Number(body.at), layer: body.layer as Layer,
+                actor: body.actor as ActorKeys, ...(body.paths !== null ? { paths: body.paths as Path[] } : {})
+              }
+            }
+            case 'record': return {
+              ...where, kind: 'record',
+              record: {
+                seq: Number(body.seq), logSeq: Number(body.logSeq), kind: String(body.kind), at: Number(body.at),
+                actor: body.actor as string, ...(body.onBehalfOf !== null ? { onBehalfOf: body.onBehalfOf as string } : {}),
+                data: body.data, ...(body.id !== null ? { id: String(body.id) } : {})
+              }
+            }
+            case 'version': return { ...where, kind: 'version', version: body as unknown as VersionInfo }
+            case 'pruned': return { ...where, kind: 'pruned', upTo: Number(body.upTo), at: Number(body.at) }
+            default: return {
+              ...where, kind: 'deleted', at: Number(body.at), ...(body.by !== null ? { by: String(body.by) } : {})
+            }
+          }
+        })()
+        return { ...change, id: changeId(change) }
+      })
+      const last = rows.at(-1)
+      return { changes, next: last ? `${str(last.tx)}.${num(last.rank)}.${num(last.position)}` : after ?? '' }
     },
 
     history: async (namespace, id, from = 0, limit) => {
