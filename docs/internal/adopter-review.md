@@ -80,6 +80,36 @@ Also before 3.0:
 - The "make adopting easy" list: local copies in IndexedDB, a React package, inferred types,
   events with an outbox, `stats()`, and a minimal-diff `writeFieldValue`.
 
+## Creating documents (a later request, 25 November 2026)
+
+Only code in the server process can create a document (`server.create`). Importers, ingest
+workers, scheduled jobs and other backends with a service token would each write the same rpc
+around it with their own permission check, since `create` asks neither `authorize` nor the
+policy. Today it returns `Promise<void>`, throws whatever storage gives when the document
+exists, and a retry after a timeout cannot tell "created by me" from "already there".
+
+Before 3.0, as they change a public shape:
+
+- **K1, a create that answers.** `server.create` returns a result, as `transact` does:
+  `{ ok: true, seq, incarnation }` or `{ ok: false, code: 'exists' | 'invalid' | 'not-allowed'
+  | 'not-found' }`, with the issues for `invalid`. No throw.
+- **K2, idempotent create.** For example `{ ifAbsent: true }`: a document already there with
+  the same type answers `{ ok: true, existed: true, seq, incarnation }`, so a retry is safe.
+  State what creating a deleted id does, refused or a new incarnation, since ids are permanent.
+
+3.x, as additions, unless K1 and K2 settle them:
+
+- **K3, create judged as the caller:** `server.as(auth).create(...)`. `authorize` gives roles
+  in the namespace, else `not-found`; then one place decides on the content, either the type's
+  policy run with no content and the initial JSON as next, needing write on every path, or a
+  `canCreate` on the type.
+- **K4, `client.create(namespace, id, type, initial, options)`** over the socket, with K3's
+  result and checks, and `signal` and `timeout` as `open` and `rpc` have.
+- **K5, optional:** `open(..., { create: { type, initial } })`, create if absent then open, in
+  one round trip.
+- **K6, attribution:** the creator (with `onBehalfOf` for a service acting for a person) is who
+  the first history entry and the register name, not the system.
+
 ## Done
 
 Each fix is listed here as it is merged, with its commit.
