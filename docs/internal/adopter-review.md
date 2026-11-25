@@ -245,3 +245,6 @@ Each fix is listed here as it is merged, with its commit.
   twice; settling stores outside the document's queue, one at a time; a load past what the host
   had settles; a failed append lets the document go, to be read again from the log; a client
   more than 32 MiB behind is let go of (1013).
+- Frames about a document whose OPEN is under way wait for it (a CLOSE or a call sent meanwhile
+  is no longer lost); a frame that fails is answered: a failed RESULT for a call, the client let
+  go to send again for a write or a record.
