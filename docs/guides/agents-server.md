@@ -12,7 +12,7 @@ general, see [Collaboration](./collaboration.md).
 
 ```bash
 npm install @dotvoid/textbit @dotvoid/textbit-plugins @dotvoid/textbit-agent \
-  @dotvoid/y-quorum-client @y/y @y/protocols slate
+  @dotvoid/y-quorum-client @y/y @y/protocols lib0 slate
 ```
 
 ## Joining the document
@@ -84,8 +84,8 @@ The presence uses the awareness of the agent's own connection, so the people in 
 see the agent as a participant. The agent keeps it up to date:
 
 - `reading` while it reads or searches;
-- `thinking` during a run otherwise, and right after an edit, which is made at once;
-- `idle` when a run ends;
+- `thinking` during a run otherwise, and right after an edit in a run, which is made at once;
+- `idle` when a run ends, and after an edit made outside a run;
 - and, after each edit, what it changed in the text, word by word, placed with Y.js relative
   positions so the marks follow the text while people keep typing.
 

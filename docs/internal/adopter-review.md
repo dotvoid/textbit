@@ -37,8 +37,8 @@ Majors that are bugs, or that change a stored, sent or public shape:
     away. `stats()` and a health route are 3.x;
   - M7: `HostStore.delete`, and `store` gets `{ seq, incarnation }`; a delete waits for an
     unload under way. From "decide before 3.0": `settled` and `unloaded` take one object, and
-    seeding is `Storage.seed`, which wrappers pass through. Records and versions to the host
-    are 3.x;
+    seeding is `Storage.seed`, which wrappers pass through (both later superseded: `host()` is an
+    export only, and records and versions are read from the log);
   - M8: Postgres tables carry `schema_version`, refused when another; `postgresSchema()`
     exports the SQL; `createTables: false` leaves creating them to the host;
   - M9 and M10: a write that could not be stored closes the connection, so the client sends it
@@ -145,7 +145,8 @@ Each fix is listed here as it is merged, with its commit.
   longer fails the write it follows; a handshake finishing after `close()` began is turned
   away.
 - M7: `HostStore.delete`, and `store` gets `{ seq, incarnation }`; a delete waits for an unload
-  under way; `settled` and `unloaded` take one object; seeding is `Storage.seed`.
+  under way; `settled` and `unloaded` take one object; seeding is `Storage.seed` (later
+  removed, with `host()` an export only).
 - M8: Postgres tables carry `schema_version`, refused when another; `postgresSchema()` exports
   the SQL; `createTables: false` leaves creating them to the host.
 - M9, M10: a write that could not be stored closes the connection, so the client sends it
@@ -158,8 +159,8 @@ Each fix is listed here as it is merged, with its commit.
   content and the suggestions; the policy never sees empty `paths`. `writeField` refuses a
   node that is there. A value not `optional` is required: `fieldIssues` finds it missing, a
   person's removal is repaired, and `createContent`, `addItem` and `writeField` check their
-  JSON (`valueIssue`). Content seeded from a host opens unchecked, so a changed type never
-  locks a document out.
+  JSON (`valueIssue`). Stored content opens unchecked, so a changed type never locks a
+  document out.
 - M13, in part: an update that arrives early is held only for who may write its layer; anyone
   else's is refused at once, so a reader cannot make every write retry what it parked.
 - M14: settling, repairs and watcher projections wait for a pause in the writes, but never more
@@ -305,3 +306,9 @@ Each fix is listed here as it is merged, with its commit.
   `HostDocument` stays content and comments; records and versions are read from the log.
   Reading the stream (`changes(after, limit)`), the outbox, and telling a reader behind a
   prune that there is a gap are 3.x, written into the contract.
+
+## At release
+
+- Versions: textbit 3.0.0, the other packages 1.0.0. The peer ranges on `@dotvoid/textbit`
+  (`^3.0.0 || ^2.1.0`) drop `^2.1.0`, which is only there while the workspace is at 2.1.0.
+- Y.js stays pinned exactly until 14 is final.

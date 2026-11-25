@@ -349,7 +349,7 @@ in, and `handle.suggestionsRenderer()` shows the difference between the two, wit
 what. Bind the editor to the fork's field through it:
 
 ```tsx
-import type * as Y from '@y/y'
+import * as Y from '@y/y'
 
 type Props = { handle: DocumentHandle, suggesting: boolean }
 

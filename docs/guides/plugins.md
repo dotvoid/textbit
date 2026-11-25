@@ -80,8 +80,8 @@ Every plugin is a named export, and bundlers keep only the ones you import.
 
 Every visible and announced text is English by default and can be replaced through the
 options, for example `Text({ titles: { 'heading-1': 'Rubrik 1' } })` or
-`Link({ labels: { title: 'Länk' } })`. Every plugin takes `hotkey: false` (`hotkeys` for
-`Text`) to remove a shortcut.
+`Link({ labels: { title: 'Länk' } })`. Every plugin with a shortcut takes `hotkey: false`
+(`hotkeys` for `Text`) to remove it.
 
 ## Writing a plugin
 

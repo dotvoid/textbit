@@ -20,7 +20,7 @@ in [Agents on a server](./agents-server.md).
 
 ```bash
 npm install @dotvoid/textbit @dotvoid/textbit-plugins @dotvoid/textbit-agent \
-  @modelcontextprotocol/server @dotvoid/y-quorum-client @y/y @y/protocols slate
+  @modelcontextprotocol/server @dotvoid/y-quorum-client @y/y @y/protocols lib0 slate
 ```
 
 ```ts

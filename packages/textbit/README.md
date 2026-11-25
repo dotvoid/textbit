@@ -21,7 +21,8 @@ Y.js 14, and room in the document for AI agents.
 npm install @dotvoid/textbit @dotvoid/textbit-plugins @dotvoid/textbit-styles
 ```
 
-`react`, `react-dom`, `slate`, `slate-react`, `@y/y` and `@y/protocols` are peer dependencies.
+`react`, `react-dom`, `slate`, `slate-react`, `@y/y`, `@y/protocols` and `lib0` are peer
+dependencies.
 
 ## A first editor
 
@@ -74,7 +75,7 @@ The guides, from a first editor to agents. The API reference is generated from t
 
 | Import | For |
 |---|---|
-| `@dotvoid/textbit` | The editor: components, hooks, and everything below |
+| `@dotvoid/textbit` | The editor: components, hooks, and everything below but core's `Text` plugin, which is `Plugins` here |
 | `@dotvoid/textbit/headless` | The editor without React or a browser: `createTextbitEditor`, shared documents (`seedField`, `fieldToValue`, `sharedOf`, `repairField`), `getSchema`, `validate`, suggestions, and the types a plugin definition needs |
 
 ## Related packages

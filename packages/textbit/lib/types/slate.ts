@@ -209,18 +209,6 @@ export type TextbitRange = BaseRange & {
   agentFading?: boolean
   /** @internal The agent's name, on the first of its changes in a block */
   agentName?: string
-  /** @internal Text a suggestion removes */
-  suggestDelete?: boolean
-  /** @internal Text a suggestion adds beside this text */
-  suggestInsert?: string
-  /** @internal */
-  suggestInsertAt?: 'before' | 'after'
-  /** @internal The new text replaces the struck text before it */
-  suggestReplaces?: boolean
-  /** @internal */
-  suggestColor?: string
-  /** @internal The suggestion is out of date */
-  suggestStale?: boolean
 }
 
 // Declare module augmentation

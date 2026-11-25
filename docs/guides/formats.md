@@ -77,8 +77,8 @@ top-level elements, in order. `seedField` writes one and `fieldToValue` reads on
 - **Empty text** is not stored. A `void` element's node has no children.
 
 Documents written by textbit 2 keep all of an element's properties in one `properties`
-attribute. They load as they are, and a property changed by textbit 3 moves to its own
-attribute.
+attribute, which textbit 3 does not bind. Read such a document as a value and start a new one
+from it, see [Upgrading from 2.x](./upgrading-from-2.md#documents-stored-by-2x).
 
 ## Suggestions
 

@@ -42,7 +42,7 @@ turns its tool calls into ordinary editor changes. See [Agents](./agents.md).
 ### What people see
 
 - **Presence.** An agent in a shared document has a name and colour, and a status: reading,
-  thinking or idle. `useAgents()` gives the agents present, for a status line.
+  thinking, writing or idle. `useAgents()` gives the agents present, for a status line.
 - **Its changes, in the text.** Added text is tinted in the agent's colour, removed text struck
   through where it was, and the agent's name sits above its first change in each block. The
   marks fade after 8 seconds (`agentChangeDuration`). Nothing is locked.
@@ -86,7 +86,7 @@ Shared editing moves from Y.js 13 and slate-yjs to Y.js 14 and a binding written
   comparing, never by replaying the change, so it cannot drift from the shared document.
 - **Several editors on one field** in one page stay in step, each with its own undo.
 - **Cursors** are Y.js relative positions, which follow everyone's typing.
-- **2.x documents load as they are.** See
+- **2.x documents are read as values and started anew.** See
   [Upgrading from 2.x](./upgrading-from-2.md#documents-stored-by-2x).
 
 ## Comments
@@ -189,7 +189,7 @@ The details, with before and after, are in [Upgrading from 2.x](./upgrading-from
 - **Shared documents** use Y.js 14 text fields and textbit's binding, in place of Y.js 13,
   `Y.XmlText` and slate-yjs. Providers built on Y.js 13, Hocuspocus among them, no longer fit.
 - **2.x and 3.x cannot edit one document at once.** Move every user of a document together.
-  Stored documents load as they are.
+  Stored documents are read as values and started anew.
 - **Repairs.** An editor repairs only its own changes, no longer what arrives from others.
   What two people's changes break between them is repaired once, by the document's owner:
   `repairField`, which y-quorum's server calls for you.
