@@ -217,3 +217,7 @@ Each fix is listed here as it is merged, with its commit.
   renderer, and keeps its undo across that (`bindField`'s `undoManager`); `shared.batch` makes
   an agent's edit one Y.js transaction; `Editor.insertText` honours `at`; `withUniqueIds` keeps
   an index of ids across inserts; the guide says to seed every text field.
+- `s3`: every checkpoint's objects go in a folder of their own (log position and a random part),
+  so a failed write deletes only what it put, a create over an existing document leaves it be,
+  and a stale delete never reaches a newer document. Fixes a regression from the cleanup above.
+- A socket's `error` is listened for: a frame over the limit closed the whole process.

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import type { Layer } from '@dotvoid/y-quorum-client/protocol'
 import type { Checkpoint, Storage } from '../types'
 
@@ -80,9 +81,9 @@ export function s3(inner: Storage, bucket: S3Bucket, options: S3Options = {}): S
     const document = id === undefined ? '' : `${encodeURIComponent(id)}/`
     return `${prefix}/${encodeURIComponent(namespace)}/${document}`
   }
-  // The checkpoint each document is at, as far as this process knows: its
-  // objects are deleted once a later checkpoint is stored
-  const checkpointAt = new Map<string, number>()
+  // Where the objects of the checkpoint each document is at are, as far as
+  // this process knows: deleted once a later checkpoint is stored
+  const checkpointAt = new Map<string, string>()
   const docKey = (namespace: string, id: string) => `${namespace}\u0000${id}`
 
   async function put(key: string, body: Uint8Array) {
@@ -121,9 +122,14 @@ export function s3(inner: Storage, bucket: S3Bucket, options: S3Options = {}): S
     }
   }
 
-  /** Moves a checkpoint's blobs to the bucket, under its log position */
+  /**
+   * Moves a checkpoint's blobs to the bucket, under a folder of their own: its
+   * log position and a random part. No other write ever puts objects there, so
+   * deleting it after a failed write deletes only what that write put, never
+   * a checkpoint something points at.
+   */
   async function store(namespace: string, id: string, checkpoint: Checkpoint, seq: number) {
-    const base = `${folder(namespace, id)}checkpoint/${seq}/`
+    const base = `${folder(namespace, id)}checkpoint/${seq}-${randomUUID()}/`
     const states: Checkpoint['states'] = {}
     const attributions: NonNullable<Checkpoint['attributions']> = {}
     await Promise.all([
@@ -137,10 +143,24 @@ export function s3(inner: Storage, bucket: S3Bucket, options: S3Options = {}): S
       })
     ])
     return {
-      ...checkpoint,
-      states,
-      ...(checkpoint.attributions ? { attributions } : {})
+      base,
+      stored: {
+        ...checkpoint,
+        states,
+        ...(checkpoint.attributions ? { attributions } : {})
+      }
     }
+  }
+
+  // The folder a stored checkpoint's objects are in, read from a reference it keeps
+  function baseOf(checkpoint: Checkpoint): string | undefined {
+    for (const kept of [...Object.values(checkpoint.states), ...Object.values(checkpoint.attributions ?? {})]) {
+      if (kept?.length && kept[0] === REFERENCE) {
+        const key = new TextDecoder().decode(kept.subarray(1))
+        return /^(.*\/checkpoint\/[^/]+\/)/.exec(key)?.[1]
+      }
+    }
+    return undefined
   }
 
   async function fetch(checkpoint: Checkpoint) {
@@ -168,7 +188,10 @@ export function s3(inner: Storage, bucket: S3Bucket, options: S3Options = {}): S
     }
     try {
       const checkpoint = { ...await fetch(stored.checkpoint), seq: stored.checkpoint.seq }
-      checkpointAt.set(docKey(namespace, id), stored.checkpoint.seq)
+      const base = baseOf(stored.checkpoint)
+      if (base) {
+        checkpointAt.set(docKey(namespace, id), base)
+      }
       return { ...stored, checkpoint }
     } catch (error) {
       // Another node checkpointed between reading the reference and the
@@ -202,14 +225,22 @@ export function s3(inner: Storage, bucket: S3Bucket, options: S3Options = {}): S
     erasePerson: (key) => inner.erasePerson(key),
     load: (namespace, id) => load(namespace, id),
     create: async (namespace, id, meta, checkpoint) => {
-      await inner.create(namespace, id, meta, await store(namespace, id, checkpoint, 0))
-      checkpointAt.set(docKey(namespace, id), 0)
+      const { base, stored } = await store(namespace, id, checkpoint, 0)
+      try {
+        await inner.create(namespace, id, meta, stored)
+      } catch (error) {
+        // The document exists, say: what was put for this one goes, and the
+        // existing one's objects, in folders of their own, are untouched
+        await bucket.delete(base).catch(() => undefined)
+        throw error
+      }
+      checkpointAt.set(docKey(namespace, id), base)
     },
     append: (namespace, id, entries, epoch, records) => inner.append(namespace, id, entries, epoch, records),
     checkpoint: async (namespace, id, checkpoint, seq, epoch) => {
-      const written = `${folder(namespace, id)}checkpoint/${seq}/`
+      const { base: written, stored } = await store(namespace, id, checkpoint, seq)
       try {
-        await inner.checkpoint(namespace, id, await store(namespace, id, checkpoint, seq), seq, epoch)
+        await inner.checkpoint(namespace, id, stored, seq, epoch)
       } catch (error) {
         // Nothing points at what was just put: it goes, or it would stay for good
         await bucket.delete(written).catch(() => undefined)
@@ -219,9 +250,9 @@ export function s3(inner: Storage, bucket: S3Bucket, options: S3Options = {}): S
       // let go; what could not be deleted is tried again at the next checkpoint
       const key = docKey(namespace, id)
       const before = checkpointAt.get(key)
-      checkpointAt.set(key, seq)
-      if (before !== undefined && before !== seq) {
-        stale.add(`${folder(namespace, id)}checkpoint/${before}/`)
+      checkpointAt.set(key, written)
+      if (before !== undefined && before !== written) {
+        stale.add(before)
       }
       await letGoOfStale()
     },

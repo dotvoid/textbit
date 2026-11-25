@@ -46,6 +46,10 @@ beforeEach(() => {
 
 const large = bytes(1, 2, 3, 4, 5, 6)
 
+// The bucket's keys with each checkpoint's random part taken out: `checkpoint/2-<uuid>/` as `checkpoint/2/`
+const keys = () => [...objects.keys()].map((key) => key.replace(/checkpoint\/(\d+)-[0-9a-f-]{36}\//, 'checkpoint/$1/'))
+const object = (shown: string) => objects.get([...objects.keys()][keys().indexOf(shown)])
+
 describe('s3 storage', () => {
   it('keeps checkpoint states and large attribution maps in the bucket', async () => {
     const checkpoint: Checkpoint = {
@@ -54,12 +58,12 @@ describe('s3 storage', () => {
       reviewed: bytes(4)
     }
     await storage.create('news', 'a/b', meta, checkpoint)
-    expect([...objects.keys()].sort()).toEqual([
+    expect(keys().sort()).toEqual([
       'docs/news/a%2Fb/checkpoint/0/attributions/content',
       'docs/news/a%2Fb/checkpoint/0/comments',
       'docs/news/a%2Fb/checkpoint/0/content'
     ])
-    expect(objects.get('docs/news/a%2Fb/checkpoint/0/content')).toEqual(bytes(1, 1))
+    expect(object('docs/news/a%2Fb/checkpoint/0/content')).toEqual(bytes(1, 1))
     // The inner storage keeps references, and the small map itself
     const kept = await inner.load('news', 'a/b')
     expect(kept?.checkpoint?.states.content).not.toEqual(bytes(1, 1))
@@ -75,7 +79,7 @@ describe('s3 storage', () => {
     expect(loaded?.checkpoint).toEqual({ seq: 2, states: { content: bytes(9) } })
     expect(loaded?.entries).toEqual([entry(3)])
     expect(await storage.log('news', 'a')).toHaveLength(3)
-    expect([...objects.keys()]).toEqual(['docs/news/a/checkpoint/2/content'])
+    expect(keys()).toEqual(['docs/news/a/checkpoint/2/content'])
   })
 
   it('leaves nothing behind when the inner storage refuses a checkpoint or a version', async () => {
@@ -91,7 +95,28 @@ describe('s3 storage', () => {
     await expect(storage.addVersion('news', 'a', version('v1', 0), large, undefined)).rejects.toThrow()
     inner.checkpoint = checkpoint
     inner.addVersion = addVersion
-    expect([...objects.keys()]).toEqual(['docs/news/a/checkpoint/0/content'])
+    expect(keys()).toEqual(['docs/news/a/checkpoint/0/content'])
+  })
+
+  it('keeps the checkpoint it loads from when another at the same position fails', async () => {
+    await storage.create('news', 'a', meta, { states: { content: bytes(1) } })
+    await storage.append('news', 'a', [entry(1), entry(2)], undefined)
+    await storage.checkpoint('news', 'a', { states: { content: bytes(2) } }, 2, undefined)
+    // Unloading checkpoints again at the same position, and the database refuses it
+    const { checkpoint } = inner
+    inner.checkpoint = async () => {
+      throw new Error('The database is away')
+    }
+    await expect(storage.checkpoint('news', 'a', { states: { content: bytes(2) } }, 2, undefined)).rejects.toThrow()
+    inner.checkpoint = checkpoint
+    expect((await storage.load('news', 'a'))?.checkpoint).toEqual({ seq: 2, states: { content: bytes(2) } })
+  })
+
+  it('leaves a document as it was when it is created again', async () => {
+    await storage.create('news', 'a', meta, { states: { content: bytes(1) } })
+    await expect(storage.create('news', 'a', meta, { states: { content: bytes(9) } })).rejects.toThrow()
+    expect((await storage.load('news', 'a'))?.checkpoint?.states.content).toEqual(bytes(1))
+    expect(keys()).toEqual(['docs/news/a/checkpoint/0/content'])
   })
 
   it('deletes old checkpoint objects later when the bucket fails to at first', async () => {
@@ -101,7 +126,7 @@ describe('s3 storage', () => {
     // The checkpoint stands though the old objects could not go yet
     await storage.checkpoint('news', 'a', { states: { content: bytes(2) } }, 2, undefined)
     await storage.checkpoint('news', 'a', { states: { content: bytes(3) } }, 3, undefined)
-    expect([...objects.keys()]).toEqual(['docs/news/a/checkpoint/3/content'])
+    expect(keys()).toEqual(['docs/news/a/checkpoint/3/content'])
   })
 
   it('keeps version states in the bucket', async () => {
@@ -138,13 +163,13 @@ describe('s3 storage', () => {
     }
     await storage.delete('news', 'a')
     expect(await storage.load('news', 'a')).toBeUndefined()
-    expect([...objects.keys()].filter((key) => key.startsWith('docs/news/'))).toEqual([
+    expect(keys().filter((key) => key.startsWith('docs/news/'))).toEqual([
       'docs/news/ab/checkpoint/0/content',
       'docs/news/ab/versions/v1'
     ])
     await storage.delete('news')
     expect(await storage.load('news', 'ab')).toBeUndefined()
-    expect([...objects.keys()].sort()).toEqual([
+    expect(keys().sort()).toEqual([
       'docs/sport/a/checkpoint/0/content',
       'docs/sport/a/versions/v1'
     ])
