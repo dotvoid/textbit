@@ -191,11 +191,19 @@ export interface Storage {
   /**
    * Retention: drops what is older than `before` (milliseconds) and kept
    * elsewhere: the log's writes up to `upTo`, a checkpoint holding them, and
-   * the history's payloads, whose hashes stay in the chain. A reader of the
-   * stream behind what was pruned is told so, and reads the document whole,
-   * rather than missing writes without knowing (3.x, with reading the stream).
+   * the history's payloads, whose hashes stay in the chain. A store that
+   * keeps the stream adds a `pruned` change, so a reader behind what was
+   * pruned is told, and reads the document whole rather than missing writes.
    */
   prune?(namespace: string, id: string, limits: { before: number, upTo: number }): Promise<void>
+  /**
+   * The stream across documents: what happened after `after` (a cursor from
+   * an earlier call; nothing for the beginning), in order, at most `limit`.
+   * `next` is the cursor to go on from, the same when nothing is new yet. Only
+   * what is committed for good is given: a row a slower transaction will
+   * still write is never passed.
+   */
+  changes?(after: string | undefined, limit: number): Promise<{ changes: Change[], next: string }>
   /**
    * The register: names for the keys a document's log, records, versions,
    * comments and history use, e.g. `person:alice`. The only place names are
@@ -256,6 +264,38 @@ export interface SettledDocument {
   seq: number
   /** Made anew when the document is: a seq from another incarnation is not comparable */
   incarnation: string
+}
+
+/**
+ * One row of the stream, with an id that stays the same however often it is
+ * read: `incarnation:created`, `incarnation:log:seq`, `incarnation:record:seq`,
+ * `incarnation:version:id`, `incarnation:pruned:upTo`, `incarnation:deleted`.
+ * A log entry comes without its update, which `Storage.log` has.
+ */
+export type Change = ChangeOf & { id: string }
+
+/** A change, without its id: what a store reads */
+export type ChangeOf = { namespace: string, document: string, incarnation: string } & (
+  | { kind: 'created', type: string, at: number }
+  | { kind: 'log', entry: Omit<LogEntry, 'update'> }
+  | { kind: 'record', record: DocumentRecord }
+  | { kind: 'version', version: VersionInfo }
+  /** The log up to `upTo` was pruned: a reader that had not read it reads the document whole */
+  | { kind: 'pruned', upTo: number, at: number }
+  | { kind: 'deleted', at: number, by?: string }
+)
+
+/** The id a change is known by */
+export function changeId(change: ChangeOf): string {
+  const of = change.incarnation
+  switch (change.kind) {
+    case 'created': return `${of}:created`
+    case 'log': return `${of}:log:${change.entry.seq}`
+    case 'record': return `${of}:record:${change.record.seq}`
+    case 'version': return `${of}:version:${change.version.id}`
+    case 'pruned': return `${of}:pruned:${change.upTo}`
+    case 'deleted': return `${of}:deleted`
+  }
 }
 
 /** What `Storage.create` did */

@@ -1,6 +1,7 @@
 import type { DocumentRecord, Person, VersionInfo } from '@dotvoid/y-quorum-client/protocol'
 import {
-  StaleLease, type Checkpoint, type CreatedAs, type Lease, type LogEntry, type Storage, type StoredMeta
+  StaleLease, changeId, type ChangeOf, type Checkpoint, type CreatedAs, type Lease, type LogEntry, type Storage,
+  type StoredMeta
 } from '../types'
 import type { HistoryEntry } from '../history'
 
@@ -22,6 +23,16 @@ export function memory(): Storage {
   const deleted = new Map<string, { at: number, by?: string, incarnation: string }>()
   // Leases outlive what they lease
   const leases = new Map<string, Lease>()
+  // The stream, in the order it was written; a deleted document's rows go with it
+  let stream: ChangeOf[] = []
+  let streamed = 0
+  const positions = new WeakMap<ChangeOf, number>()
+  const add = (change: ChangeOf) => {
+    positions.set(change, ++streamed)
+    stream.push(change)
+  }
+  const at = (namespace: string, id: string) =>
+    ({ namespace, document: id, incarnation: get(namespace, id).meta.incarnation })
   const keyOf = (namespace: string, id: string) => `${namespace}\u0000${id}`
   // Fenced: a node whose lease passed to another writes nothing
   const fence = (namespace: string, id: string, epoch: number | undefined) => {
@@ -61,6 +72,7 @@ export function memory(): Storage {
         meta: { ...meta, updatedAt: meta.createdAt }, checkpoint: { ...checkpoint, seq: 0 },
         entries: [], records: [], versions: [], history: [], claims: new Map(), people: {}
       })
+      add({ ...at(namespace, id), kind: 'created', type: meta.type, at: meta.createdAt })
       return 'created'
     },
     append: async (namespace, id, entries, epoch, records = []) => {
@@ -71,6 +83,12 @@ export function memory(): Storage {
         kept.meta = { ...kept.meta, updatedAt: Math.max(kept.meta.updatedAt ?? 0, entry.at) }
       }
       get(namespace, id).records.push(...records)
+      for (const entry of entries) {
+        add({ ...at(namespace, id), kind: 'log', entry: withoutUpdate(entry) })
+      }
+      for (const record of records) {
+        add({ ...at(namespace, id), kind: 'record', record })
+      }
     },
     fencing: true,
     lease: async (namespace, id, node, ttl) => {
@@ -96,7 +114,13 @@ export function memory(): Storage {
     },
     prune: async (namespace, id, { before, upTo }) => {
       const kept = get(namespace, id)
-      kept.entries = kept.entries.filter((entry) => entry.at >= before || entry.seq > upTo)
+      const gone = kept.entries.filter((entry) => entry.at < before && entry.seq <= upTo)
+      kept.entries = kept.entries.filter((entry) => !gone.includes(entry))
+      if (gone.length) {
+        stream = stream.filter((change) => !(change.kind === 'log' && change.namespace === namespace &&
+          change.document === id && gone.some((entry) => entry.seq === change.entry.seq)))
+        add({ ...at(namespace, id), kind: 'pruned', upTo: gone.at(-1)!.seq, at: Date.now() })
+      }
       for (const entry of kept.history) {
         // A signature is what proves the rest: it is never let go
         if (entry.until < before && entry.kind !== 'signature') {
@@ -121,6 +145,7 @@ export function memory(): Storage {
     appendRecord: async (namespace, id, record, epoch) => {
       fence(namespace, id, epoch)
       get(namespace, id).records.push(record)
+      add({ ...at(namespace, id), kind: 'record', record })
     },
     log: async (namespace, id, from = 0) => get(namespace, id).entries.filter((entry) => entry.seq > from),
     appendHistory: async (namespace, id, entries, epoch) => {
@@ -132,6 +157,15 @@ export function memory(): Storage {
     addVersion: async (namespace, id, version, state, epoch) => {
       fence(namespace, id, epoch)
       get(namespace, id).versions.push({ version, state })
+      add({ ...at(namespace, id), kind: 'version', version })
+    },
+    changes: async (after, limit) => {
+      const from = after ? Number(after) : 0
+      const taken = stream.filter((change) => positions.get(change)! > from).slice(0, limit)
+      return {
+        changes: taken.map((change) => ({ ...change, id: changeId(change) })),
+        next: String(taken.length ? positions.get(taken.at(-1)!) : from)
+      }
     },
     versionState: async (namespace, id, versionId) =>
       get(namespace, id).versions.find(({ version }) => version.id === versionId)?.state,
@@ -158,11 +192,22 @@ export function memory(): Storage {
         const document = documents.get(key)
         if (document && gone(key)) {
           documents.delete(key)
-          deleted.set(key, {
-            at: Date.now(), incarnation: document.meta.incarnation, ...(by !== undefined ? { by } : {})
+          const { incarnation } = document.meta
+          deleted.set(key, { at: Date.now(), incarnation, ...(by !== undefined ? { by } : {}) })
+          const [where, which] = [key.slice(0, key.indexOf('\u0000')), key.slice(key.indexOf('\u0000') + 1)]
+          stream = stream.filter((change) => change.namespace !== where || change.document !== which)
+          add({
+            namespace: where, document: which, incarnation, kind: 'deleted', at: Date.now(),
+            ...(by !== undefined ? { by } : {})
           })
         }
       }
     }
   }
+}
+
+// A log entry as the stream gives it: its update is in the log
+function withoutUpdate(entry: LogEntry): Omit<LogEntry, 'update'> {
+  const { seq, at, layer, actor, paths } = entry
+  return { seq, at, layer, actor, ...(paths ? { paths } : {}) }
 }

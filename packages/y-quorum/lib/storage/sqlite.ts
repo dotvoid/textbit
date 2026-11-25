@@ -1,6 +1,9 @@
 import { DatabaseSync } from 'node:sqlite'
 import type { DocumentRecord, Layer, Person, VersionInfo } from '@dotvoid/y-quorum-client/protocol'
-import { StaleLease, type Checkpoint, type CreatedAs, type Lease, type LogEntry, type Storage } from '../types'
+import {
+  StaleLease, changeId, type Change, type ChangeOf, type Checkpoint, type CreatedAs, type Lease, type LogEntry,
+  type Storage
+} from '../types'
 import type { Path } from '@dotvoid/y-quorum-client/model'
 import type { ActorKeys, HistoryEntry } from '../history'
 
@@ -8,6 +11,11 @@ import type { ActorKeys, HistoryEntry } from '../history'
  * Storage in one SQLite file, through Node's built-in `node:sqlite`: the
  * default for a server in one process, no other software needed.
  */
+// Where a row of the stream is
+function where(row: Record<string, string | number | null>) {
+  return { namespace: String(row.namespace), document: String(row.id), incarnation: String(row.incarnation) }
+}
+
 type LogRow = { seq: number, at: number, layer: string, actor: string, update_: Uint8Array, paths: string | null }
 
 function logEntry(entry: LogRow): LogEntry {
@@ -76,6 +84,17 @@ export function sqlite(file: string): Storage {
     -- positions are taken in the order transactions commit
     CREATE TABLE IF NOT EXISTS positions (n INTEGER NOT NULL);
     INSERT INTO positions SELECT 0 WHERE NOT EXISTS (SELECT 1 FROM positions);
+    -- That the log was pruned up to a position, so a reader behind it knows
+    CREATE TABLE IF NOT EXISTS pruned (
+      namespace TEXT NOT NULL, id TEXT NOT NULL, up_to INTEGER NOT NULL, at INTEGER NOT NULL,
+      incarnation TEXT NOT NULL, position INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS documents_position ON documents (position);
+    CREATE INDEX IF NOT EXISTS log_position ON log (position);
+    CREATE INDEX IF NOT EXISTS records_position ON records (position);
+    CREATE INDEX IF NOT EXISTS versions_position ON versions (position);
+    CREATE INDEX IF NOT EXISTS pruned_position ON pruned (position);
+    CREATE INDEX IF NOT EXISTS deleted_position ON deleted (position);
     CREATE TABLE IF NOT EXISTS claims (
       namespace TEXT NOT NULL, id TEXT NOT NULL, client INTEGER NOT NULL, principal TEXT NOT NULL,
       PRIMARY KEY (namespace, id, client)
@@ -300,12 +319,83 @@ export function sqlite(file: string): Storage {
     },
     prune: async (namespace, id, { before, upTo }) => {
       transaction(() => {
-        db.prepare('DELETE FROM log WHERE namespace = ? AND id = ? AND at < ? AND seq <= ?').run(namespace, id, before, upTo)
+        const which = 'namespace = ? AND id = ? AND at < ? AND seq <= ?'
+        const { last } = db.prepare(`SELECT max(seq) AS last FROM log WHERE ${which}`)
+          .get(namespace, id, before, upTo) as { last: number | null }
+        db.prepare(`DELETE FROM log WHERE ${which}`).run(namespace, id, before, upTo)
+        // In the stream: a reader that had not read what went reads the document whole
+        if (last !== null) {
+          db.prepare(`INSERT INTO pruned SELECT namespace, id, ?, ?, incarnation, ?
+            FROM documents WHERE namespace = ? AND id = ?`).run(last, Date.now(), position(), namespace, id)
+        }
         // A signature is what proves the rest: it is never let go
         db.prepare(`UPDATE history SET payload = NULL WHERE namespace = ? AND id = ?
           AND json_extract(entry, '$.until') < ? AND json_extract(entry, '$.kind') <> 'signature'`)
           .run(namespace, id, before)
       })
+    },
+    changes: async (after, limit) => {
+      const from = after ? Number(after) : 0
+      // One read, so a write committing meanwhile is in all of it or none
+      db.exec('BEGIN')
+      try {
+        const read = (sql: string) => db.prepare(`${sql} WHERE x.position > ? ORDER BY x.position LIMIT ?`)
+          .all(from, limit) as Array<Record<string, string | number | null>>
+        const joined = 'JOIN documents d ON d.namespace = x.namespace AND d.id = x.id'
+        const rows: Array<{ position: number, change: ChangeOf }> = [
+          ...read('SELECT x.* FROM documents x').map((row) => ({
+            position: Number(row.position),
+            change: { ...where(row), kind: 'created' as const, type: String(row.type), at: Number(row.created_at) }
+          })),
+          ...read(`SELECT x.seq, x.at, x.layer, x.actor, x.paths, x.position, x.namespace, x.id, d.incarnation
+            FROM log x ${joined}`).map((row) => ({
+            position: Number(row.position),
+            change: {
+              ...where(row), kind: 'log' as const,
+              entry: {
+                seq: Number(row.seq), at: Number(row.at), layer: String(row.layer) as Layer,
+                actor: JSON.parse(String(row.actor)) as ActorKeys,
+                ...(row.paths !== null ? { paths: JSON.parse(String(row.paths)) as Path[] } : {})
+              }
+            }
+          })),
+          ...read(`SELECT x.*, d.incarnation FROM records x ${joined}`).map((row) => ({
+            position: Number(row.position),
+            change: {
+              ...where(row), kind: 'record' as const,
+              record: {
+                seq: Number(row.seq), logSeq: Number(row.log_seq), kind: String(row.kind), at: Number(row.at),
+                actor: JSON.parse(String(row.actor)) as string,
+                ...(row.on_behalf_of !== null ? { onBehalfOf: JSON.parse(String(row.on_behalf_of)) as string } : {}),
+                data: JSON.parse(String(row.data)) as unknown,
+                ...(row.record_id !== null ? { id: String(row.record_id) } : {})
+              }
+            }
+          })),
+          ...read(`SELECT x.info, x.position, x.namespace, x.id, d.incarnation FROM versions x ${joined}`)
+            .map((row) => ({
+              position: Number(row.position),
+              change: { ...where(row), kind: 'version' as const, version: JSON.parse(String(row.info)) as VersionInfo }
+            })),
+          ...read('SELECT x.* FROM pruned x').map((row) => ({
+            position: Number(row.position),
+            change: { ...where(row), kind: 'pruned' as const, upTo: Number(row.up_to), at: Number(row.at) }
+          })),
+          ...read('SELECT x.* FROM deleted x').map((row) => ({
+            position: Number(row.position),
+            change: {
+              ...where(row), kind: 'deleted' as const, at: Number(row.at),
+              ...(row.by_ !== null ? { by: String(row.by_) } : {})
+            }
+          }))
+        ]
+        rows.sort((a, b) => a.position - b.position)
+        const taken = rows.slice(0, limit)
+        const changes: Change[] = taken.map(({ change }) => ({ ...change, id: changeId(change) }))
+        return { changes, next: String(taken.at(-1)?.position ?? from) }
+      } finally {
+        db.exec('COMMIT')
+      }
     },
     addPeople: async (namespace, id, people) => {
       whileThere(namespace, id, undefined, () => {
@@ -342,7 +432,8 @@ export function sqlite(file: string): Storage {
       // All at once: nobody takes the lease and writes between the two
       const fence = "UPDATE leases SET holder = '', address = '', epoch = epoch + 1, until = 0"
       const tables = [
-        'documents', 'layer_checkpoints', 'log', 'records', 'versions', 'history', 'claims', 'people'
+        'documents', 'layer_checkpoints', 'log', 'records', 'versions', 'history', 'claims', 'people',
+        'pruned'
       ]
       // Kept that each was deleted, so its id is not used again, each at a
       // position of its own in the stream
