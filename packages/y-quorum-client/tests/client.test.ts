@@ -3,6 +3,7 @@ import * as Y from '@y/y'
 import { createClient, type Client, type DocumentHandle, type Rejection } from '../lib/client'
 import { ToServer } from '../lib/protocol'
 import { setPresenceField } from '@dotvoid/textbit/headless'
+import { Awareness, encodeAwarenessUpdate } from '@y/protocols/awareness'
 import { startServer, waitFor, type FakeServer } from './fakeServer'
 
 let server: FakeServer
@@ -325,6 +326,45 @@ describe('the client', () => {
     expect(handle.doc.clientID).toBe(second.header.clientId)
     expect(handle.awareness.clientID).toBe(handle.doc.clientID)
     expect(handle.content.getAttr('title')).toBe('From the server')
+  })
+
+  it('shows others again at once after a reconnect, whatever clock their state has', async () => {
+    const client = connect()
+    const handle = await client.open('plans', 'one')
+    const other = new Awareness(new Y.Doc())
+    other.setLocalState({ name: 'Bo' })
+    const update = encodeAwarenessUpdate(other, [other.clientID])
+    other.destroy()
+    server.sendAwareness(update)
+    await waitFor(() => handle.awareness.getStates().has(other.clientID))
+    server.drop()
+    await waitFor(() => client.status === 'disconnected')
+    expect(handle.awareness.getStates().has(other.clientID)).toBe(false)
+    await waitFor(() => server.framesOf(ToServer.OPEN).length === 2)
+    // The server has the same state, at the same clock, as before
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    server.sendAwareness(update)
+    await waitFor(() => handle.awareness.getStates().has(other.clientID))
+  })
+
+  it('gives a connection waiting for a document longer before taking it for dead', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] })
+    try {
+      server.ignoreOpen = true
+      server.silent = true
+      const client = connect()
+      void client.open('plans', 'one').catch(() => undefined)
+      await waitFor(() => server.framesOf(ToServer.OPEN).length === 1)
+      // Quiet for twice the usual limit, but an OPENED is due: still waiting
+      await vi.advanceTimersByTimeAsync(2 * 60_000)
+      expect(client.status).toBe('connected')
+      expect(server.framesOf(ToServer.HELLO)).toHaveLength(1)
+      // Not for ever
+      await vi.advanceTimersByTimeAsync(4 * 60_000)
+      await waitFor(() => server.framesOf(ToServer.HELLO).length === 2)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('reopens its documents after reconnecting and sends what was written offline', async () => {
