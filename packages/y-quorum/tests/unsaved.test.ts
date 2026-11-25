@@ -143,6 +143,43 @@ describe('nothing is lost', () => {
     await expect.poll(() => client.unsaved()).toEqual([])
   })
 
+  it('hands back what was never stored when the document turns out gone', async () => {
+    await start()
+    const { client, handle } = await open('alice')
+    server.disconnect('person:alice')
+    await expect.poll(() => client.status).not.toBe('connected')
+    type(handle, 'Offline. ')
+    await server.delete('news', 'm-1')
+    const told: string[] = []
+    handle.on('rejected', ({ updates }) => told.push(`rejected ${updates.length}`))
+    handle.on('closed', ({ code }) => told.push(`closed ${code}`))
+    await expect.poll(() => told, { timeout: 3000 }).toEqual(['rejected 1', 'closed not-found'])
+  })
+
+  it('opens once the server can again, after it said it could not', async () => {
+    let failing = true
+    storage = memory()
+    server = createServer({
+      types: [memo],
+      storage,
+      authenticate: (token) => ({ principal: people[token], namespaces: ['news'] }),
+      authorize: () => {
+        if (failing) {
+          throw new Error('The directory is away')
+        }
+        return ['editor']
+      }
+    })
+    url = `ws://localhost:${((await server.listen(0)).address() as AddressInfo).port}`
+    await server.create('news', 'm-1', 'example/memo', { title: [paragraph('t', 'Harbour')] })
+    const client = createClient({ url, token: 'alice' })
+    clients.push(client)
+    const opening = client.open('news', 'm-1')
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    failing = false
+    await expect(opening).resolves.toBeDefined()
+  })
+
   it('closing with flush stores what waits first', async () => {
     await start()
     const { client, handle } = await open('alice')

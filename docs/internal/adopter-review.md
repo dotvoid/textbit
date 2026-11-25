@@ -231,3 +231,7 @@ Each fix is listed here as it is merged, with its commit.
 - Presence: an opening's awareness is taken for its own client id only, at most 64 KiB; a
   clock no later than the server's is moved on, and the client forgets others' clocks on a
   disconnect, so cursors show again at once after a reconnect.
+- Opening: an OPEN's header is checked; openings and loads under way count against the limits
+  and `maxDocuments`; a failure while opening is answered `unavailable` and the document let
+  go; the client asks again for `unavailable`, waiting longer each time; a document closed for
+  good hands back what was never stored as `rejected` before `closed`.

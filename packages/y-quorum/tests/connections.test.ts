@@ -171,6 +171,58 @@ describe('a frame over the limit', () => {
   })
 })
 
+describe('opening', () => {
+  it('refuses a header it does not understand', async () => {
+    await start()
+    const alice = await enter('alice')
+    alice.send(ToServer.OPEN, { ref: 1, namespace: 'news', id: 'm-1', mode: 'x' } as never)
+    expect((await alice.next(ToClient.CLOSED)).header).toMatchObject({ ref: 1, code: 'invalid' })
+  })
+
+  it('counts openings under way: a burst gets no further than the limit', async () => {
+    await start({ limits: { open: 1 } })
+    const alice = await enter('alice')
+    for (const ref of [1, 2, 3]) {
+      alice.send(ToServer.OPEN, { ref, namespace: 'news', id: ref === 1 ? 'm-1' : 'm-2', mode: 'open' })
+    }
+    const answers = await Promise.all([1, 2, 3].map((ref) => Promise.race([
+      alice.next(ToClient.OPENED, (header) => header.ref === ref),
+      alice.next(ToClient.CLOSED, (header) => header.ref === ref)
+    ])))
+    expect(answers.filter((answer) => answer.type === ToClient.OPENED)).toHaveLength(1)
+  })
+
+  it('counts documents being loaded against maxDocuments', async () => {
+    await start({ maxDocuments: 1, idle: 60_000 })
+    const alice = await enter('alice')
+    alice.send(ToServer.OPEN, { ref: 1, namespace: 'news', id: 'm-1', mode: 'open' })
+    alice.send(ToServer.OPEN, { ref: 2, namespace: 'news', id: 'm-2', mode: 'open' })
+    const answers = await Promise.all([1, 2].map((ref) => Promise.race([
+      alice.next(ToClient.OPENED, (header) => header.ref === ref),
+      alice.next(ToClient.CLOSED, (header) => header.ref === ref)
+    ])))
+    expect(answers.map((answer) => answer.type).sort()).toEqual([ToClient.OPENED, ToClient.CLOSED].sort())
+  })
+
+  it('answers an open that fails on the server, rather than leave the client waiting', async () => {
+    let failing = true
+    await start({
+      authorize: () => {
+        if (failing) {
+          throw new Error('The directory is away')
+        }
+        return ['editor']
+      }
+    })
+    const alice = await enter('alice')
+    const { frame } = await alice.open(1, 'news', 'm-1')
+    expect(frame.type).toBe(ToClient.CLOSED)
+    expect(frame.header).toMatchObject({ code: 'unavailable' })
+    failing = false
+    expect((await alice.open(2, 'news', 'm-1')).frame.type).toBe(ToClient.OPENED)
+  })
+})
+
 describe('client ids', () => {
   it('are held by kind and id: a service never writes under a person’s with the same id', async () => {
     await start()

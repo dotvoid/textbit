@@ -124,7 +124,9 @@ change waits, and while a refused layer is rebuilt, and true again once caught u
 event says when.
 
 `open` rejects with `not-found` for a document that does not exist or that the person may not
-see, and `not-allowed` where they may see it but not read it.
+see, and `not-allowed` where they may see it but not read it. When the server cannot open it
+now, full or its storage away, the client asks again, waiting longer each time. A document the
+server closes for good hands back what was never stored, as `rejected`, before `closed`.
 
 `on` returns a function that stops listening, as `off` does: `const stop = handle.on('saved',
 show)`, then `stop()`, in a React effect's cleanup say. The client and watch handles do the same.
