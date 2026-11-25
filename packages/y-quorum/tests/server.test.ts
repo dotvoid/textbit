@@ -341,6 +341,60 @@ describe('presence, records, watching and saving', () => {
     expect(seen.getStates().get(a.doc.clientID)).toMatchObject({ cursor: 1, principal: { id: 'alice', name: 'Alice' } })
   })
 
+  it('takes from an opening only its own presence: nobody sets or clears anyone else’s', async () => {
+    await start()
+    const alice = await enter('alice')
+    const bob = await enter('bob')
+    const carol = await enter('carol')
+    const a = await alice.open(1, 'news', 'plan-1')
+    const b = await bob.open(1, 'news', 'plan-1')
+    await carol.open(1, 'news', 'plan-1')
+    const seen = new awarenessProtocol.Awareness(new Y.Doc())
+    const follow = async () => awarenessProtocol.applyAwarenessUpdate(seen, (await carol.next(ToClient.AWARENESS)).payload, 'server')
+    const mine = new awarenessProtocol.Awareness(a.doc)
+    mine.setLocalState({ cursor: 1 })
+    alice.send(ToServer.AWARENESS, { ref: 1 }, awarenessProtocol.encodeAwarenessUpdate(mine, [a.doc.clientID]))
+    await follow()
+    // Bob clears Alice's presence with a later clock, then shows his own
+    const forged = new awarenessProtocol.Awareness(new Y.Doc())
+    forged.clientID = a.doc.clientID
+    forged.setLocalState({ cursor: 99 })
+    forged.setLocalState(null)
+    bob.send(ToServer.AWARENESS, { ref: 1 }, awarenessProtocol.encodeAwarenessUpdate(forged, [a.doc.clientID]))
+    const own = new awarenessProtocol.Awareness(b.doc)
+    own.setLocalState({ cursor: 2 })
+    bob.send(ToServer.AWARENESS, { ref: 1 }, awarenessProtocol.encodeAwarenessUpdate(own, [b.doc.clientID]))
+    await follow()
+    expect(seen.getStates().get(a.doc.clientID)).toMatchObject({ cursor: 1 })
+    expect(seen.getStates().get(b.doc.clientID)).toMatchObject({ cursor: 2 })
+  })
+
+  it('shows someone again as soon as they come back, though their presence clock did not move', async () => {
+    await start()
+    const alice = await enter('alice')
+    const bob = await enter('bob')
+    const a = await alice.open(1, 'news', 'plan-1')
+    const b = await bob.open(1, 'news', 'plan-1')
+    const awareness = new awarenessProtocol.Awareness(a.doc)
+    awareness.setLocalState({ cursor: 1 })
+    const update = awarenessProtocol.encodeAwarenessUpdate(awareness, [a.doc.clientID])
+    alice.send(ToServer.AWARENESS, { ref: 1 }, update)
+    const seen = new awarenessProtocol.Awareness(b.doc)
+    awarenessProtocol.applyAwarenessUpdate(seen, (await bob.next(ToClient.AWARENESS)).payload, 'server')
+    // Alice's connection drops; the server tells Bob she is gone
+    alice.close()
+    awarenessProtocol.applyAwarenessUpdate(seen, (await bob.next(ToClient.AWARENESS)).payload, 'server')
+    expect(seen.getStates().has(a.doc.clientID)).toBe(false)
+    // She comes back with the same client id and the same state, clock and all
+    const again = await enter('alice')
+    const fresh = new Y.Doc()
+    fresh.clientID = a.doc.clientID
+    await again.open(1, 'news', 'plan-1', fresh)
+    again.send(ToServer.AWARENESS, { ref: 1 }, update)
+    awarenessProtocol.applyAwarenessUpdate(seen, (await bob.next(ToClient.AWARENESS)).payload, 'server')
+    expect(seen.getStates().get(a.doc.clientID)).toMatchObject({ cursor: 1 })
+  })
+
   it('appends records for those allowed, to everyone who has the document open', async () => {
     await start()
     const alice = await enter('alice')

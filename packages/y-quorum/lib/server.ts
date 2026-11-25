@@ -856,6 +856,7 @@ export function createServer(options: ServerOptions): QuorumServer {
       roles,
       capabilities,
       awarenessClients: new Set(),
+      ...(header.clientId !== undefined ? { clientId: header.clientId } : {}),
       presence: { mode: 'reading', visible: true },
       held: []
     }

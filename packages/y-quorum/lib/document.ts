@@ -13,6 +13,8 @@
 import * as Y from '@y/y'
 import { randomUUID } from 'node:crypto'
 import * as awarenessProtocol from '@y/protocols/awareness'
+import * as decoding from 'lib0/decoding'
+import * as encoding from 'lib0/encoding'
 import {
   ToClient,
   ToServer,
@@ -57,6 +59,36 @@ const REPAIRED = { yQuorum: 'repair' }
 // The content as a policy reads it: JSON at a path, nothing to change it by
 function viewOf(root: Y.Node, schema: ObjectField): ContentView {
   return { get: (path) => projection(root, schema, [path])[pathKey(path)] }
+}
+
+/** The most one client's presence may take, as JSON */
+const AWARENESS_STATE_BYTES = 64 * 1024
+
+/**
+ * One client's entry of an awareness update, its clock past `seen`; nothing
+ * when the update has none, or its state is too large
+ */
+function ownAwareness(update: Uint8Array, client: number, seen: number | undefined): Uint8Array | undefined {
+  const decoder = decoding.createDecoder(update)
+  const count = decoding.readVarUint(decoder)
+  for (let i = 0; i < count; i++) {
+    const id = decoding.readVarUint(decoder)
+    const clock = decoding.readVarUint(decoder)
+    const state = decoding.readVarString(decoder)
+    if (id !== client) {
+      continue
+    }
+    if (state.length > AWARENESS_STATE_BYTES) {
+      return undefined
+    }
+    const encoder = encoding.createEncoder()
+    encoding.writeVarUint(encoder, 1)
+    encoding.writeVarUint(encoder, id)
+    encoding.writeVarUint(encoder, seen !== undefined && clock <= seen ? seen + 1 : clock)
+    encoding.writeVarString(encoder, state)
+    return encoding.toUint8Array(encoder)
+  }
+  return undefined
 }
 
 /** Writes of one opening stored and undone at most, so a reader cannot fill the log */
@@ -130,6 +162,8 @@ export interface Opening {
   capabilities: Capabilities
   /** The awareness clients this opening speaks for */
   awarenessClients: Set<number>
+  /** The Y.js client id it named when it opened: the only one whose awareness it may send */
+  clientId?: number
   /** The projection last sent, as JSON, for watching */
   sent?: string
   /** For opening, not watching: watched documents are not in presence */
@@ -1438,9 +1472,19 @@ export class DocumentOwner {
   // ---- Presence, records, saves, messages -----------------------------------
 
   awarenessFrom(opening: Opening, update: Uint8Array): void {
+    // Only the opening's own client id: nobody sets or clears anyone else's
+    // presence. A clock no later than one the server has seen for it, as
+    // after a reconnect, is moved on, so the state is not taken for old.
+    if (opening.clientId === undefined) {
+      return
+    }
+    const own = ownAwareness(update, opening.clientId, this.awareness.meta.get(opening.clientId)?.clock)
+    if (!own) {
+      return
+    }
     // Everyone appears as who the server knows them to be
     const principal = presenceOf(opening.peer.principal, this.options)
-    const stamped = awarenessProtocol.modifyAwarenessUpdate(update, (state: Record<string, unknown> | null) =>
+    const stamped = awarenessProtocol.modifyAwarenessUpdate(own, (state: Record<string, unknown> | null) =>
       state === null ? state : { ...state, principal })
     awarenessProtocol.applyAwarenessUpdate(this.awareness, stamped, opening)
   }
