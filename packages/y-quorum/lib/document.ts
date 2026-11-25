@@ -59,6 +59,9 @@ function viewOf(root: Y.Node, schema: ObjectField): ContentView {
   return { get: (path) => projection(root, schema, [path])[pathKey(path)] }
 }
 
+/** Writes of one opening stored and undone at most, so a reader cannot fill the log */
+const REVERTS_PER_OPENING = 50
+
 /** How often one text field may be repaired within a window before it is left alone */
 const REPAIRS_PER_WINDOW = 20
 const REPAIR_WINDOW = 60_000
@@ -139,6 +142,10 @@ export interface Opening {
    * same items into the content: that is the person's own writing, not an accept.
    */
   echo?: { inserts: Y.IdSet, deletes: Y.IdSet }
+  /** Writes of this opening stored and then undone, against filling the log */
+  reverts?: number
+  /** Whether its client id is held for its principal: a writer, now or before */
+  writer?: boolean
 }
 
 /** How much one opening may have waiting for what it depends on */
@@ -156,6 +163,11 @@ type Judgement = { code: ReasonCode, reason: string } | 'pending' | {
   claims?: number[]
   /** Exactly what the writer's last write in the fork wrote, passed on to the content */
   echoed?: boolean
+  /**
+   * Stored, as a person's work always is, then undone where the policy does
+   * not allow it: the paths the server's repair takes back, and why
+   */
+  revert?: { paths: Path[], reason: string }
 }
 
 const CONTENT = 'content'
@@ -413,9 +425,13 @@ export class DocumentOwner {
         // reading fills no claims
         const caps = opening.capabilities
         const writes = caps.write || (caps.comments ?? 'none') !== 'none' || (caps.suggestions ?? 'none') !== 'none'
-        const own = writes
-          ? await this.storage.claimClient(this.namespace, this.id, header.clientId, actorKey(opening.peer.principal))
-          : await this.holderOf(header.clientId, actorKey(opening.peer.principal)) !== 'other'
+        const holder = writes
+          ? (await this.storage.claimClient(this.namespace, this.id, header.clientId, actorKey(opening.peer.principal)) ? 'mine' : 'other')
+          : await this.holderOf(header.clientId, actorKey(opening.peer.principal))
+        const own = holder !== 'other'
+        // Its id held for it, now or from before: someone who has written here,
+        // whose work a refusal undoes rather than throws away
+        opening.writer = holder === 'mine'
         if (!own) {
           this.sendTo(opening, ToClient.CLOSED, { ref: opening.ref, code: 'client-id-taken', reason: 'That client id writes for someone else; pick another' })
           return
@@ -513,6 +529,8 @@ export class DocumentOwner {
       return 'unchanged'
     }
     let log: number
+    // What the document was before, to undo what the policy does not allow from
+    const before = judgement.revert ? this.copy() : undefined
     try {
       // Taken: now its new client ids are its writer's
       for (const client of judgement.claims ?? []) {
@@ -541,8 +559,91 @@ export class DocumentOwner {
     } else if (judgement.layer === 'content') {
       opening.echo = undefined
     }
+    if (judgement.revert && before) {
+      await this.revertWrite(before, update, judgement.revert.paths)
+      const { reason } = judgement.revert
+      const paths = judgement.revert.paths
+      this.sendTo(opening, ToClient.ACK, {
+        ref: opening.ref, seq: header.seq, log, reverted: { code: 'not-allowed', reason, paths }
+      })
+      return 'committed'
+    }
     this.sendTo(opening, ToClient.ACK, { ref: opening.ref, seq: header.seq, log })
     return 'committed'
+  }
+
+  /**
+   * Undoes, as the server's repair, what a stored write changed under the
+   * given paths: a plain value back to what it was, inside a text field,
+   * object or list what the write did there, a list item the write added
+   * removed. What the write did elsewhere stands.
+   */
+  private async revertWrite(before: Y.Doc, update: Uint8Array, paths: Path[]) {
+    const actor: Actor = { principal: REPAIRER }
+    if (!(await this.writeAs(actor, before))) {
+      return
+    }
+    const schema = this.type.content
+    const root = before.get(CONTENT)
+    const scope: Y.Node[] = []
+    const plain: Array<{ parent: Y.Node, key: string, value: unknown }> = []
+    for (const path of paths) {
+      const resolved = resolvePath(root, schema, path)
+      const field = resolved?.field.kind
+      if (resolved && field !== 'text' && field !== 'object' && field !== 'list') {
+        const parent = resolvePath(root, schema, path.slice(0, -1))?.value
+        if (parent instanceof Y.Node) {
+          plain.push({ parent, key: path[path.length - 1], value: resolved.value })
+        }
+        continue
+      }
+      // The node the path is in that was there before the write: what the
+      // write made inside it is undone with it
+      let at = path
+      let found = resolved
+      while (!(found?.value instanceof Y.Node) && at.length) {
+        at = at.slice(0, -1)
+        found = resolvePath(root, schema, at)
+      }
+      if (found?.value instanceof Y.Node) {
+        scope.push(found.value)
+      }
+    }
+    const written = { yQuorum: 'reverted-write' }
+    const undo = scope.length ? new Y.UndoManager(scope, { trackedOrigins: new Set([written]), captureTimeout: 0 }) : undefined
+    Y.applyUpdate(before, update, written)
+    const vector = Y.encodeStateVector(before)
+    const inserts: Y.IdSet[] = []
+    const deletes: Y.IdSet[] = []
+    const collect = (tr: Y.Transaction) => {
+      inserts.push(tr.insertSet)
+      deletes.push(tr.deleteSet)
+    }
+    before.on('afterTransaction', collect)
+    try {
+      before.transact(() => {
+        undo?.undo()
+        for (const { parent, key, value } of plain) {
+          if (value === undefined) {
+            parent.deleteAttr(key)
+          } else if (parent.getAttr(key) !== value) {
+            parent.setAttr(key, value)
+          }
+        }
+      }, REPAIRED)
+    } finally {
+      before.off('afterTransaction', collect)
+      undo?.destroy()
+    }
+    const own = Y.createContentIds(Y.mergeIdSets(inserts), Y.mergeIdSets(deletes))
+    if (own.inserts.isEmpty() && own.deletes.isEmpty()) {
+      return
+    }
+    const repair = Y.intersectUpdateWithContentIds(Y.encodeStateAsUpdate(before, vector), own)
+    Y.applyUpdate(this.shadows.get('content')!, repair)
+    await this.commit(actor, 'content', repair, undefined, 'repair', {
+      reverted: paths.map((path) => path.join('.')).join(',')
+    })
   }
 
   // An update that arrived before what it depends on waits for it; the only
@@ -817,7 +918,23 @@ export class DocumentOwner {
       }).write
       : roles.some((role) => role === 'editor' || role === 'owner')
     if (!allowed) {
-      return refuse(paths.length ? `Not allowed to change ${paths.map((p) => p.join('.')).join(', ')}` : 'Not allowed to write here')
+      const reason = paths.length ? `Not allowed to change ${paths.map((p) => p.join('.')).join(', ')}` : 'Not allowed to write here'
+      // A person's work is never thrown away: stored, and then undone where
+      // the policy says no, by the server, so it stays in the log and the
+      // history and the client goes on without starting again. Agents and
+      // code are told, and try again.
+      const person = actor.principal.kind === 'person' && from?.writer === true && kind === undefined
+      if (person && from && paths.length && (from.reverts ?? 0) < REVERTS_PER_OPENING) {
+        from.reverts = (from.reverts ?? 0) + 1
+        const forbidden = this.type.policy
+          ? paths.filter((path) => !this.type.policy!({
+            actor, roles, layer: CONTENT, content: viewOf(this.root, this.type.content),
+            next: viewOf(root, this.type.content), paths: [path]
+          }).write)
+          : paths
+        return { layer, claims, revert: { paths: forbidden.length ? forbidden : paths, reason } }
+      }
+      return refuse(reason)
     }
     // A person's write is repaired afterwards, not refused for its values;
     // an agent's or code's is checked first

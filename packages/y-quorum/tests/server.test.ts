@@ -172,9 +172,58 @@ describe('writes', () => {
     const c = await carol.open(1, 'news', 'plan-1')
     carol.change(1, c.doc, 1, () => (resolvePath(c.doc.get('content'), plan.content, ['meta'])!.value as Y.Node).setAttr('slug', 'winter'))
     expect((await carol.next(ToClient.ACK)).header.seq).toBe(1)
+    // The title is not hers to change: her typing is stored, and undone by the server
     carol.change(1, c.doc, 2, () => typeInto(titleOf(c.doc), 'No '))
-    const rejected = await carol.next(ToClient.REJECTED)
-    expect(rejected.header.reason).toContain('title')
+    const ack = await carol.next(ToClient.ACK, (header) => header.seq === 2)
+    expect(ack.header.reverted).toMatchObject({ code: 'not-allowed', paths: [['title']] })
+    expect(((await server.read('news', 'plan-1'))?.json.meta as { slug: string }).slug).toBe('winter')
+    expect(JSON.stringify((await server.read('news', 'plan-1'))?.json.title)).not.toContain('No ')
+    const log = await storage.log('news', 'plan-1')
+    expect(log.map((entry) => entry.actor.by)).toEqual(['person:carol', 'person:carol', 'service:y-quorum'])
+  })
+
+  it('tells the client what was undone, with the change kept, and nothing to rebuild', async () => {
+    await start()
+    const client = createClient({ url: `ws://localhost:${port}`, token: 'carol' })
+    try {
+      const handle = await client.open('news', 'plan-1')
+      const told: Array<{ paths: string[][], updates: Uint8Array[] }> = []
+      let rejected = false
+      handle.on('reverted', ({ paths, updates }) => told.push({ paths, updates }))
+      handle.on('rejected', () => {
+        rejected = true
+      })
+      const doc = handle.doc
+      typeInto(titleOf(doc), 'No ')
+      await handle.flush()
+      expect(told).toHaveLength(1)
+      expect(told[0].paths).toEqual([['title']])
+      expect(told[0].updates).toHaveLength(1)
+      expect(rejected).toBe(false)
+      expect(handle.doc).toBe(doc)
+      await expect.poll(() => textOf(titleOf(doc))).toBe('Harbour feature')
+    } finally {
+      await client.close()
+    }
+  })
+
+  it('keeps a writer’s typing into a document made read-only meanwhile, and undoes it', async () => {
+    await start()
+    const alice = await enter('alice')
+    const a = await alice.open(1, 'news', 'plan-1')
+    alice.change(1, a.doc, 1, () => a.doc.get('content').setAttr('status', 'published'))
+    await alice.next(ToClient.ACK)
+    // Typed before she heard it was published
+    alice.change(1, a.doc, 2, () => typeInto(titleOf(a.doc), 'Late '))
+    const ack = await alice.next(ToClient.ACK, (header) => header.seq === 2)
+    expect(ack.header.reverted?.paths).toEqual([['title']])
+    // Undone in the document, kept in the log, and her copy follows: nothing to rebuild
+    await expect.poll(async () => JSON.stringify((await server.read('news', 'plan-1'))?.json.title)).not.toContain('Late ')
+    expect((await storage.log('news', 'plan-1')).map((entry) => entry.actor.by))
+      .toEqual(['person:alice', 'person:alice', 'service:y-quorum'])
+    const repair = await alice.next(ToClient.UPDATE)
+    Y.applyUpdate(a.doc, repair.payload)
+    expect(textOf(titleOf(a.doc))).not.toContain('Late ')
   })
 
   it('asks the policy again when content changes: publishing makes it read-only for everyone', async () => {

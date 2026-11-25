@@ -524,9 +524,22 @@ await handle.flush()
 
 ## Rejections and rebuilds
 
-The server refuses a change the person may not make: a reader typing, a write to a document
-that became read-only while they were offline, a comment in someone else's name. The client
-then gets the refused changes back, and starts that layer again from the server's state.
+A change the policy does not allow, from someone who writes in the document, is stored and then
+undone by the server: a field that is not theirs, or a document that became read-only while
+they were offline. Nothing is rebuilt; the undoing arrives as any change does, and `reverted`
+says what was undone, with the change as it was made, which the history keeps too:
+
+```ts
+handle.on('reverted', ({ reason, paths, updates }) => {
+  tell(`${paths.map((path) => path.join('.')).join(', ')}: ${reason}`)
+  keepForLater(updates)
+})
+```
+
+The server refuses a change outright when it comes from a reader, breaks the layer's own rules,
+such as a comment in someone else's name, or comes from an agent, which is told why and tries
+again. The client then gets the refused changes back, and starts that layer again from the
+server's state.
 
 ```ts
 handle.on('rejected', ({ code, reason, layer, updates, previous, record }) => {

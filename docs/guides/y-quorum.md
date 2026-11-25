@@ -296,8 +296,16 @@ returns them, but `all` goes with `write`: on a document that became read-only, 
 longer comment or decide suggestions, while commenters and suggesters keep `own`. A policy that
 wants editors commenting on published documents returns `comments: 'all'` for them.
 
-A write that touches a field the policy refuses is refused whole. That is why the client sends
-each editor's changes in frames of their own.
+**A person's work is never thrown away.** When the policy does not allow a person's write, say
+a field that is not theirs, or a document made read-only while they were offline, the write is
+stored all the same, as theirs, and the server then undoes it where it is not allowed, as a
+repair of its own: a plain value goes back to what it was, a change inside a text field, object
+or list is undone, an added list item is removed. What the write did elsewhere stands. Both are
+in the log and the history, so the work can be found and offered again, and nobody has to start
+over: the client is told what was undone and gets the undoing as any change. This is for people
+who have written in the document, whose client id is held for them; a reader's write, an
+agent's and code's are refused instead, and an opening has at most 50 writes undone before its
+next ones are refused.
 
 ### Agents' rights
 
@@ -339,8 +347,11 @@ Each document is held by one owner, which handles its writes one at a time, in o
 - **Updates that arrive early are held.** An update that depends on one not here yet waits
   until it can be applied, up to 64 updates or 4 MiB per opening, after which they are refused
   with `conflict`. Only from who may write that layer: anyone else's is refused at once.
-- **Refused writes are handed back.** The client is told why, with a reason code, and gets the
-  refused update back. It starts that layer again from the server's state under a new client
+- **A person's write the policy does not allow is stored and undone,** as above; the client
+  carries on.
+- **Refused writes are handed back.** A reader's, an agent's, code's, or one the layer's own
+  rules refuse, such as a comment in someone else's name. The client is told why, with a reason
+  code, and gets the refused update back. It starts that layer again from the server's state under a new client
   id, because every later change of the old one would depend on what the server will never
   have, and hands the refused changes to the app.
 - **Accepted writes** are appended to the log, applied, acknowledged with their log position

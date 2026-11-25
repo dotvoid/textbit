@@ -224,3 +224,7 @@ Each fix is listed here as it is merged, with its commit.
 - `host()` is an export only: `HostStore.load`, `Storage.seed` and making documents from the
   host's JSON are gone, so a deleted document stays deleted. Documents are made from JSON
   through `server.create`, always checked against the type. Ids are documented as permanent.
+- A person's write the policy refuses is stored and undone by the server's repair, kept in the
+  log and history; the client gets `reverted` and is not rebuilt. Only openings whose client id
+  is held for the person (writers, now or before); readers, agents and code are still refused;
+  at most 50 per opening.

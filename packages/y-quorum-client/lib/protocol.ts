@@ -295,7 +295,13 @@ export interface Headers {
   }
   [ToClient.CLOSED]: { ref: number, code: ReasonCode, reason: string }
   [ToClient.UPDATE]: { ref: number, layer: Layer, /** The log position it was stored at */ log?: number }
-  [ToClient.ACK]: { ref: number, seq: number, log: number }
+  [ToClient.ACK]: {
+    ref: number
+    seq: number
+    log: number
+    /** Stored, then undone where the policy does not allow it: by the server's repair, which follows */
+    reverted?: { code: ReasonCode, reason: string, paths: string[][] }
+  }
   [ToClient.REJECTED]: { ref: number, seq: number, code: ReasonCode, reason: string }
   [ToClient.AWARENESS]: { ref: number }
   [ToClient.PROJECTION]: { ref: number, projection: unknown }
