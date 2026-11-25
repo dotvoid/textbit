@@ -211,6 +211,37 @@ describe('frames about a document being opened', () => {
   })
 })
 
+describe('costs and reports', () => {
+  it('refuses a reader’s update before looking anything up', async () => {
+    const store = memory()
+    let lookups = 0
+    await start({
+      storage: {
+        ...store,
+        clientHolder: async (...args: Parameters<NonNullable<Storage['clientHolder']>>) => {
+          lookups++
+          return store.clientHolder!(...args)
+        }
+      }
+    })
+    const bob = await enter('bob')
+    const { doc } = await bob.open(1, 'news', 'm-1')
+    const before = lookups
+    bob.change(1, doc, 1, () => doc.get('content').setAttr('status', 'embargo'))
+    expect((await bob.next(ToClient.REJECTED)).header.code).toBe('not-allowed')
+    expect(lookups).toBe(before)
+  })
+
+  it('tells the host when a function a client called failed', async () => {
+    const onError = vi.fn()
+    await start({ onError, rpc: { broken: () => { throw new Error('The archive is away') } } })
+    const alice = await enter('alice')
+    alice.send(ToServer.RPC, { call: 1, name: 'broken', args: {} })
+    expect((await alice.next(ToClient.RESULT)).header).toMatchObject({ ok: false })
+    expect(onError).toHaveBeenCalledWith(expect.objectContaining({ message: 'The archive is away' }), { during: 'rpc' })
+  })
+})
+
 describe('deadlines', () => {
   it('closes a socket that never says HELLO', async () => {
     await start({ helloTimeout: 100 })
