@@ -328,7 +328,8 @@ Each document is held by one owner, which handles its writes one at a time, in o
 
 - **Every change has an actor.** The connection's principal, or an agent claiming to act for
   it where the connection allows agents. Awareness is stamped by the server too: nobody appears
-  to others as someone else.
+  to others as someone else. An opening sends presence only for the client id it opened with,
+  at most 64 KiB of it: nobody sets or clears anyone else's cursor.
 - **The server's own names are its own.** It writes as `service:system` (documents created from
   code with no actor), `service:server` (history signatures), `service:y-quorum` (repairs) and
   `service:node:<id>` (nodes speaking to each other). A token `authenticate` turns into one of

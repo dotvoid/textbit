@@ -981,6 +981,11 @@ class QuorumClient implements Client {
         const others = [...state.awareness.getStates().keys()]
           .filter((client) => client !== state.awareness.clientID)
         removeAwarenessStates(state.awareness, others, this.remote)
+        // And their clocks: what the server sends of them when the document is
+        // open again is current, whatever clock it has
+        for (const client of others) {
+          state.awareness.meta.delete(client)
+        }
       }
     }
     for (const [call, entry] of this.calls) {
