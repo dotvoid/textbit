@@ -155,6 +155,22 @@ describe('a connection', () => {
   })
 })
 
+describe('a frame over the limit', () => {
+  it('closes that socket alone: the server goes on for everyone else', async () => {
+    const onError = vi.fn()
+    await start({ onError, limits: { frame: 1024 } })
+    const stranger = await RawClient.connect(port)
+    clients.push(stranger)
+    // Before HELLO, by anyone who can reach the port
+    stranger.socket.send(new Uint8Array(4096))
+    await expect.poll(() => stranger.closed?.code).toBe(1009)
+    expect(onError).toHaveBeenCalledWith(expect.any(Error), { during: 'socket' })
+    const alice = await enter('alice')
+    const { frame } = await alice.open(1, 'news', 'm-1')
+    expect(frame.type).toBe(ToClient.OPENED)
+  })
+})
+
 describe('client ids', () => {
   it('are held by kind and id: a service never writes under a person’s with the same id', async () => {
     await start()
