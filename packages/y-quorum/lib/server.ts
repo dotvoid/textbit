@@ -58,6 +58,9 @@ function openIssue(header: Headers[typeof ToServer.OPEN]): string | undefined {
   return undefined
 }
 
+/** Bytes waiting to reach one client before it is let go of, as too slow */
+const SLOW_READER = 32 * 1024 * 1024
+
 /** History entries read from storage at a time, for an export */
 const HISTORY_PAGE = 500
 
@@ -515,9 +518,16 @@ export function createServer(options: ServerOptions): QuorumServer {
         }
       },
       send: (frame) => {
-        if (socket.readyState === socket.OPEN) {
-          socket.send(frame)
+        if (socket.readyState !== socket.OPEN) {
+          return
         }
+        // A client that stops reading would grow the server's memory for
+        // good: let go of it, and it comes back for what it missed
+        if (socket.bufferedAmount > SLOW_READER) {
+          socket.close(1013, 'Too far behind: come back')
+          return
+        }
+        socket.send(frame)
       }
     }
     socket.binaryType = 'arraybuffer'

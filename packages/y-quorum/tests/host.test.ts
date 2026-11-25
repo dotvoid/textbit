@@ -94,6 +94,79 @@ describe('what the host is given', () => {
   })
 })
 
+describe('costs', () => {
+  it('a document opened only to read is stored again nowhere', async () => {
+    const { documents, store } = kept()
+    let stores = 0
+    let checkpoints = 0
+    const cache = memory()
+    const counted: Storage = {
+      ...cache,
+      checkpoint: async (...args: Parameters<Storage['checkpoint']>) => {
+        checkpoints++
+        return cache.checkpoint(...args)
+      }
+    }
+    const server = await start(host({ ...store, store: async (...args) => {
+      stores++
+      await store.store(...args)
+    } }, { cache: counted }), 20)
+    await server.create('news', 'h-6', 'example/article', { body: [paragraph('p', 'Calm.')] })
+    const { handle } = await open('h-6')
+    type(handle, 'Very ')
+    await expect.poll(() => documents.has('h-6')).toBe(true)
+    handle.release()
+    await expect.poll(() => checkpoints, { timeout: 3000 }).toBeGreaterThan(0)
+    const [before, beforeStores] = [checkpoints, stores]
+    // Opened again, read, let go: nothing to store
+    const again = await open('h-6')
+    again.handle.release()
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    expect([checkpoints, stores]).toEqual([before, beforeStores])
+  })
+
+  it('a slow host holds up no one’s writes', async () => {
+    const { store } = kept()
+    let release = () => {}
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const server = await start(host({ ...store, store: async (...args) => {
+      await gate
+      await store.store(...args)
+    } }, { cache: memory() }))
+    await server.create('news', 'h-7', 'example/article', { body: [paragraph('p', 'Calm.')] })
+    const { handle } = await open('h-7')
+    type(handle, 'Very ')
+    await handle.flush()
+    // Settling has started and hangs; writes still go through
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    type(handle, 'Still ')
+    await expect(handle.flush()).resolves.toBeGreaterThan(0)
+    release()
+  })
+
+  it('catches the host up after a crash, without anyone writing', async () => {
+    const { documents, store } = kept()
+    const cache = memory()
+    const first = createServer({
+      types: [article],
+      storage: host(store, { cache }),
+      authenticate: () => ({ principal: alice, namespaces: ['news'] }),
+      settleAfter: 60_000
+    })
+    await first.create('news', 'h-8', 'example/article', { body: [paragraph('p', 'Calm.')] })
+    await first.transact('news', 'h-8', { principal: alice }, (content) =>
+      ((content.getAttr('body') as Y.Node).get(0) as Y.Node).insert(0, 'Very '))
+    // The process dies before the JSON went: nothing closes it
+    documents.clear()
+    await start(host(store, { cache: { ...cache, close: undefined } }))
+    await server!.read('news', 'h-8')
+    await expect.poll(() => JSON.stringify(documents.get('h-8')?.document.content), { timeout: 3000 })
+      .toContain('Very Calm.')
+  })
+})
+
 describe('deleting', () => {
   it('deletes the host’s JSON too', async () => {
     const { documents, store } = kept()

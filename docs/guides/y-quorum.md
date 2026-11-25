@@ -361,8 +361,12 @@ Each document is held by one owner, which handles its writes one at a time, in o
   and passed on to everyone with the document open; for a type with history, who wrote them is
   sent first, so views can name the author as the change arrives.
 - **A write that could not be stored** is neither acknowledged nor refused: the storage failed,
-  not the write. The connection is closed (1012), the error goes to `onError`
-  (`during: 'append'`), and the client comes back and sends it again, to be judged afresh.
+  not the write, and may even have kept it, its answer lost. The document is let go, so it is
+  read again from the log when next opened; everyone with it open is sent away to come back
+  (1012), the error goes to `onError` (`during: 'append'`), and the client sends again what is
+  still missing, to be judged afresh.
+- **A client that stops reading** is let go of once 32 MiB wait to reach it (1013), and comes
+  back for what it missed.
 - **The history leaves nothing out.** An entry that could not be stored is kept and stored
   with the next, so the chain has no gap. A record once stored stands, even when its history
   entry fails after; that failure goes to `onError` (`during: 'history'`).
@@ -682,7 +686,11 @@ never made from it. To make a document from JSON, call `server.create`, which ch
 the type.
 
 The JSON goes to the host a while after each change to the content or the comments
-(`settleAfter`, 2 seconds by default) while the document is open, and when it is unloaded.
+(`settleAfter`, 2 seconds by default) while the document is open, and when it is unloaded. The
+same JSON is never given twice, so a document opened only to read costs the host nothing. A
+slow host holds up no one's writes: the JSON is stored beside them, one store at a time. After
+a crash, a document whose log went past what the host was given is given it when it is next
+loaded.
 Under steady writes it goes no later than five times that after the first of them. A store that
 fails is reported to `onError` and given the document again, waiting longer each time, up to a
 minute.

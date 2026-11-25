@@ -269,6 +269,12 @@ export class DocumentOwner {
   }
   private recordSeq: number
   private sinceCheckpoint = 0
+  /** The log position of the last checkpoint: unloading checkpoints only past it */
+  private checkpointSeq = 0
+  /** The log position the host was last given, if known: unloading gives it only past it */
+  private settledSeq: number | undefined
+  /** The host's store under way: one at a time, outside the document's queue */
+  private giving: Promise<void> = Promise.resolve()
   private queue: Promise<unknown> = Promise.resolve()
   private projecting: ReturnType<typeof setTimeout> | undefined
   /** For a storage that keeps JSON: when it is next given the document */
@@ -312,6 +318,10 @@ export class DocumentOwner {
       }
     }
     this.seq = stored.entries.length ? stored.entries[stored.entries.length - 1].seq : stored.checkpoint?.seq ?? 0
+    this.checkpointSeq = stored.checkpoint?.seq ?? 0
+    // A host had the document when it was last checkpointed on unload; with
+    // writes past that, as after a crash, it may not: it is given it soon
+    this.settledSeq = stored.entries.length ? undefined : this.checkpointSeq
     this.records = stored.records
     this.recordIds = new Set(stored.records.flatMap((record) => (record.id !== undefined ? [record.id] : [])))
     this.recordSeq = stored.records.length ? stored.records[stored.records.length - 1].seq : 0
@@ -579,12 +589,14 @@ export class DocumentOwner {
       if (error instanceof StaleLease || this.lost) {
         throw error
       }
-      // Not stored, and not refused: the client is let go, comes back and
-      // sends it again, rather than wait for an answer that never comes
+      // Not stored, and not refused, as far as anyone knows: the storage may
+      // have it all the same, its answer lost. The document is let go and
+      // read again from the log when next opened, so nothing here goes on
+      // from a position the log has passed; the client comes back and sends
+      // what is still missing.
       this.failed(error, 'append')
-      this.shadows.set(judgement.layer, this.copy(judgement.layer))
       opening.held.splice(0)
-      opening.peer.drop?.()
+      this.giveUp()
       return 'refused'
     }
     if (judgement.layer === 'suggestions') {
@@ -1318,7 +1330,17 @@ export class DocumentOwner {
     this.settling = setTimeout(() => {
       this.settling = undefined
       this.waiting.settle = undefined
-      void this.serial(() => this.storage.settled?.(this.settledDocument())).then(() => {
+      // The JSON as it stands, taken in the queue; given to the host outside
+      // it, one at a time, so a slow host holds up no one's writes
+      const given = this.serial(async () => this.settledDocument()).then((document) => {
+        const store = this.giving.then(() => this.storage.settled?.(document)).then(() => {
+          this.settledSeq = document.seq
+        })
+        // The next store waits for this one, whether it worked or not
+        this.giving = store.catch(() => undefined)
+        return store
+      })
+      void given.then(() => {
         this.settleFailures = 0
       }, (error: unknown) => {
         if (this.lost || error instanceof StaleLease) {
@@ -1380,6 +1402,7 @@ export class DocumentOwner {
         : {})
     }, this.seq, this.epoch))
     this.sinceCheckpoint = 0
+    this.checkpointSeq = this.seq
     await this.signHead()
   }
 
@@ -1818,6 +1841,10 @@ export class DocumentOwner {
       }
       await this.flushHistory()
     })
+    // Writes the host may not have had, as after a crash: it is given them
+    if (this.settledSeq === undefined) {
+      this.settleSoon()
+    }
   }
 
   /**
@@ -2065,12 +2092,22 @@ export class DocumentOwner {
       // What waits for repair is repaired now, not left for whoever loads it next
       await this.repairNow()
       await this.flushHistory()
-      await this.checkpoint()
+      // Only what changed is stored again: a document opened to read costs no writes
+      if (this.seq !== this.checkpointSeq) {
+        await this.checkpoint()
+      }
+      // The host's store under way goes first, for the last word to be the newest
+      await Promise.race([this.giving, new Promise((resolve) => setTimeout(resolve, 10_000))])
+      if (!this.storage.unloaded) {
+        this.awareness.destroy()
+        return
+      }
       // A host's store that fails for a moment is tried again before giving up
       const state = Y.encodeStateAsUpdate(this.doc)
       for (let attempt = 0; ; attempt++) {
         try {
-          await this.storage.unloaded?.({ ...this.settledDocument(), state })
+          await this.storage.unloaded({ ...this.settledDocument(), state })
+          this.settledSeq = this.seq
           break
         } catch (error) {
           if (attempt >= UNLOAD_RETRIES || error instanceof StaleLease) {

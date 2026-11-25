@@ -43,12 +43,23 @@ export interface HostStore {
  * is unloaded. To make a document from JSON, use `server.create`.
  */
 export function host(store: HostStore, { cache }: { cache: Storage }): Storage {
-  const give = (document: Parameters<NonNullable<Storage['settled']>>[0]) =>
-    store.store(document.namespace, document.id, {
+  // What each document was last given at: the same JSON is not stored twice,
+  // so a document opened only to read costs the host nothing. After a
+  // restart, each is given once.
+  const given = new Map<string, string>()
+  const give = async (document: Parameters<NonNullable<Storage['settled']>>[0]) => {
+    const key = `${document.namespace}\u0000${document.id}`
+    const at = `${document.incarnation}\u0000${document.seq}`
+    if (given.get(key) === at) {
+      return
+    }
+    await store.store(document.namespace, document.id, {
       type: document.type,
       content: document.json,
       ...(document.comments.length ? { comments: document.comments } : {})
     }, { seq: document.seq, incarnation: document.incarnation })
+    given.set(key, at)
+  }
   return {
     ...cache,
     settled: async (document) => {
@@ -60,6 +71,11 @@ export function host(store: HostStore, { cache }: { cache: Storage }): Storage {
       await give(document)
     },
     delete: async (namespace, id) => {
+      for (const key of [...given.keys()]) {
+        if (id === undefined ? key.startsWith(`${namespace}\u0000`) : key === `${namespace}\u0000${id}`) {
+          given.delete(key)
+        }
+      }
       // The documents first: a failure between leaves JSON of a deleted
       // document, never a document whose JSON is gone
       await cache.delete(namespace, id)
