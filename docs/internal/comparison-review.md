@@ -170,14 +170,15 @@ document. To carry more without giving up what an acknowledgement means:
 A status change or sign-off must be tied to the content it concerns, or the record proves
 less than it seems. A client's record takes `ifSeq`, as `transact` does: refused with
 `conflict` when the document is no longer at that log position. Its `logSeq` then names the
-content approved. Additive. Before 3.0.
+content approved. Additive. Done.
 
 ### Telling a person where their work is
 
 "Saved" is only worth something if people can see when it is not yet true, and why. The handle
 says where its work is, from what the client knows: stored, on its way, offline, waiting for
 an earlier change, or the server asked to try again later; with an event when that changes.
-Client only, additive. Before 3.0.
+Client only, additive. Done: `handle.saving`, without "waiting for an earlier change", which
+only the server knows.
 
 ### Work written where it may no longer be
 

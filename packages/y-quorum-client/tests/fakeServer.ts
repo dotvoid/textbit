@@ -37,6 +37,8 @@ export interface FakeServer {
   refuseNextUpdate: boolean
   /** Answer the next OPEN with client-id-taken */
   takeNextClientId: boolean
+  /** Answer the next OPEN with unavailable, as a server too busy just now */
+  unavailableNext: boolean
   /** Answer no OPEN at all, as a server that welcomes and then fails */
   ignoreOpen: boolean
   /** Answer no PING, as a connection that went quiet */
@@ -68,6 +70,7 @@ export async function startServer(): Promise<FakeServer> {
     incarnation: 'one',
     refuseNextUpdate: false,
     takeNextClientId: false,
+    unavailableNext: false,
     ignoreOpen: false,
     silent: false,
     layered: false,
@@ -170,6 +173,11 @@ export async function startServer(): Promise<FakeServer> {
         if (mode === 'open' && server.takeNextClientId) {
           server.takeNextClientId = false
           send(connection, ToClient.CLOSED, { ref, code: 'client-id-taken', reason: 'taken' })
+          return
+        }
+        if (mode === 'open' && server.unavailableNext) {
+          server.unavailableNext = false
+          send(connection, ToClient.CLOSED, { ref, code: 'unavailable', reason: 'busy' })
           return
         }
         const paths = frame.header.paths ?? []

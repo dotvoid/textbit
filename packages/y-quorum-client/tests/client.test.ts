@@ -367,6 +367,44 @@ describe('the client', () => {
     }
   })
 
+  it('tells where its work is: offline, signed out, sending, saved', async () => {
+    let token = 'good'
+    const client = createClient({ url: server.url, token: async () => token, grace: 30 })
+    clients.push(client)
+    const handle = await client.open('plans', 'one')
+    expect(handle.saving).toBe('saved')
+    const seen: string[] = []
+    handle.on('saving', (saving) => seen.push(saving))
+    token = 'bad'
+    server.drop()
+    await waitFor(() => client.status !== 'connected')
+    handle.content.setAttr('status', 'offline')
+    expect(['offline', 'signed-out']).toContain(handle.saving)
+    await waitFor(() => client.status === 'unauthenticated')
+    expect(handle.saving).toBe('signed-out')
+    // Signed in again
+    token = 'good'
+    client.setToken(async () => token)
+    await waitFor(() => handle.saving === 'saved')
+    expect(server.doc.get('content').getAttr('status')).toBe('offline')
+    expect(seen[0]).toBe('offline')
+    expect(seen).toContain('signed-out')
+    expect(seen).toContain('sending')
+    expect(seen.at(-1)).toBe('saved')
+  })
+
+  it('tells when the server asked to be asked again later', async () => {
+    const client = connect()
+    const handle = await client.open('plans', 'one')
+    server.drop()
+    await waitFor(() => client.status === 'disconnected')
+    handle.content.setAttr('status', 'busy')
+    server.unavailableNext = true
+    await waitFor(() => handle.saving === 'retrying')
+    await waitFor(() => handle.saving === 'saved', 5000)
+    expect(server.doc.get('content').getAttr('status')).toBe('busy')
+  })
+
   it('reopens its documents after reconnecting and sends what was written offline', async () => {
     const client = connect()
     const handle = await client.open('plans', 'one')

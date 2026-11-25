@@ -44,6 +44,14 @@ import { LiveAttributionsRenderer, contentOf, type ChangesOf, type Unreviewed } 
  * for a new one and tries again, slowly, keeping its documents and changes.
  */
 export type Status = 'connecting' | 'connected' | 'disconnected' | 'unauthenticated' | 'closed'
+
+/**
+ * Where a document's work is: everything stored; on its way to the server;
+ * kept here while there is no connection, or until the person signs in
+ * again; or waiting to be asked for again, the server having been unable to
+ * take it just now. Nothing written is let go in any of them.
+ */
+export type Saving = 'saved' | 'sending' | 'offline' | 'signed-out' | 'retrying'
 export type Welcome = Headers[typeof ToClient.WELCOME]
 
 /** What a token function is told */
@@ -149,6 +157,8 @@ export interface DocumentEvents {
   unsaved: Record<string, never>
   /** `synced` changed: true when in step with the server, false when not */
   synced: boolean
+  /** `saving` changed: where the document's work is now */
+  saving: Saving
   /** For a type with history: who wrote what in a change just stored */
   attributions: { layer: Layer, attributions: Y.ContentMap }
   /** For a type with history: versions just made */
@@ -302,6 +312,12 @@ export interface DocumentHandle {
    * up after each of them. The `synced` event says when it changes.
    */
   readonly synced: boolean
+  /**
+   * Where the work written here is, for telling the person: `saved`,
+   * `sending`, `offline`, `signed-out` or `retrying`. The `saving` event says
+   * when it changes.
+   */
+  readonly saving: Saving
   /**
    * Between `rejected` and `rebuilt`: `doc` is still the old Y.Doc, shown as it
    * was, and what is written into it is not sent. An editor may go read-only.
@@ -552,6 +568,8 @@ interface DocState extends Opening {
   unsaved: boolean
   /** Whether it was in step with the server when last looked */
   synced: boolean
+  /** Where its work was when last looked */
+  saving: Saving
   /** Who waits for everything to be stored */
   flushes: Array<Waiter<number | undefined>>
   mode?: { mode: 'reading' | 'editing', visible: boolean }
@@ -1143,6 +1161,9 @@ class QuorumClient implements Client {
     if (this.status !== status) {
       this.status = status
       this.events.emit('status', status)
+      for (const state of this.docs.values()) {
+        this.syncedAgain(state)
+      }
     }
   }
 
@@ -1363,6 +1384,7 @@ class QuorumClient implements Client {
       closeWhenSaved: false,
       unsaved: false,
       synced: false,
+      saving: 'saved',
       flushes: [],
       claims: new WeakMap(),
       handles: new Set(),
@@ -1458,6 +1480,9 @@ class QuorumClient implements Client {
   private sendOpen(state: DocState | WatchState): void {
     clearTimeout(state.retryTimer)
     state.retryTimer = undefined
+    if (state.kind === 'doc') {
+      this.syncedAgain(state)
+    }
     if (!this.welcomed || state.phase === 'closed') {
       return
     }
@@ -1477,6 +1502,9 @@ class QuorumClient implements Client {
     state.ref = ref
     state.phase = 'opening'
     this.refs.set(ref, state)
+    if (state.kind === 'doc') {
+      this.syncedAgain(state)
+    }
     const { namespace, id } = state
     if (state.kind === 'watch') {
       const header = { ref, namespace, id, mode: 'watch' as const, paths: state.paths }
@@ -1682,12 +1710,26 @@ class QuorumClient implements Client {
     }
   }
 
-  // Whether the document is in step with the server now, told when it changes
+  // Whether the document is in step with the server now, and where its work
+  // is, told when they change
   private syncedAgain(state: DocState): void {
     const now = state.phase === 'open' && this.welcomed && !waiting(state)
     if (now !== state.synced) {
       state.synced = now
       emitAll(state.handles, 'synced', now)
+    }
+    const saving: Saving = !waiting(state)
+      ? 'saved'
+      : state.retryTimer !== undefined
+        ? 'retrying'
+        : this.status === 'unauthenticated'
+          ? 'signed-out'
+          : this.status === 'connected' && state.phase !== 'idle'
+            ? 'sending'
+            : 'offline'
+    if (saving !== state.saving) {
+      state.saving = saving
+      emitAll(state.handles, 'saving', saving)
     }
   }
 
@@ -1867,6 +1909,9 @@ class QuorumClient implements Client {
       }, delay / 2 + Math.random() * delay / 2)
       if (!(state.kind === 'doc' && waiting(state))) {
         unref(state.retryTimer)
+      }
+      if (state.kind === 'doc') {
+        this.syncedAgain(state)
       }
       return
     }
@@ -2118,6 +2163,7 @@ class Handle extends Listeners<DocumentEvents> implements DocumentHandle {
   }
   get hasUnsavedChanges() { return waiting(this.state) }
   get synced() { return this.state.synced }
+  get saving() { return this.state.saving }
   get rebuilding() { return this.state.aside !== undefined }
 
   flush(): Promise<number | undefined> {
