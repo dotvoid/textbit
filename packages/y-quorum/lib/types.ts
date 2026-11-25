@@ -127,8 +127,12 @@ export interface StoredDocument {
  */
 export interface Storage {
   load(namespace: string, id: string): Promise<StoredDocument | undefined>
-  /** Creates a document from its first checkpoint; fails when it exists */
-  create(namespace: string, id: string, meta: StoredMeta, checkpoint: Checkpoint): Promise<void>
+  /**
+   * Creates a document from its first checkpoint: `exists` when there is one
+   * by that id, `deleted` when there was one, and nothing is written. An id is
+   * never used twice.
+   */
+  create(namespace: string, id: string, meta: StoredMeta, checkpoint: Checkpoint): Promise<CreatedAs>
   /**
    * Adds writes to the log. `epoch` is the lease the writing node holds, or
    * nothing on a single node: a store that keeps leases must refuse a write
@@ -203,9 +207,11 @@ export interface Storage {
   /**
    * Deletes a document, or a whole namespace. A storage that keeps leases ends
    * the lease first with the next epoch, so a node still holding the document
-   * writes nothing more to it; leases themselves are never deleted.
+   * writes nothing more to it; leases themselves are never deleted. Keeps that
+   * each document was deleted, when and by whom (a key, e.g. `person:alice`,
+   * when known), nothing of its content: `create` refuses its id after.
    */
-  delete(namespace: string, id?: string): Promise<void>
+  delete(namespace: string, id?: string, by?: string): Promise<void>
   /**
    * Called a while after a document's content or comments last changed, while
    * it is open: for a storage that keeps the document as JSON
@@ -228,6 +234,31 @@ export interface SettledDocument {
   /** Made anew when the document is: a seq from another incarnation is not comparable */
   incarnation: string
 }
+
+/** What `Storage.create` did */
+export type CreatedAs = 'created' | 'exists' | 'deleted'
+
+/** How `server.create` makes a document */
+export interface CreateOptions {
+  /** Who made it, named in its history and register; otherwise the system */
+  actor?: Actor
+  /**
+   * A document already there of the same type is an answer, not a refusal:
+   * `{ ok: true, existed: true }`, so a create tried again is safe
+   */
+  ifAbsent?: boolean
+}
+
+/**
+ * What `create` did: the document made, at log position 0, or found with
+ * `ifAbsent`; or why not. `exists` also for an id that was deleted, as ids are
+ * never used again; `invalid` for an unknown type, a namespace or id that is
+ * not allowed, or JSON that does not fit the type; `not-allowed` for an actor
+ * the server keeps for itself; `not-found` for a caller who may not.
+ */
+export type CreateResult =
+  | { ok: true, seq: number, incarnation: string, existed?: true }
+  | { ok: false, code: 'exists' | 'invalid' | 'not-allowed' | 'not-found', reason: string }
 
 /** A server node, as other nodes reach it */
 export interface Node {
@@ -416,8 +447,17 @@ export interface QuorumServer {
   attach(server: import('node:http').Server, options?: { path?: string }): void
   /** Starts an HTTP server of its own */
   listen(port: number): Promise<import('node:http').Server>
-  /** Creates a document of a type, filled from JSON */
-  create(namespace: string, id: string, type: string, initial?: Record<string, unknown>, actor?: Actor): Promise<void>
+  /**
+   * Creates a document of a type, filled from JSON checked against the type.
+   * Answers rather than throws, but for storage that fails.
+   */
+  create(
+    namespace: string,
+    id: string,
+    type: string,
+    initial?: Record<string, unknown>,
+    options?: CreateOptions
+  ): Promise<CreateResult>
   /**
    * Changes a document from code in this process, as an actor, through the
    * same rules as everyone else. The change is made on a copy and sent
@@ -475,7 +515,10 @@ export interface QuorumServer {
    * and comes back if `authenticate` still lets it in. On this node only.
    */
   disconnect(key: string): void
-  /** Deletes a document, or a namespace, everywhere it is kept */
-  delete(namespace: string, id?: string): Promise<void>
+  /**
+   * Deletes a document, or a namespace, everywhere it is kept, for an actor
+   * when given. Its id is never used again.
+   */
+  delete(namespace: string, id?: string, actor?: Actor): Promise<void>
   close(): Promise<void>
 }

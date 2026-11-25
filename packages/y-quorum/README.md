@@ -41,9 +41,7 @@ const server = createServer({
   plugins: { default: [Text(), Bold(), Italic()], singleLine: [Text()] }
 })
 
-if (!(await server.read('demo', 'note-1'))) {
-  await server.create('demo', 'note-1', 'example/note')
-}
+await server.create('demo', 'note-1', 'example/note', {}, { ifAbsent: true })
 await server.listen(1234)
 ```
 

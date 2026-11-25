@@ -639,6 +639,65 @@ describe('a host given JSON', () => {
   })
 })
 
+describe('creating', () => {
+  const draft = { title: [paragraph('t', 'Two')], status: 'draft', meta: { slug: 'two' } }
+
+  it.each([['memory', () => memory()], ['SQLite', () => sqlite(':memory:')]] as const)(
+    'answers what it did in %s, and a create tried again is safe with ifAbsent',
+    async (_name, make) => {
+      await start(make())
+      const made = await server.create('news', 'plan-2', 'example/plan', draft)
+      expect(made).toEqual({ ok: true, seq: 0, incarnation: expect.any(String) })
+      expect(await server.create('news', 'plan-2', 'example/plan', draft))
+        .toMatchObject({ ok: false, code: 'exists' })
+
+      // Where the document has moved on, its position now
+      const alice = await enter('alice')
+      const a = await alice.open(1, 'news', 'plan-2')
+      alice.change(1, a.doc, 1, () => typeInto(titleOf(a.doc), 'Winter'))
+      await alice.next(ToClient.ACK)
+      expect(await server.create('news', 'plan-2', 'example/plan', draft, { ifAbsent: true }))
+        .toEqual({ ok: true, existed: true, seq: 1, incarnation: made.ok && made.incarnation })
+      // One of another type is not the one asked for
+      await storage.create('news', 'odd', { type: 'example/odd', incarnation: 'i', createdAt: 0 }, { states: {} })
+      expect(await server.create('news', 'odd', 'example/plan', draft, { ifAbsent: true }))
+        .toMatchObject({ ok: false, code: 'exists' })
+    }
+  )
+
+  it('refuses what it cannot make, without throwing', async () => {
+    await start()
+    expect(await server.create('news', 'plan-3', 'example/plan', { status: 'gone', meta: { slug: 'x' } }))
+      .toMatchObject({ ok: false, code: 'invalid', reason: expect.stringMatching(/status/) })
+    expect(await server.create('news', 'plan-3', 'example/plan', { ...draft, colour: 'red' }))
+      .toMatchObject({ ok: false, code: 'invalid' })
+    expect(await server.create('news', 'plan-3', 'example/none', {}))
+      .toMatchObject({ ok: false, code: 'invalid' })
+    const system = { principal: { kind: 'service' as const, id: 'system', name: 'System' } }
+    expect(await server.create('news', 'plan-3', 'example/plan', draft, { actor: system }))
+      .toMatchObject({ ok: false, code: 'not-allowed' })
+    expect(await storage.load('news', 'plan-3')).toBeUndefined()
+  })
+
+  it.each([['memory', () => memory()], ['SQLite', () => sqlite(':memory:')]] as const)(
+    'never uses a deleted id again in %s, ifAbsent or not',
+    async (_name, make) => {
+      await start(make())
+      await server.delete('news', 'plan-1', { principal: people.alice })
+      for (const options of [{}, { ifAbsent: true }]) {
+        expect(await server.create('news', 'plan-1', 'example/plan', draft, options))
+          .toMatchObject({ ok: false, code: 'exists', reason: expect.stringMatching(/deleted/) })
+      }
+      expect(await storage.load('news', 'plan-1')).toBeUndefined()
+      // A namespace deleted whole: each of its ids
+      await server.create('news', 'plan-4', 'example/plan', draft)
+      await server.delete('news')
+      expect(await server.create('news', 'plan-4', 'example/plan', draft))
+        .toMatchObject({ ok: false, code: 'exists' })
+    }
+  )
+})
+
 describe('deleting', () => {
   it('closes a namespace’s open documents and removes them from storage', async () => {
     await start()

@@ -67,8 +67,7 @@ describe('postgres storage', () => {
       records: [],
       versions: []
     })
-    await expect(storage.create('news', 'a', meta, { states: { content: bytes(9) } }))
-      .rejects.toThrow()
+    expect(await storage.create('news', 'a', meta, { states: { content: bytes(9) } })).toBe('exists')
     expect((await storage.load('news', 'a'))?.checkpoint?.states.content).toEqual(bytes(1))
   })
 
@@ -173,10 +172,10 @@ describe('postgres storage', () => {
     await storage.appendRecord('news', 'a', { seq: 1, kind: 'k', at: 0, actor: 'person:alice', data: {} }, undefined)
     expect(await storage.claimClient('news', 'a', 7, 'alice')).toBe(false)
     await storage.addPeople('news', 'a', { 'person:alice': alice })
-    await storage.create('news', 'a', meta, { states: { content: bytes(1) } })
-    const made = await storage.load('news', 'a')
-    expect(made).toMatchObject({ records: [], versions: [] })
-    expect(made?.historyHead).toBeUndefined()
+    // Nor is the id used again
+    expect(await storage.create('news', 'a', meta, { states: { content: bytes(1) } })).toBe('deleted')
+    expect(await storage.load('news', 'a')).toBeUndefined()
+    expect(await storage.history('news', 'a')).toEqual([])
     expect(await storage.people('news', 'a')).toEqual({})
   })
 

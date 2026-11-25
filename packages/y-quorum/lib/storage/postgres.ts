@@ -70,6 +70,10 @@ export function postgresSchema(options: Pick<PostgresOptions, 'schema'> = {}): s
     `CREATE TABLE IF NOT EXISTS ${t('people')} (
       namespace text NOT NULL, id text NOT NULL, key text NOT NULL, person jsonb NOT NULL,
       PRIMARY KEY (namespace, id, key))`,
+    // Ids once deleted, with when and by whom (a key): never used again
+    `CREATE TABLE IF NOT EXISTS ${t('deleted')} (
+      namespace text NOT NULL, id text NOT NULL, at bigint NOT NULL, by_ text,
+      PRIMARY KEY (namespace, id))`,
     `CREATE TABLE IF NOT EXISTS ${t('claims')} (
       namespace text NOT NULL, id text NOT NULL, client bigint NOT NULL,
       principal text NOT NULL,
@@ -280,18 +284,30 @@ export function postgres(db: PostgresClient, options: PostgresOptions = {}): Sto
     },
 
     create: async (namespace, id, meta, checkpoint) => {
-      // One statement: the insert of an existing document fails, and its parts
-      // with it
+      // One statement: nothing is inserted for an id that is there or was
+      // deleted, nor its parts. The content is always a part, so a row back
+      // means created.
       const parts = values(partsOf(checkpoint), ['text', 'bytea'], 6)
-      await query(
+      const rows = await query(
         `WITH doc AS (
-          INSERT INTO ${t('documents')} VALUES ($1, $2, $3, $4, $5, 0, $5) RETURNING namespace, id
+          INSERT INTO ${t('documents')}
+          SELECT $1::text, $2::text, $3::text, $4::text, $5::bigint, 0, $5::bigint
+          WHERE NOT EXISTS (SELECT 1 FROM ${t('deleted')} WHERE namespace = $1 AND id = $2)
+          ON CONFLICT DO NOTHING
+          RETURNING namespace, id
         )
         INSERT INTO ${t('checkpoint_parts')} (namespace, id, part, state)
         SELECT doc.namespace, doc.id, v.part, v.state
-        FROM doc, (VALUES ${parts.sql}) AS v(part, state)`,
+        FROM doc, (VALUES ${parts.sql}) AS v(part, state)
+        RETURNING 1`,
         [namespace, id, meta.type, meta.incarnation, meta.createdAt, ...parts.params]
       )
+      if (rows.length) {
+        return 'created'
+      }
+      const [gone] = await query(
+        `SELECT 1 FROM ${t('deleted')} WHERE namespace = $1 AND id = $2`, [namespace, id])
+      return gone ? 'deleted' : 'exists'
     },
 
     append: async (namespace, id, entries, epoch, records = []) => {
@@ -550,21 +566,28 @@ export function postgres(db: PostgresClient, options: PostgresOptions = {}): Sto
       )
     },
 
-    delete: async (namespace, id) => {
+    delete: async (namespace, id, by) => {
       // The lease ended first, with the next epoch: a node still holding the
       // document writes nothing more to it
       // document writes nothing more to it. One statement, so nobody takes
       // the lease and writes between the two.
       const where = id !== undefined ? 'namespace = $1 AND id = $2' : 'namespace = $1'
+      const params: Param[] = id !== undefined ? [namespace, id] : [namespace]
+      const at = params.length + 1
       const deletes = tables.map((table, index) =>
         `d${index} AS (DELETE FROM ${t(table)} WHERE ${where})`)
+      // Kept that each was deleted, so its id is not used again
       await query(
         `WITH fence AS (
           UPDATE ${t('leases')} SET holder = '', address = '', epoch = epoch + 1, until = 0
           WHERE ${where}
+        ), kept AS (
+          INSERT INTO ${t('deleted')} (namespace, id, at, by_)
+          SELECT namespace, id, $${at}::bigint, $${at + 1}::text FROM ${t('documents')} WHERE ${where}
+          ON CONFLICT DO NOTHING
         ), ${deletes.join(', ')}
         SELECT 1`,
-        id !== undefined ? [namespace, id] : [namespace]
+        [...params, Date.now(), by ?? null]
       )
     }
   }
