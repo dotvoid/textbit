@@ -85,6 +85,8 @@ interface Connection extends Peer {
   greeting?: boolean
   /** Closes it when its authentication runs out */
   expiry?: ReturnType<typeof setTimeout>
+  /** OPENs being handled, by ref: frames about that ref wait for them */
+  pendingOpen: Map<number, Promise<void>>
   /** Openings under way, by ref, with their mode: counted against the limits */
   opening: Map<number, 'open' | 'watch'>
   /** Its roles in documents others have open, for presence: asked once, until renewed */
@@ -431,6 +433,21 @@ export function createServer(options: ServerOptions): QuorumServer {
     return relay
   }
 
+  // A frame that failed is answered all the same, or the client would wait for
+  // good: a call with a failed result, a write or a record by letting the
+  // client go, to come back and send it again
+  function answerFailure(connection: Connection, bytes: Uint8Array) {
+    const frame = decodeFrame(bytes)
+    const header = frame?.header as { call?: unknown, ref?: unknown, seq?: unknown } | undefined
+    if (typeof header?.call === 'number') {
+      connection.send(encodeFrame(ToClient.RESULT, {
+        call: header.call, ok: false, code: 'unavailable', reason: 'It could not be done now; try again'
+      }))
+    } else if (typeof header?.ref === 'number' && typeof header.seq === 'number') {
+      connection.drop?.()
+    }
+  }
+
   // ---- Presence in namespaces ---------------------------------------------
 
   const presenceOf = (principal: Principal): Presence => shownOf(principal, options)
@@ -506,6 +523,7 @@ export function createServer(options: ServerOptions): QuorumServer {
       following: new Set(),
       rolesSeen: new Map(),
       opening: new Map(),
+      pendingOpen: new Map(),
       presenceSent: Promise.resolve(),
       alive: true,
       relays: new Map(),
@@ -540,6 +558,7 @@ export function createServer(options: ServerOptions): QuorumServer {
       }
       void receive(connection, bytes).catch((error: unknown) => {
         report(error, { during: 'frame' })
+        answerFailure(connection, bytes)
       })
     })
     // A frame over the limit, or one that is not WebSocket at all: the socket
@@ -594,9 +613,18 @@ export function createServer(options: ServerOptions): QuorumServer {
       }
       return
     }
+    // A frame about a document whose OPEN is still being handled waits for it,
+    // or it would find nothing and go unanswered. Only that document's frames
+    // wait: a slow open holds up none of the connection's others.
+    const ref = (frame.header as { ref?: unknown }).ref
+    const pendingOpen = typeof ref === 'number' && frame.type !== ToServer.OPEN
+      ? connection.pendingOpen.get(ref)
+      : undefined
+    if (pendingOpen) {
+      await pendingOpen
+    }
     // A document held by another node: its frames go there as they are, but
     // a frame only a node may send
-    const ref = (frame.header as { ref?: unknown }).ref
     const relayed = typeof ref === 'number' && frame.type !== ToServer.OPEN &&
       frame.type !== ToServer.NODE_MESSAGE
     const relay = relayed ? connection.remote.get(ref) : undefined
@@ -612,7 +640,16 @@ export function createServer(options: ServerOptions): QuorumServer {
     } else if (isFrame(frame, ToServer.TOKEN)) {
       await renew(connection, frame.header.token)
     } else if (isFrame(frame, ToServer.OPEN)) {
-      await open(connection, frame.header, frame.payload)
+      const opening = open(connection, frame.header, frame.payload)
+      const pending = opening.catch(() => undefined)
+      connection.pendingOpen.set(frame.header.ref, pending)
+      try {
+        await opening
+      } finally {
+        if (connection.pendingOpen.get(frame.header.ref) === pending) {
+          connection.pendingOpen.delete(frame.header.ref)
+        }
+      }
     } else if (isFrame(frame, ToServer.CLOSE)) {
       const held = connection.openings.get(frame.header.ref)
       connection.openings.delete(frame.header.ref)

@@ -171,6 +171,46 @@ describe('a frame over the limit', () => {
   })
 })
 
+describe('frames about a document being opened', () => {
+  const slowly = async ({ principal }: { principal: Principal }) => {
+    await wait(100)
+    return roles[principal.id] ?? null
+  }
+
+  it('wait for it: a CLOSE sent meanwhile closes it', async () => {
+    const { storage: store, unloaded } = unloads()
+    await start({ storage: store, authorize: slowly })
+    const alice = await enter('alice')
+    alice.send(ToServer.OPEN, { ref: 1, namespace: 'news', id: 'm-1', mode: 'open' }, Y.encodeStateVector(new Y.Doc()))
+    alice.send(ToServer.CLOSE, { ref: 1 })
+    await expect.poll(() => unloaded, { timeout: 2000 }).toContain('m-1')
+  })
+
+  it('wait for it: a call sent meanwhile is answered', async () => {
+    await start({ authorize: slowly })
+    const alice = await enter('alice')
+    alice.send(ToServer.OPEN, { ref: 1, namespace: 'news', id: 'm-1', mode: 'open' }, Y.encodeStateVector(new Y.Doc()))
+    alice.send(ToServer.SAVE, { ref: 1, call: 7 }, Y.encodeStateVector(new Y.Doc()))
+    const answer = await Promise.race([
+      alice.next(ToClient.SAVED, (header) => header.call === 7),
+      alice.next(ToClient.RESULT, (header) => header.call === 7)
+    ])
+    expect(answer.header.call).toBe(7)
+  })
+
+  it('a record the storage failed to keep lets the client go, to send it again', async () => {
+    const store = memory()
+    await start({
+      storage: { ...store, appendRecord: async () => { throw new Error('The database is away') } },
+      onError: () => undefined
+    })
+    const alice = await enter('alice')
+    await alice.open(1, 'news', 'm-1')
+    alice.send(ToServer.RECORD, { ref: 1, seq: 1, kind: 'memo.checked', data: {} })
+    await expect.poll(() => alice.closed?.code).toBe(1012)
+  })
+})
+
 describe('deadlines', () => {
   it('closes a socket that never says HELLO', async () => {
     await start({ helloTimeout: 100 })
