@@ -87,6 +87,29 @@ describe('flush', () => {
   })
 })
 
+describe('a record tied to its content', () => {
+  it('is stored at the position it names, and refused once the document moved on', async () => {
+    await start()
+    const { handle } = await open('alice')
+    type(handle, 'Winter ')
+    await handle.flush()
+    const seen = handle.log
+    handle.appendRecord('memo.checked', { ok: true }, { ifSeq: seen })
+    await handle.flush()
+    expect((await storage.load('news', 'm-1'))?.records).toMatchObject([{ kind: 'memo.checked', logSeq: seen }])
+
+    // Someone else writes before the next approval arrives
+    await server.transact('news', 'm-1', { principal: people.alice }, (content) =>
+      ((content.getAttr('title') as Y.Node).get(0) as Y.Node).insert(0, 'Late '))
+    const refused: Array<{ code: string, record?: { kind: string } }> = []
+    handle.on('rejected', (rejection) => refused.push(rejection))
+    handle.appendRecord('memo.checked', { ok: false }, { ifSeq: seen })
+    await expect(handle.flush()).rejects.toMatchObject({ code: 'conflict' })
+    expect(refused).toMatchObject([{ code: 'conflict', record: { kind: 'memo.checked' } }])
+    expect((await storage.load('news', 'm-1'))?.records).toHaveLength(1)
+  })
+})
+
 describe('synced', () => {
   it('means in step with the server: through a write, a lost connection and coming back', async () => {
     await start()

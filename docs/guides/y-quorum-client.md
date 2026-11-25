@@ -316,6 +316,19 @@ lost acknowledgement carries the id it was first sent with, and the server store
 the id is stored with the record (`record.id`), so this holds across restarts and nodes too.
 `message` is what the host sends with `server.send`.
 
+A record that approves or signs off on the content should name the content it concerns.
+Store what was written, then give the log position the handle has:
+
+```ts
+await handle.flush()
+handle.appendRecord('status.changed', { to: 'approved' }, { ifSeq: handle.log })
+```
+
+The server stores it only while the document is still at that position, and its `logSeq`
+then names exactly the content approved. If someone wrote in between, it is refused with
+`conflict`, as `rejected` with `record` set: show the person what changed, and let them
+approve again.
+
 ## Comments
 
 For a type with comments, `handle.comments` reads and writes the threads. For a type without,
@@ -613,7 +626,7 @@ if (body instanceof Y.Node) {
   const tools = createAgentTools(createDocumentAgent(editor, { plugins }))
 }
 handle.comments.reply(threadId, 'Fixed the dates.', claim)
-handle.appendRecord('status.changed', { to: 'ready' }, claim)
+handle.appendRecord('status.changed', { to: 'ready' }, { claim })
 ```
 
 - **`claimOrigin(claim)`** gives an origin. Every transaction made with it is sent in frames of

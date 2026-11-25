@@ -1676,7 +1676,16 @@ export class DocumentOwner {
       }
       // Sent again when its acknowledgement was lost: stored once, by the id
       // stored with it, so also after a restart or on another node
-      if (header.id === undefined || !this.recordIds.has(header.id)) {
+      const stored = header.id !== undefined && this.recordIds.has(header.id)
+      // Tied to the content it concerns: not once the document moved on
+      if (!stored && header.ifSeq !== undefined && header.ifSeq !== this.seq) {
+        this.sendTo(opening, ToClient.REJECTED, {
+          ref: opening.ref, seq: header.seq, code: 'conflict',
+          reason: `The document has changed since ${header.ifSeq}; it is at ${this.seq}`
+        })
+        return
+      }
+      if (!stored) {
         await this.appendRecord(actor, header.kind, header.data, opening.peer.id, header.id)
       }
       // Acknowledged like a change, so the client does not send it again
