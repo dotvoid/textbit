@@ -241,3 +241,7 @@ Each fix is listed here as it is merged, with its commit.
   keeps its backoff until a document has opened, connects at once on `setToken` or waking from
   `unauthenticated`, and gives a busy connection longer before taking it for dead. The default
   frame is 16 MiB.
+- Storage: an unload checkpoints only when the log moved; `host()` never gives the same JSON
+  twice; settling stores outside the document's queue, one at a time; a load past what the host
+  had settles; a failed append lets the document go, to be read again from the log; a client
+  more than 32 MiB behind is let go of (1013).
