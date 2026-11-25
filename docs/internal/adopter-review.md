@@ -307,6 +307,30 @@ Each fix is listed here as it is merged, with its commit.
   Reading the stream (`changes(after, limit)`), the outbox, and telling a reader behind a
   prune that there is a gap are 3.x, written into the contract.
 
+## Next, as the adopter ranks it (25 November 2026)
+
+Everything that changes a shape has landed. What lets an adopter switch, in their order:
+
+1. **Prereleases** on the `next` dist-tag: textbit `3.0.0-next.N`, the others `1.0.0-next.N`,
+   Y.js pinned exactly, so types, policies and server code are built against packages in CI and
+   Docker, not a checkout. The publishing workflow already sends a version with `-` to `next`.
+2. **Local copies in IndexedDB**, first of the 3.x work. Unsent and refused work survives a
+   reload and a browser restart; one owner per person across tabs; a copy is purged on another
+   incarnation, `not-found`, `not-allowed` and sign-out; and `handle.saving` tells "kept on
+   this device" apart from "stored". The 3.x list above has the rest of what to get right.
+3. **Reading the stream across documents,** `Storage.changes(after, limit)`, over the stored
+   positions, before the outbox built on it.
+4. **Model kinds,** in this order: a set of plain values, merged per value; `json`, a value set
+   whole, last writer wins; rules on values (number ranges, string lengths); `nullable`. Maps
+   and variants later.
+5. **Value rules through Standard Schema,** as server-plan.md plans: a field or a whole type
+   carries a validator (Zod, Valibot, ArkType) the server applies to written values. It covers
+   rules on values without a rule language of our own.
+6. **Create judged as the caller** (K3, then K4).
+
+Later: the React package (document and field hooks handling release, rebuilds and the
+generation key), and types inferred from `defineType`.
+
 ## At release
 
 - Versions: textbit 3.0.0, the other packages 1.0.0. The peer ranges on `@dotvoid/textbit`
