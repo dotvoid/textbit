@@ -509,6 +509,12 @@ export function createServer(options: ServerOptions): QuorumServer {
         report(error, { during: 'frame' })
       })
     })
+    // A frame over the limit, or one that is not WebSocket at all: the socket
+    // reports it as an error and closes. Without a listener the error would
+    // end the whole process, for everyone, on one client's frame.
+    socket.on('error', (error: Error) => {
+      report(error, { during: 'socket' })
+    })
     socket.on('close', () => {
       clearTimeout(connection.expiry)
       connections.delete(connection)
