@@ -95,7 +95,9 @@ Before 3.0, as they change a public shape:
   | 'not-found' }`, with the issues for `invalid`. No throw.
 - **K2, idempotent create.** For example `{ ifAbsent: true }`: a document already there with
   the same type answers `{ ok: true, existed: true, seq, incarnation }`, so a retry is safe.
-  State what creating a deleted id does, refused or a new incarnation, since ids are permanent.
+  Decided: creating an id that was deleted is refused with `exists`, as ids are permanent and
+  deleted means deleted. Today a delete removes every row but the lease, so this needs a
+  tombstone per deleted document: namespace, id, when and by whom, no content.
 
 3.x, as additions, unless K1 and K2 settle them:
 
