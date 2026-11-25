@@ -44,8 +44,9 @@ Three stores in it:
 - **unsent,** append-only rows: an update of a layer, or a record (with its id and `ifSeq`),
   in the order written, by the writer that wrote it. A row is written before the update is
   sent, so nothing is sent that is not kept.
-- **handed back,** what the server refused or what has no document to go to: the updates or
-  record, the reason, when. Listed by `client.handedBack()`, let go by the app.
+- **handed back,** what the server refused or what has no document to go to: why, when, what
+  the person wrote in a readable form, and the updates or record. Listed by
+  `client.handedBack()`, let go by the app with `client.letGo()`.
 
 ### Keeping it small
 
@@ -61,8 +62,24 @@ Safari after weeks without a visit. The guide says so.
 ### Letting go
 
 - **Another incarnation** at OPENED: the copy goes; its unsent work is handed back, as today.
-- **`not-found` and `not-allowed`:** the copy goes; the person's own unsent work is handed back
-  and kept as such. Only their own writes are kept, never the document.
+- **`not-found` and `not-allowed`:** the copy goes, and with it everything of the document.
+  What stays is what the person wrote themselves and never got stored, in a form they can read,
+  worked out from the copy before it goes:
+
+  ```ts
+  for (const work of await client.handedBack()) {
+    // { namespace: 'news', id: 'a-1', type: 'example/article',
+    //   why: 'deleted' | 'no-access' | 'replaced' | 'refused', at: 1764072000000,
+    //   written: [{ path: ['body'], text: 'Late addition about the harbour.' }],
+    //   updates: [...] }
+  }
+  ```
+
+  `written` holds only the text and values the person put in themselves, by field: not the
+  paragraph around it, nor anyone else's. A deleted document stays deleted, and a document they
+  may no longer read is not kept by the back door. The app shows it as theirs, says plainly
+  that the document itself is gone and why, and lets them copy it out or start a new document
+  from it (`client.create`, K4). `client.letGo(work)` removes it once they are done.
 - **Sign-out:** `client.forget()` deletes the person's database, the app having first listed
   what is handed back. A token for another person at WELCOME does not open the old one.
 
@@ -82,11 +99,9 @@ written: stored on the device, not yet on the server. Without `local` it stays `
 failed write to IndexedDB is reported with an event, and `saving` stays `offline`; an update
 listener never throws.
 
-## Decisions to take
+## Decided
 
-1. **Own work after `not-allowed` or a deletion:** keep the person's own unsent writes as
-   handed back until the app lets go (recommended, as nobody's work is lost), or let them go
-   with the copy.
-2. **A second tab on the same document:** writes as the first does, its unsent rows its own
-   (recommended), or opens read-only while another tab owns the copy.
-3. **Opt-in:** `local` given by the app (recommended), or on by default.
+1. **A person's own work outlives a document that goes:** kept as handed back, readable, only
+   what they wrote themselves, until the app lets it go.
+2. **A second tab on the same document writes as the first,** its unsent rows its own.
+3. **Opt-in:** the app gives `local`.
