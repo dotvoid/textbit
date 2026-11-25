@@ -7,8 +7,8 @@
 // attribute, changing it keeps the element, and what is anchored in it. Text is
 // formatted text, marks are formats, inline elements are child nodes; elements
 // holding elements hold them as child nodes. Documents written by textbit 2
-// (Y.js 13, slate-yjs) have the same shape with all properties in one
-// `properties` attribute, and are read as they are.
+// (Y.js 13, slate-yjs) keep all properties in one `properties` attribute: they
+// are read as values and started anew, not bound.
 import * as Y from '@y/y'
 import * as delta from 'lib0/delta'
 import { Element, Text, type Descendant } from 'slate'

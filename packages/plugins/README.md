@@ -159,7 +159,7 @@ textbit's upload marker shows it, if you place `Textbit.UploadMarker` in the edi
 
 | Option | Description |
 |--------|-------------|
-| `upload` | `(file: File) => Promise<{ src, width?, height?, alt? } \| undefined>` |
+| `upload` | `(file: File) => Promise<Upload \| undefined>`: `{ src, width?, height?, alt? }` for images, `{ src, title? }` for audio |
 | `accept` | MIME types. Image default: JPEG, PNG, GIF, WebP, AVIF. Audio default: MP3, MP4/AAC, Ogg, WAV, WebM. |
 | `maxSize` | Largest file, in bytes. |
 | `labels` | Action name, field labels and hints, and other text. |
@@ -207,7 +207,7 @@ tools.
 - Firefox's browser shortcut list could not be checked for the heading and list
   keys. They follow Google Docs.
 
-Every plugin takes `hotkey: false` (or `hotkeys` for `Text`) to remove a shortcut.
+Every plugin with a shortcut takes `hotkey: false` (or `hotkeys` for `Text`) to remove it.
 
 ## Credits
 

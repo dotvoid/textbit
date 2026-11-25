@@ -180,6 +180,18 @@ describe('deleting', () => {
     expect(await server.read('news', 'h-2')).toBeUndefined()
   })
 
+  it('passes on who deleted it', async () => {
+    const { store } = kept()
+    const cache = memory()
+    const by: Array<string | undefined> = []
+    const server = await start(host(store, {
+      cache: { ...cache, delete: (namespace, id, who) => (by.push(who), cache.delete(namespace, id, who)) }
+    }))
+    await server.create('news', 'h-9', 'example/article', { body: [paragraph('p', 'Calm.')] })
+    await server.delete('news', 'h-9', { principal: alice })
+    expect(by).toEqual(['person:alice'])
+  })
+
   it('lets an unload under way store first, then deletes what it stored', async () => {
     const { documents, store } = kept()
     let release = () => {}

@@ -74,7 +74,7 @@ export function host(store: HostStore, { cache }: { cache: Storage }): Storage {
       await cache.unloaded?.(document)
       await give(document)
     },
-    delete: async (namespace, id) => {
+    delete: async (namespace, id, by) => {
       for (const key of [...given.keys()]) {
         if (id === undefined ? key.startsWith(`${namespace}\u0000`) : key === `${namespace}\u0000${id}`) {
           given.delete(key)
@@ -82,7 +82,7 @@ export function host(store: HostStore, { cache }: { cache: Storage }): Storage {
       }
       // The documents first: a failure between leaves JSON of a deleted
       // document, never a document whose JSON is gone
-      await cache.delete(namespace, id)
+      await cache.delete(namespace, id, by)
       await store.delete(namespace, id)
     }
   }

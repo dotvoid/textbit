@@ -79,7 +79,8 @@ in textbit keeps it that way. It has:
 - the types a plugin definition needs: `TBPluginDefinition`, `TBElementSpec`, `TBAction`,
   `TBElementSchema` and the rest
 
-The main entry, `@dotvoid/textbit`, has all of these as well, for code that has React anyway.
+The main entry, `@dotvoid/textbit`, has all of these as well, for code that has React anyway,
+but core's `Text` plugin: it is among `Plugins` there.
 
 **`@dotvoid/textbit-plugins/definitions`** has every ready-made plugin with the same name and
 options as in the main entry, without its view.

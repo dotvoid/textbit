@@ -113,7 +113,7 @@ it can, what would be right.
 | `unknown-property` | warning | A property the schema does not declare |
 | `inline-not-allowed`, `mark-not-allowed` | error | Against the schema's `inlines` and `marks` |
 | `unknown-mark` | warning | No plugin provides the mark |
-| `would-change` | warning | The editor would change the block when it loads |
+| `would-change` | warning | The editor would change the block when it loads; an error when normalizing fails |
 
 ### Why `would-change`
 

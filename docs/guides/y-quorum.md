@@ -833,7 +833,7 @@ gives, their name by default; nothing else of the principal leaves the server. T
 only:
 
 ```ts
-createServer({ /* … */, presence: () => ({}) })
+createServer({ ...options, presence: () => ({}) })
 ```
 
 Following a namespace's presence names only the documents the follower may read, as

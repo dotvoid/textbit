@@ -14,7 +14,7 @@ What carries over, and what does not:
 
 - **Documents carry over.** A 2.x document in JSON opens in 3.0 as it is, and the ready-made
   plugins keep their names, options and formats. A document stored as Y.js 13 state by a 2.x
-  app loads in Y.js 14 as it is, see [Documents stored by 2.x](#documents-stored-by-2x).
+  app is read as a value and started anew, see [Documents stored by 2.x](#documents-stored-by-2x).
 - **2.x and 3.x cannot edit one document at once.** They use different versions of Y.js, which
   do not sync with each other. Move every user of a shared document, and the server, to 3.0
   together.
@@ -494,7 +494,7 @@ user interface, schemas and validation, and the y-quorum server. See
 
 ## Checklist
 
-1. Install the 3.0 packages and `@y/y` 14 and `@y/protocols`; remove `yjs`, `@slate-yjs/core`,
+1. Install the 3.0 packages and `@y/y` 14, `@y/protocols` and `lib0`; remove `yjs`, `@slate-yjs/core`,
    `@slate-yjs/react` and `y-protocols`.
 2. Move each plugin of your own to `element` and `view`: components and `asOwnElement` to
    `view.components`, tools to `view.tools`, `events` to `constraints.normalizeNode`.

@@ -137,7 +137,6 @@ themselves inline, so they read right without any stylesheet.
 | `.tb-nbsp` | A non-breaking space |
 | `.tb-newline` | A line break |
 | `.tb-agent-change`, `.tb-agent-fading` | Text an agent changed, and the same text as the change fades |
-| `.tb-suggested-delete` | Text a suggestion would remove |
 
 The styles package tells spelling errors and suggestions apart by line shape (wavy against
 dashed) and tint strength as well as colour, so they stay apart for people who do not tell
