@@ -328,6 +328,12 @@ who have written in the document, whose client id is held for them; a reader's w
 agent's and code's are refused instead, and an opening has at most 50 writes undone before its
 next ones are refused.
 
+Where the type has suggestions and the writer may suggest (`suggestions` not `'none'` in their
+capabilities), what was undone is then theirs as a suggestion: the server writes it into the
+fork, under a client id it holds for them, so it waits there for an editor to accept or reject,
+like any of their suggestions. A policy that makes a published document read-only can give its
+editors `suggestions: 'own'` for exactly this. The client is told with `suggested`.
+
 ### Agents' rights
 
 An agent reaches a document in one of two ways:

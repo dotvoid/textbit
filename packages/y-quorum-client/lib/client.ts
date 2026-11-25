@@ -120,9 +120,13 @@ export interface DocumentEvents {
    * A change was stored, and then undone by the server where the policy does
    * not allow it, a document made read-only while offline say: nothing to
    * rebuild, the undoing arrives as any change does. `updates` is the change
-   * as it was made, kept in the history too, for the app to offer again.
+   * as it was made, kept in the history too. `suggested` when the server made
+   * what it undid the writer's suggestion, in a type with suggestions and for
+   * a writer who may suggest: then there is nothing for the app to offer again.
    */
-  reverted: { code: ReasonCode, reason: string, paths: string[][], updates: Uint8Array[] }
+  reverted: {
+    code: ReasonCode, reason: string, paths: string[][], updates: Uint8Array[], suggested?: boolean
+  }
   /**
    * A layer was replaced after a refusal: for the content, bind to `handle.doc`
    * and `handle.awareness` again; for the fork, to `handle.suggestionsDoc`

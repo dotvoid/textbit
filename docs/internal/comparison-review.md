@@ -181,8 +181,9 @@ Client only, additive. Before 3.0.
 
 ### Work written where it may no longer be
 
-A person's write the policy no longer allows is stored, kept in the log, and repaired. It is
-then only in the log, and in what the app does with `reverted`. See the decision below.
+A person's write the policy no longer allows is stored, kept in the log, and repaired. Decided
+and done: where the type has suggestions and they may suggest, what was undone becomes their
+suggestion, waiting for an editor; otherwise it stays in the log and goes back to the app.
 
 ### History people can read
 
@@ -200,7 +201,3 @@ limits WELCOME gives, rather than being cut off. 3.x.
 Work handed back after its document was deleted and made again is today only in the app. With
 `client.create` (K4) it can become a document of its own, with its writer's history. 3.x.
 
-### Decision to take
-
-- What becomes of a person's write repaired away: only in the log, or also offered back, for
-  example as a suggestion in a type that has suggestions.

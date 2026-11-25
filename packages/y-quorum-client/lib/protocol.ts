@@ -306,7 +306,11 @@ export interface Headers {
     seq: number
     log: number
     /** Stored, then undone where the policy does not allow it: by the server's repair, which follows */
-    reverted?: { code: ReasonCode, reason: string, paths: string[][] }
+    /**
+     * Stored, then undone where the policy does not allow it; `suggested` when
+     * what was undone is the writer's suggestion now
+     */
+    reverted?: { code: ReasonCode, reason: string, paths: string[][], suggested?: boolean }
   }
   [ToClient.REJECTED]: { ref: number, seq: number, code: ReasonCode, reason: string }
   [ToClient.AWARENESS]: { ref: number }

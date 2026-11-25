@@ -260,6 +260,9 @@ export class DocumentOwner {
   private shadows = new Map<Layer, Y.Doc>()
   /** The client id each actor writes under from this process, by its key, `kind:id` */
   private transactClients = new Map<string, number>()
+  // The fork's own, apart: a client id written in both would meet itself when
+  // the content flows into the fork
+  private forkClients = new Map<string, number>()
   /** What people's writes left to repair, and when it is next repaired */
   private repairs = new Repairs()
   private repairing: ReturnType<typeof setTimeout> | undefined
@@ -628,11 +631,14 @@ export class DocumentOwner {
       opening.echo = undefined
     }
     if (judgement.revert && before) {
-      await this.revertWrite(before, update, judgement.revert.paths)
+      const suggested = await this.revertWrite(before, update, judgement.revert.paths, {
+        actor: actor!, roles: opening.roles
+      })
       const { reason } = judgement.revert
       const paths = judgement.revert.paths
       this.sendTo(opening, ToClient.ACK, {
-        ref: opening.ref, seq: header.seq, log, reverted: { code: 'not-allowed', reason, paths }
+        ref: opening.ref, seq: header.seq, log,
+        reverted: { code: 'not-allowed', reason, paths, ...(suggested ? { suggested: true } : {}) }
       })
       return 'committed'
     }
@@ -644,12 +650,15 @@ export class DocumentOwner {
    * Undoes, as the server's repair, what a stored write changed under the
    * given paths: a plain value back to what it was, inside a text field,
    * object or list what the write did there, a list item the write added
-   * removed. What the write did elsewhere stands.
+   * removed. What the write did elsewhere stands. True when what was taken
+   * back is the writer's suggestion now.
    */
-  private async revertWrite(before: Y.Doc, update: Uint8Array, paths: Path[]) {
+  private async revertWrite(
+    before: Y.Doc, update: Uint8Array, paths: Path[], writer: { actor: Actor, roles: string[] }
+  ): Promise<boolean> {
     const actor: Actor = { principal: REPAIRER }
     if (!(await this.writeAs(actor, before))) {
-      return
+      return false
     }
     const schema = this.type.content
     const root = before.get(CONTENT)
@@ -705,7 +714,7 @@ export class DocumentOwner {
     }
     const own = Y.createContentIds(Y.mergeIdSets(inserts), Y.mergeIdSets(deletes))
     if (own.inserts.isEmpty() && own.deletes.isEmpty()) {
-      return
+      return false
     }
     const repair = Y.intersectUpdateWithContentIds(Y.encodeStateAsUpdate(before, vector), own)
     await this.commit(actor, 'content', repair, {
@@ -713,6 +722,44 @@ export class DocumentOwner {
       refs: { reverted: paths.map((path) => path.join('.')).join(',') },
       paths: this.toShadow('content', repair)
     })
+    return this.suggestBack(writer.actor, writer.roles, own)
+  }
+
+  /**
+   * What a repair took back, offered again as its writer's suggestion, where
+   * the type has suggestions and they may suggest: their work stays in front
+   * of whoever reviews the document, not only in the log
+   */
+  private async suggestBack(actor: Actor, roles: string[], repaired: Y.ContentIds): Promise<boolean> {
+    if (!this.type.suggestions || (this.capabilitiesFor(actor, roles).suggestions ?? 'none') === 'none') {
+      return false
+    }
+    // Deleted content kept, as the fork keeps it: undoing a deletion brings it back
+    const fork = new Y.Doc({ gc: false })
+    Y.applyUpdate(fork, Y.encodeStateAsUpdate(this.layer('suggestions')))
+    if (!(await this.writeAs(actor, fork, this.forkClients))) {
+      return false
+    }
+    const vector = Y.encodeStateVector(fork)
+    const inserts: Y.IdSet[] = []
+    const deletes: Y.IdSet[] = []
+    const collect = (tr: Y.Transaction) => {
+      inserts.push(tr.insertSet)
+      deletes.push(tr.deleteSet)
+    }
+    fork.on('afterTransaction', collect)
+    try {
+      Y.undoContentIds(fork, repaired)
+    } finally {
+      fork.off('afterTransaction', collect)
+    }
+    const own = Y.createContentIds(Y.mergeIdSets(inserts), Y.mergeIdSets(deletes))
+    if (own.inserts.isEmpty() && own.deletes.isEmpty()) {
+      return false
+    }
+    const suggestion = Y.intersectUpdateWithContentIds(Y.encodeStateAsUpdate(fork, vector), own)
+    await this.commit(actor, 'suggestions', suggestion, { paths: this.toShadow('suggestions', suggestion) })
+    return true
   }
 
   // An update that arrived before what it depends on waits for it; the only
@@ -817,8 +864,8 @@ export class DocumentOwner {
    * here: claimed once, as any writer's, and kept for its later changes, so
    * they do not fill the claims. False when the id is someone else's.
    */
-  private async writeAs(actor: Actor, copy: Y.Doc): Promise<boolean> {
-    const held = this.transactClients.get(actorKey(actor.principal))
+  private async writeAs(actor: Actor, copy: Y.Doc, kept = this.transactClients): Promise<boolean> {
+    const held = kept.get(actorKey(actor.principal))
     if (held !== undefined) {
       copy.clientID = held
       return true
@@ -827,7 +874,7 @@ export class DocumentOwner {
     if (!(await this.storage.claimClient(namespace, id, copy.clientID, actorKey(actor.principal)))) {
       return false
     }
-    this.transactClients.set(actorKey(actor.principal), copy.clientID)
+    kept.set(actorKey(actor.principal), copy.clientID)
     return true
   }
 
