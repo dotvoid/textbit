@@ -406,34 +406,18 @@ seedField(ydoc.get('content'), value)
 ```
 
 y-quorum keeps a document as a typed tree, with the text in a field such as `body`, so a 2.x
-document goes in through its content as JSON. With `host` storage, load the stored state and
-hand over its value:
+document goes in through its content as JSON. Read each stored state once, and create the
+document from its value:
 
 ```ts
 import * as Y from '@y/y'
 import { fieldToValue } from '@dotvoid/textbit/headless'
-import { host, type HostStore } from '@dotvoid/y-quorum'
-import { sqlite } from '@dotvoid/y-quorum/sqlite'
 
-const articles: HostStore = {
-  async load(_namespace, id) {
-    const stored = await loadYjs13State(id)
-    if (!stored) {
-      return undefined
-    }
-    const doc = new Y.Doc()
-    Y.applyUpdate(doc, stored)
-    return { type: 'article', content: { body: fieldToValue(doc.get('content')) } }
-  },
-  async store(_namespace, id, document) {
-    await saveJson(id, document)
-  },
-  async delete(_namespace, id) {
-    await deleteJson(id)
-  }
+for (const { id, state } of await loadYjs13States()) {
+  const old = new Y.Doc()
+  Y.applyUpdate(old, state)
+  await server.create('articles', id, 'article', { body: fieldToValue(old.get('content')) })
 }
-
-const storage = host(articles, { cache: sqlite('cache.sqlite') })
 ```
 
 The document starts its history in y-quorum: what slate-yjs kept of who typed what does not come

@@ -34,7 +34,6 @@ export type {
   Storage,
   StoredDocument,
   SettledDocument,
-  SeedDocument,
   StoredMeta
 } from './types'
 export * from '@dotvoid/y-quorum-client/model'

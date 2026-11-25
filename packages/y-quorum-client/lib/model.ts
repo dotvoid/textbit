@@ -105,19 +105,10 @@ export const POSITION = '_pos'
  * Fills a new document's content from initial values: every field of the
  * schema is created, text fields included, empty where no value is given.
  * Throws, writing nothing, when a value does not fit its field, a required
- * one is missing or a key is not a field of the type. With `check: false`,
- * for content kept from before the type changed, what fits is written and
- * what does not is left out or kept as it is, for `fieldIssues` to find.
+ * one is missing or a key is not a field of the type.
  */
-export function createContent(
-  root: Y.Node,
-  schema: ObjectField,
-  initial: Record<string, unknown> = {},
-  options: { check?: boolean } = {}
-): void {
-  if (options.check !== false) {
-    refuse(valueIssue(schema, initial))
-  }
+export function createContent(root: Y.Node, schema: ObjectField, initial: Record<string, unknown> = {}): void {
+  refuse(valueIssue(schema, initial))
   const doc = root.doc
   const fill = () => fillObject(root, schema, initial)
   if (doc) {

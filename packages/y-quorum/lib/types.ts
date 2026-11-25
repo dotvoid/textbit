@@ -207,12 +207,6 @@ export interface Storage {
   settled?(document: SettledDocument): Promise<void>
   /** Called when a document is unloaded: a chance to store what was waiting */
   unloaded?(document: SettledDocument & { state: Uint8Array }): Promise<void>
-  /**
-   * A document this storage does not have, as JSON from elsewhere, e.g. the
-   * host's own database: the server creates it from that. A storage that
-   * wraps another passes it through.
-   */
-  seed?(namespace: string, id: string): Promise<SeedDocument | undefined>
   close?(): Promise<void>
 }
 
@@ -227,13 +221,6 @@ export interface SettledDocument {
   seq: number
   /** Made anew when the document is: a seq from another incarnation is not comparable */
   incarnation: string
-}
-
-/** What a document is created from when storage does not have it */
-export interface SeedDocument {
-  type: string
-  content: Record<string, unknown>
-  comments?: CommentThread[]
 }
 
 /** A server node, as other nodes reach it */
