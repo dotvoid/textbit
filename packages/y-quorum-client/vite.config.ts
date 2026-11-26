@@ -27,7 +27,8 @@ export default defineConfig({
       entry: {
         index: resolve(__dirname, 'lib/index.ts'),
         protocol: resolve(__dirname, 'lib/protocol.ts'),
-        model: resolve(__dirname, 'lib/model.ts')
+        model: resolve(__dirname, 'lib/model.ts'),
+        react: resolve(__dirname, 'lib/react/index.tsx')
       },
       formats: ['es', 'cjs'],
       fileName: (format, name) => `${name}.${format === 'es' ? 'js' : 'cjs'}`

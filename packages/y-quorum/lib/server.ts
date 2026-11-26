@@ -616,7 +616,9 @@ export function createServer(options: ServerOptions): QuorumServer {
     }
     socket.binaryType = 'arraybuffer'
     socket.on('message', (data: ArrayBuffer | Buffer) => {
-      const bytes = data instanceof ArrayBuffer ? new Uint8Array(data) : new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
+      const bytes = isArrayBuffer(data)
+        ? new Uint8Array(data as ArrayBuffer)
+        : new Uint8Array((data as Buffer).buffer, (data as Buffer).byteOffset, data.byteLength)
       connection.alive = true
       if (bytes.length > limits.frame) {
         refuse(connection, 'over-limit', 'Frame too large')
@@ -1459,4 +1461,10 @@ function fieldPaths(node: Y.Node, schema: ObjectField, at: Path = []): Path[] {
     }
   }
   return paths
+}
+
+// An ArrayBuffer, also one from another realm, which `instanceof` does not know
+function isArrayBuffer(data: unknown): boolean {
+  return data instanceof ArrayBuffer ||
+    Object.prototype.toString.call(data) === '[object ArrayBuffer]'
 }

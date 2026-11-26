@@ -2,6 +2,7 @@
   "compilerOptions": {
     "target": "ES2022",
     "lib": ["ES2022", "DOM"],
+    "jsx": "react-jsx",
     "types": ["node"],
     "module": "ESNext",
     "skipLibCheck": true,
@@ -18,6 +19,7 @@
       "@dotvoid/textbit-plugins/definitions": ["../plugins/lib/definitions.ts"],
       "@dotvoid/y-quorum-client/protocol": ["../y-quorum-client/lib/protocol.ts"],
       "@dotvoid/y-quorum-client/model": ["../y-quorum-client/lib/model.ts"],
+      "@dotvoid/y-quorum-client/react": ["../y-quorum-client/lib/react/index.tsx"],
       "@dotvoid/y-quorum-client": ["../y-quorum-client/lib/index.ts"],
       "@dotvoid/textbit-agent": ["../agent/lib/index.ts"]
     }
