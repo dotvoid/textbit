@@ -62,7 +62,9 @@ export const ToServer = {
   /** What agents wrote that nobody has reviewed; answered with RESULT */
   UNREVIEWED: 16,
   /** From another node only: a host's message for those with a document open there */
-  NODE_MESSAGE: 17
+  NODE_MESSAGE: 17,
+  /** Create a document, judged as the caller; answered with RESULT, a `CreateResult` */
+  CREATE: 18
 } as const
 
 /** Frames a server sends */
@@ -138,6 +140,19 @@ export interface Person {
 }
 
 /** A version of a document's content: its state at a position in the log */
+/**
+ * What creating a document did: made, at log position 0, or found with
+ * `ifAbsent`; or why not. `exists` also for an id that was deleted, as ids are
+ * never used again; `invalid` for an unknown type, a namespace or id that is
+ * not allowed, or JSON that does not fit the type or its rules; `not-allowed`
+ * where the policy does not let the caller write such a document, or for an
+ * actor the server keeps for itself; `not-found` outside the caller's
+ * namespaces, or where `authorize` gives them nothing.
+ */
+export type CreateResult =
+  | { ok: true, seq: number, incarnation: string, existed?: true }
+  | { ok: false, code: 'exists' | 'invalid' | 'not-allowed' | 'not-found', reason: string }
+
 export interface VersionInfo {
   id: string
   /** The log position it is at */
@@ -265,6 +280,9 @@ export interface Headers {
     ifSeq?: number
   }
   [ToServer.RPC]: { call: number, name: string, args: unknown }
+  [ToServer.CREATE]: {
+    call: number, namespace: string, id: string, type: string, initial?: Record<string, unknown>, ifAbsent?: boolean
+  }
   [ToServer.TOKEN]: { token: string }
   [ToServer.PING]: Record<string, never>
   [ToServer.MODE]: { ref: number, mode: 'reading' | 'editing', visible: boolean }

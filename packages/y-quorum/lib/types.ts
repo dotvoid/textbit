@@ -312,16 +312,8 @@ export interface CreateOptions {
   ifAbsent?: boolean
 }
 
-/**
- * What `create` did: the document made, at log position 0, or found with
- * `ifAbsent`; or why not. `exists` also for an id that was deleted, as ids are
- * never used again; `invalid` for an unknown type, a namespace or id that is
- * not allowed, or JSON that does not fit the type; `not-allowed` for an actor
- * the server keeps for itself; `not-found` for a caller who may not.
- */
-export type CreateResult =
-  | { ok: true, seq: number, incarnation: string, existed?: true }
-  | { ok: false, code: 'exists' | 'invalid' | 'not-allowed' | 'not-found', reason: string }
+import type { CreateResult } from '@dotvoid/y-quorum-client/protocol'
+export type { CreateResult }
 
 /** A server node, as other nodes reach it */
 export interface Node {
@@ -366,6 +358,20 @@ export interface ScopedServer {
   read(namespace: string, id: string): Promise<DocumentRead | undefined>
   /** As the caller; throws when they may not */
   appendRecord(namespace: string, id: string, kind: string, data: unknown): Promise<DocumentRecord>
+  /**
+   * Creates a document as the caller: within their namespaces, with roles
+   * `authorize` gives them for it (asked with its type), and only where the
+   * type's policy lets them write it as it would be, without a policy editors
+   * and owners. They are named as who made it, with `onBehalfOf` when a
+   * service makes it for a person.
+   */
+  create(
+    namespace: string,
+    id: string,
+    type: string,
+    initial?: Record<string, unknown>,
+    options?: { ifAbsent?: boolean, onBehalfOf?: Principal }
+  ): Promise<CreateResult>
 }
 
 /** What `transact` takes besides the change */

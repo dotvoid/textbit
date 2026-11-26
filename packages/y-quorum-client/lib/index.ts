@@ -11,6 +11,7 @@ export {
 export type {
   ActorClaim,
   Capabilities,
+  CreateResult,
   CommentRights,
   DocumentRecord,
   Layer,

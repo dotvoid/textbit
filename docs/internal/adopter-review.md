@@ -114,6 +114,10 @@ Before 3.0, as they change a public shape:
 - **K6, attribution:** the creator (with `onBehalfOf` for a service acting for a person) is who
   the first history entry and the register name, not the system.
 
+Done: K3, K4 and K6. The policy decides, on the content as it would be, with `paths` its
+fields; no `canCreate`. `client.create` is its own frame, answered with the result. Only a
+service gives `onBehalfOf`. K5 stays optional: `client.create` with `ifAbsent`, then `open`.
+
 ## Done
 
 Each fix is listed here as it is merged, with its commit.

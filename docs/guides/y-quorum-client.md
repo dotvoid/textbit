@@ -316,6 +316,26 @@ if (notes instanceof Y.Node) {
 
 `sharedOf(editor)?.release()` unbinds it. See [Without a user interface](./headless.md).
 
+## Creating documents
+
+```ts
+const made = await client.create('team-1', 'article-9', 'example/article', {
+  title: [{ id: 't', type: 'base/text', class: 'text', children: [{ text: 'Harbour' }] }],
+  status: 'draft'
+}, { ifAbsent: true })
+if (!made.ok) {
+  tell(made.code, made.reason)
+}
+```
+
+The server makes it as this client's person: within their namespaces, with the roles
+`authorize` gives them, where the type's policy lets them write it as it would be. It answers
+rather than throws: `{ ok: true, seq, incarnation }`, or `{ ok: false, code, reason }` with
+`exists`, `invalid`, `not-allowed` or `not-found`. It rejects only when the server could not
+be asked; `signal` and `timeout` work as for `open`. A create given up on may have been made
+all the same: with `ifAbsent`, asking again is safe, and a document of the type already there
+answers `existed: true`. Then open it as any other.
+
 ## Records and messages
 
 ```ts

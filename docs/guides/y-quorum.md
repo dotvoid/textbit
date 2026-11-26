@@ -247,6 +247,26 @@ Only storage that fails throws.
 there of the same type answers `{ ok: true, existed: true, seq, incarnation }`. A deleted one is
 still `exists`. `{ actor }` is who made it; otherwise the system.
 
+`server.create` is code in this process, trusted. To make a document as someone, use the
+server as them, `server.as(auth).create(...)`, as an `rpc` handler or a service would, or
+`client.create` from a client, which does the same over the socket. Then:
+
+- outside their namespaces, or where `authorize` (asked with the type being made) gives them
+  no roles, the answer is `not-found`;
+- the type's policy decides, as it would for writing the document as it would be: `next` is
+  the new content and `paths` its fields. Without a policy, editors and owners may. A policy
+  that lets writers make drafts but only editors publish refuses a writer's published one,
+  `not-allowed`;
+- they are named as who made it, in the register and the first history entry. A service
+  making a document for a person gives `{ onBehalfOf: person }`: both are named, and the
+  person's roles are the ones asked for. Only a service may.
+
+```ts
+const made = await client.create('team-1', id, 'example/article', { status: 'draft' }, {
+  ifAbsent: true, timeout: 10_000
+})
+```
+
 The type is stored with the document, and loading looks its definition up by that name: a
 server must have the type of every document it serves.
 

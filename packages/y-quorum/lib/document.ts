@@ -61,7 +61,7 @@ import { HistoryChain, keysOf } from './historyChain'
 /** The origin of the owner's repairs in its copies */
 const REPAIRED = { yQuorum: 'repair' }
 // The content as a policy reads it: JSON at a path, nothing to change it by
-function viewOf(root: Y.Node, schema: ObjectField): ContentView {
+export function viewOf(root: Y.Node, schema: ObjectField): ContentView {
   return { get: (path) => projection(root, schema, [path])[pathKey(path)] }
 }
 
