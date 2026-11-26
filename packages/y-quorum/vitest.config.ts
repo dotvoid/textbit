@@ -14,6 +14,7 @@ export default defineConfig({
         find: /^@dotvoid\/textbit-plugins\/definitions$/,
         replacement: resolve(__dirname, '../plugins/lib/definitions.ts')
       },
+      { find: /^@dotvoid\/y-quorum-client\/react$/, replacement: resolve(__dirname, '../y-quorum-client/lib/react/index.tsx') },
       { find: /^@dotvoid\/y-quorum-client\/(protocol|model)$/, replacement: resolve(__dirname, '../y-quorum-client/lib/$1.ts') },
       { find: /^@dotvoid\/y-quorum-client$/, replacement: resolve(__dirname, '../y-quorum-client/lib/index.ts') },
       { find: /^@dotvoid\/textbit-agent$/, replacement: resolve(__dirname, '../agent/lib/index.ts') }

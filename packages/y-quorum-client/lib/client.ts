@@ -568,8 +568,11 @@ export class QuorumClient implements Client {
       }
       this.lastReceived = Date.now()
       const data: unknown = event.data
-      if (data instanceof ArrayBuffer) {
-        this.receive(new Uint8Array(data))
+      // By its tag too: a socket from another realm, an iframe's or a
+      // polyfill's, hands over an ArrayBuffer `instanceof` does not know
+      const buffer = Object.prototype.toString.call(data) === '[object ArrayBuffer]'
+      if (data instanceof ArrayBuffer || buffer) {
+        this.receive(new Uint8Array(data as ArrayBuffer))
       } else if (ArrayBuffer.isView(data)) {
         this.receive(new Uint8Array(data.buffer, data.byteOffset, data.byteLength))
       }

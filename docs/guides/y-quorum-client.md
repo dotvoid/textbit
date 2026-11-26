@@ -741,6 +741,38 @@ An agent with a connection and a token of its own is simply a client whose princ
 agent. To let agents in over MCP, see
 [Agents over MCP](./agents-mcp.md#agents-at-a-y-quorum-server).
 
+## React
+
+`@dotvoid/y-quorum-client/react` opens and lets go of documents with the components that show
+them. React is needed only for this entry; the client itself never imports it.
+
+```tsx
+import { QuorumProvider, useDocument, useField, useSaving } from '@dotvoid/y-quorum-client/react'
+
+const App = () => <QuorumProvider client={client}><Article id='article-9' /></QuorumProvider>
+
+const Article = ({ id }: { id: string }) => {
+  const { handle, status, refusal, generation } = useDocument('team-1', id)
+  const stage = useField(handle, 'status')    // kept current as anyone changes it
+  const saving = useSaving(handle)            // 'saved', 'sending', 'kept-here', ...
+  if (!handle) {
+    return status === 'closed' ? <Gone why={refusal} /> : <Spinner />
+  }
+  // A rebuilt content is another Y.Doc: key the editor by the generation, so it binds again
+  const body = handle.content.getAttr('body')
+  return <Editor key={generation} field={body} stage={stage} saving={saving} />
+}
+```
+
+- **`useDocument(namespace, id, { create })`** opens the document while the component shows
+  it and releases it when it goes or the id changes; nothing is opened without an id.
+  `generation` changes when the content or the suggestions are rebuilt.
+- **`useField(handle, path)`** is a field's value, a text field, object, list or set as its
+  node, re-rendering when it changes.
+- **`useSaving`** and **`useSynced`** follow the handle's `saving` and `synced`.
+- **`useWatch(namespace, id, paths)`** watches fields of a document without opening it, for
+  lists.
+
 ## From Node
 
 The client works the same in Node 22 or later, which has `WebSocket` built in. A service writing to
