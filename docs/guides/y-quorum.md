@@ -147,7 +147,7 @@ and client read the same definition, so define types in a module both import.
 
 ```ts
 import {
-  boolean, date, defineType, id, list, number, object, oneOf, string, text
+  boolean, date, defineType, id, json, list, number, object, oneOf, set, string, text
 } from '@dotvoid/y-quorum'
 
 const task = object({
@@ -163,6 +163,8 @@ export const plan = defineType('example/plan', {
     status: oneOf(['draft', 'ready', 'published']),
     due: date({ optional: true }),
     meta: object({ slug: string(), words: number({ optional: true }) }),
+    tags: set(),
+    settings: json({ optional: true }),
     tasks: list(task, { key: 'id' })
   }),
   records: { 'status.changed': { description: 'The plan moved on' } },
@@ -180,10 +182,26 @@ The client has the same functions in `@dotvoid/y-quorum-client/model`.
   strings or numbers, and `1` is not `'1'`. A plain value is held as a Y.js attribute: two people
   setting it at once end with one value, the same on every client. One that is not optional is
   required: `server.create` refuses a document without it, and a person who removes it gets
-  it back.
+  it back. `{ nullable: true }` lets it hold `null`, a value of its own, apart from not being
+  there at all.
+- **`json()`** is any plain JSON, set whole: the last writer's value wins, nothing is merged
+  inside it. For what is replaced rather than edited together, such as a shape, settings or
+  generated metadata.
+- **`set()`** is strings, each there or not: two people adding or removing different ones at
+  once both keep their change. `set({ values: [...] })` allows only those. As JSON it is an
+  array, in order. Change one with `node.setAttr('winter', true)` and `node.deleteAttr('winter')`
+  on the set's node, never by writing the whole array.
 - **The type is closed.** An attribute the type does not have is refused, from anyone, and so
   is replacing or removing a text field, object or list that is there: that would lose what
   others type in it at the same time. No merge of valid writes does either.
+- **Rules on values.** Any field, `object` and `list` included, takes a validator in the
+  [Standard Schema](https://standardschema.dev) form, as Zod, Valibot and ArkType make them:
+  `number({ schema: z.number().max(1000) })`, or `object({...}, { schema })` for the content
+  as a whole. The server checks every write against the rules of the fields it touches, as
+  JSON, and `server.create` checks them all. A person's write that breaks one is stored and
+  undone, as one the policy does not allow, and the client is told with `reverted`; an
+  agent's or code's is refused as `invalid`. Only what a write breaks counts: a document that
+  broke a rule already, its rule changed since, still takes writes.
 - **`text()`** is one textbit body, anywhere in the tree, inside list items too.
   `text({ plugins: 'singleLine' })` names the plugin configuration editors use for it. The
   name is yours: the server keeps it, the MCP module looks it up in the plugins it is given,

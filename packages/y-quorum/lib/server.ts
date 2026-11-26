@@ -25,6 +25,8 @@ import {
   actorKey,
   attributionsOf,
   createContent,
+  hasRules,
+  ruleIssues,
   seedComments,
   type CommentAuthor,
   type CommentThread
@@ -232,6 +234,11 @@ export function createServer(options: ServerOptions): QuorumServer {
       createContent(doc.get('content'), type.content, initial)
     } catch (error) {
       return invalid(error instanceof Error ? error.message.replace(/^y-quorum: /, '') : String(error))
+    }
+    // And the rules its fields carry
+    const broken = hasRules(type.content) ? await ruleIssues(doc.get('content'), type.content) : []
+    if (broken.length) {
+      return invalid(broken.map(({ message }) => message).join('; '))
     }
     // Comments are a Y.Doc of their own beside the content
     const commentsDoc = new Y.Doc()

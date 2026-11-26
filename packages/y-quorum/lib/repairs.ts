@@ -22,7 +22,9 @@ import {
 import type { Principal } from '@dotvoid/y-quorum-client/protocol'
 import {
   fieldIssues,
+  isNode,
   itemsOf,
+  setIssue,
   pathOf,
   POSITION,
   projection,
@@ -240,7 +242,7 @@ export function repair(
       }
       if (valueIssue(field, before) === undefined) {
         writeField(parent.value, key, field, before)
-      } else if (field.kind === 'text' || field.kind === 'object' || field.kind === 'list') {
+      } else if (isNode(field)) {
         writeField(parent.value, key, field, emptyOf(field))
       } else {
         // No value it had fits: a required one cannot be made up, so it goes
@@ -322,6 +324,20 @@ export function shapeChange(
       return 'Changes what the type does not have'
     }
     const at = resolvePath(after, schema, path)
+    // A set holds strings it allows, each `true` while it is there
+    if (at?.field.kind === 'set') {
+      for (const key of keys) {
+        const there = key === null ? undefined : node.getAttr(key)
+        if (key === null || there === undefined) {
+          continue
+        }
+        const issue = there === true ? setIssue(at.field, [key]) : `${JSON.stringify(key)} must be true or absent`
+        if (issue) {
+          return `${path.join('.')}: ${issue}`
+        }
+      }
+      continue
+    }
     // Inside a text field the rules are textbit's
     if (at?.field.kind !== 'object') {
       continue
@@ -337,7 +353,7 @@ export function shapeChange(
         if (!(item && key === POSITION) && node.getAttr(key) !== undefined) {
           return `${named} is not a field of the type`
         }
-      } else if (field.kind === 'text' || field.kind === 'object' || field.kind === 'list') {
+      } else if (isNode(field)) {
         if (resolvePath(before, schema, [...path, key])?.value instanceof Y.Node) {
           return `${named} may not be replaced or removed; change what it holds instead`
         }

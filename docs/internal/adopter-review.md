@@ -325,10 +325,12 @@ Everything that changes a shape has landed. What lets an adopter switch, in thei
    `pruned` in the stream.
 4. **Model kinds,** in this order: a set of plain values, merged per value; `json`, a value set
    whole, last writer wins; rules on values (number ranges, string lengths); `nullable`. Maps
-   and variants later.
+   and variants later. Done: `set()`, `json()`, `nullable`; ranges and lengths through
+   Standard Schema (5).
 5. **Value rules through Standard Schema,** as server-plan.md plans: a field or a whole type
    carries a validator (Zod, Valibot, ArkType) the server applies to written values. It covers
-   rules on values without a rule language of our own.
+   rules on values without a rule language of our own. Done: `schema` on any field; a person's breaking
+   write is undone as a policy refusal is, anyone else's refused `invalid`.
 6. **Create judged as the caller** (K3, then K4).
 
 Later: the React package (document and field hooks handling release, rebuilds and the
