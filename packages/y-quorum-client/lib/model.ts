@@ -17,52 +17,103 @@ import type { Descendant } from 'slate'
 export * from './comments'
 export * from './attributions'
 
-export type ScalarKind = 'string' | 'number' | 'boolean' | 'date' | 'dateTime' | 'id'
+export type ScalarKind = 'string' | 'number' | 'boolean' | 'date' | 'dateTime' | 'id' | 'json'
 
-export interface ScalarField {
+/**
+ * A validator in the Standard Schema form, as Zod, Valibot and ArkType make
+ * them: rules on a field's value the server applies to every write
+ */
+export interface StandardSchema {
+  readonly '~standard': {
+    readonly version: 1
+    readonly vendor: string
+    readonly validate: (value: unknown) => StandardResult | Promise<StandardResult>
+  }
+}
+
+export type StandardResult =
+  | { readonly value: unknown, readonly issues?: undefined }
+  | { readonly issues: ReadonlyArray<{ readonly message: string }> }
+
+/** Rules on a field's value beyond its kind, any field: see `StandardSchema` */
+interface Ruled {
+  schema?: StandardSchema
+}
+
+export interface ScalarField extends Ruled {
   kind: ScalarKind | 'oneOf'
   /** For `oneOf`: the values allowed */
   values?: readonly (string | number)[]
   optional?: boolean
+  /** `null` is a value it may hold */
+  nullable?: boolean
 }
 
-export interface TextField {
+export interface TextField extends Ruled {
   kind: 'text'
   /** The name of the plugin configuration editors use for it, e.g. `'singleLine'` */
   plugins?: string
 }
 
-export interface ObjectField {
+export interface ObjectField extends Ruled {
   kind: 'object'
   fields: Record<string, Field>
 }
 
-export interface ListField {
+export interface ListField extends Ruled {
   kind: 'list'
   of: ObjectField
   /** The field of each item that is its id, unique in the list */
   key: string
 }
 
-export type Field = ScalarField | TextField | ObjectField | ListField
+/**
+ * Strings, each there or not: two people adding or removing different ones at
+ * once both keep their change. As JSON, an array in order.
+ */
+export interface SetField extends Ruled {
+  kind: 'set'
+  /** The strings allowed, when only some are */
+  values?: readonly string[]
+}
 
-export const string = (options: { optional?: boolean } = {}): ScalarField => ({ kind: 'string', ...options })
-export const number = (options: { optional?: boolean } = {}): ScalarField => ({ kind: 'number', ...options })
-export const boolean = (options: { optional?: boolean } = {}): ScalarField => ({ kind: 'boolean', ...options })
+export type Field = ScalarField | TextField | ObjectField | ListField | SetField
+
+/** Whether a field is a node of its own in the document, rather than a value */
+export function isNode(field: Field): field is TextField | ObjectField | ListField | SetField {
+  return field.kind === 'text' || field.kind === 'object' || field.kind === 'list' || field.kind === 'set'
+}
+
+type ScalarOptions = { optional?: boolean, nullable?: boolean, schema?: StandardSchema }
+
+export const string = (options: ScalarOptions = {}): ScalarField => ({ kind: 'string', ...options })
+export const number = (options: ScalarOptions = {}): ScalarField => ({ kind: 'number', ...options })
+export const boolean = (options: ScalarOptions = {}): ScalarField => ({ kind: 'boolean', ...options })
 /** A day, as `2026-12-01` */
-export const date = (options: { optional?: boolean } = {}): ScalarField => ({ kind: 'date', ...options })
+export const date = (options: ScalarOptions = {}): ScalarField => ({ kind: 'date', ...options })
 /** A moment, as `2026-12-01T09:30Z` or `2026-12-01T10:30:00+01:00`: always with its zone */
-export const dateTime = (options: { optional?: boolean } = {}): ScalarField =>
+export const dateTime = (options: ScalarOptions = {}): ScalarField =>
   ({ kind: 'dateTime', ...options })
 export const id = (): ScalarField => ({ kind: 'id' })
 /** One of the values given: strings or numbers */
 export const oneOf = (
   values: readonly (string | number)[],
-  options: { optional?: boolean } = {}
+  options: ScalarOptions = {}
 ): ScalarField => ({ kind: 'oneOf', values, ...options })
-export const text = (options: { plugins?: string } = {}): TextField => ({ kind: 'text', ...options })
-export const object = (fields: Record<string, Field>): ObjectField => ({ kind: 'object', fields })
-export const list = (of: ObjectField, options: { key: string }): ListField => ({ kind: 'list', of, key: options.key })
+/**
+ * Any JSON, set whole: the last writer's value wins. For what is replaced,
+ * not merged, such as a shape, settings or generated metadata.
+ */
+export const json = (options: ScalarOptions = {}): ScalarField => ({ kind: 'json', ...options })
+/** Strings, each there or not, merged per value: tags, aliases, roles */
+export const set = (options: { values?: readonly string[], schema?: StandardSchema } = {}): SetField =>
+  ({ kind: 'set', ...options })
+export const text = (options: { plugins?: string, schema?: StandardSchema } = {}): TextField =>
+  ({ kind: 'text', ...options })
+export const object = (fields: Record<string, Field>, options: { schema?: StandardSchema } = {}): ObjectField =>
+  ({ kind: 'object', fields, ...options })
+export const list = (of: ObjectField, options: { key: string, schema?: StandardSchema }): ListField =>
+  ({ kind: 'list', of, ...options })
 
 /** A document type: its content, and the layers beside it it uses */
 export interface TypeDefinition {
@@ -130,6 +181,8 @@ function fillObject(node: Y.Node, schema: ObjectField, values: Record<string, un
       d = d.setAttr(key, new Y.Node('object'))
     } else if (field.kind === 'list') {
       d = d.setAttr(key, new Y.Node('list'))
+    } else if (field.kind === 'set') {
+      d = d.setAttr(key, new Y.Node('set'))
     } else if (value !== undefined) {
       d = d.setAttr(key, value)
     }
@@ -145,6 +198,12 @@ function fillObject(node: Y.Node, schema: ObjectField, values: Record<string, un
       seedField(child, value as Descendant[])
     } else if (field.kind === 'object') {
       fillObject(child, field, isRecord(value) ? value : {})
+    } else if (field.kind === 'set' && Array.isArray(value)) {
+      for (const member of value) {
+        if (typeof member === 'string') {
+          child.setAttr(member, true)
+        }
+      }
     } else if (field.kind === 'list' && Array.isArray(value)) {
       let previous: string | undefined
       // Items that are not objects with their key are left out, as a value
@@ -254,7 +313,18 @@ function fieldToJSON(value: unknown, field: Field): unknown {
   if (field.kind === 'list') {
     return value instanceof Y.Node ? itemsOf(value, field).map((item) => toJSON(item, field.of)) : []
   }
+  if (field.kind === 'set') {
+    return value instanceof Y.Node ? membersOf(value) : []
+  }
   return value
+}
+
+/** The strings a set holds, in order */
+export function membersOf(node: Y.Node): string[] {
+  return Object.entries(node.getAttrs() as Record<string, unknown>)
+    .filter(([, there]) => there === true)
+    .map(([member]) => member)
+    .sort()
 }
 
 /** The node or value at a path, and the schema of what is there */
@@ -363,6 +433,9 @@ export function valueFits(field: ScalarField, value: unknown): boolean {
   if (value === undefined) {
     return field.optional === true
   }
+  if (value === null) {
+    return field.nullable === true
+  }
   switch (field.kind) {
     case 'string':
       return typeof value === 'string'
@@ -379,7 +452,26 @@ export function valueFits(field: ScalarField, value: unknown): boolean {
     case 'oneOf':
       return (typeof value === 'string' || typeof value === 'number') &&
         (field.values ?? []).includes(value)
+    case 'json':
+      return isJSON(value)
   }
+}
+
+// Plain JSON: what survives a round trip through JSON.stringify unchanged
+function isJSON(value: unknown): boolean {
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') {
+    return true
+  }
+  if (typeof value === 'number') {
+    return Number.isFinite(value)
+  }
+  if (Array.isArray(value)) {
+    return value.every(isJSON)
+  }
+  if (isRecord(value) && Object.getPrototypeOf(value) === Object.prototype) {
+    return Object.values(value).every(isJSON)
+  }
+  return false
 }
 
 // An ISO 8601 date, with a time or without
@@ -431,7 +523,7 @@ function checkObject(
   for (const [key, field] of Object.entries(schema.fields)) {
     const value = node.getAttr(key)
     const at = [...path, key]
-    if (field.kind === 'text' || field.kind === 'object' || field.kind === 'list') {
+    if (isNode(field)) {
       if (!(value instanceof Y.Node)) {
         issues.push({ path: at, code: 'slot', message: `${at.join('.')} must be ${a(field.kind)}` })
       } else if (field.kind === 'object') {
@@ -462,8 +554,8 @@ function checkList(node: Y.Node, schema: ListField, path: Path, issues: FieldIss
   }
 }
 
-function a(kind: 'text' | 'object' | 'list'): string {
-  return kind === 'text' ? 'a text field' : kind === 'object' ? 'an object' : 'a list'
+function a(kind: 'text' | 'object' | 'list' | 'set'): string {
+  return { text: 'a text field', object: 'an object', list: 'a list', set: 'a set' }[kind]
 }
 
 function expected(field: ScalarField): string {
@@ -476,7 +568,8 @@ function expected(field: ScalarField): string {
   if (field.kind === 'dateTime') {
     return 'a date and time with its zone, such as 2026-12-01T09:30Z'
   }
-  return field.kind === 'id' ? 'an id' : `a ${field.kind}`
+  const what = field.kind === 'id' ? 'an id' : field.kind === 'json' ? 'plain JSON' : `a ${field.kind}`
+  return field.nullable ? `${what} or null` : what
 }
 
 /**
@@ -509,6 +602,16 @@ export function valueIssue(field: Field, value: unknown, path: Path = []): strin
     }
     return undefined
   }
+  if (field.kind === 'set') {
+    if (value === undefined) {
+      return undefined
+    }
+    if (!Array.isArray(value) || value.some((member) => typeof member !== 'string')) {
+      return `${at} must be a list of strings`
+    }
+    const outside = setIssue(field, value as string[])
+    return outside ? `${at}: ${outside}` : undefined
+  }
   if (field.kind === 'list') {
     if (value === undefined) {
       return undefined
@@ -539,6 +642,62 @@ export function valueIssue(field: Field, value: unknown, path: Path = []): strin
   return valueFits(field, value) ? undefined : `${at} must be ${expected(field)}`
 }
 
+/** Whether any field of a type has rules of its own (`schema`) */
+export function hasRules(field: Field): boolean {
+  if (field.schema) {
+    return true
+  }
+  if (field.kind === 'object') {
+    return Object.values(field.fields).some(hasRules)
+  }
+  return field.kind === 'list' && hasRules(field.of)
+}
+
+/**
+ * Where a document breaks the rules its type's fields carry (`schema`), by
+ * field: those on the paths given, inside them and above them, or all of
+ * them. Each field's value is checked as JSON.
+ */
+export async function ruleIssues(
+  root: Y.Node, schema: ObjectField, paths?: readonly Path[]
+): Promise<Array<{ path: Path, message: string }>> {
+  const issues: Array<{ path: Path, message: string }> = []
+  const within = (inner: Path, outer: Path) => outer.every((segment, index) => inner[index] === segment)
+  const touched = (at: Path) => !paths || paths.some((path) => within(path, at) || within(at, path))
+  const visit = async (value: unknown, field: Field, at: Path): Promise<void> => {
+    if (!touched(at)) {
+      return
+    }
+    if (field.schema) {
+      const result = await field.schema['~standard'].validate(fieldToJSON(value, field))
+      if (result.issues) {
+        const message = result.issues.map((issue) => issue.message).join('; ') || 'Not allowed by the type'
+        issues.push({ path: at, message: at.length ? `${at.join('.')}: ${message}` : message })
+      }
+    }
+    if (field.kind === 'object' && value instanceof Y.Node) {
+      for (const [key, inner] of Object.entries(field.fields)) {
+        await visit(value.getAttr(key), inner, [...at, key])
+      }
+    } else if (field.kind === 'list' && value instanceof Y.Node) {
+      for (const item of itemsOf(value, field)) {
+        await visit(item, field.of, [...at, `#${String(item.getAttr(field.key))}`])
+      }
+    }
+  }
+  await visit(root, schema, [])
+  return issues
+}
+
+/** Why strings may not be in a set, or nothing when they may */
+export function setIssue(field: SetField, members: readonly string[]): string | undefined {
+  const outside = field.values ? members.find((member) => !field.values!.includes(member)) : undefined
+  if (outside !== undefined) {
+    return `${JSON.stringify(outside)} is not one of ${field.values!.map((value) => JSON.stringify(value)).join(', ')}`
+  }
+  return members.some((member) => member === '') ? 'an empty string is not a member' : undefined
+}
+
 function refuse(issue: string | undefined) {
   if (issue) {
     throw new Error(`y-quorum: ${issue}`)
@@ -555,12 +714,12 @@ function refuse(issue: string | undefined) {
  */
 export function writeField(node: Y.Node, key: string, field: Field, value: unknown): void {
   refuse(valueIssue(field, value, [key]))
-  const structural = field.kind === 'text' || field.kind === 'object' || field.kind === 'list'
+  const structural = isNode(field)
   if (structural && node.getAttr(key) instanceof Y.Node) {
     throw new Error(`y-quorum: ${key} is there already; change what it holds instead`)
   }
   const write = () => {
-    const plain = field.kind !== 'text' && field.kind !== 'object' && field.kind !== 'list'
+    const plain = !isNode(field)
     if (value === undefined && plain) {
       node.deleteAttr(key)
       return

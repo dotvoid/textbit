@@ -34,6 +34,9 @@ import {
   actorKey,
   agentContent,
   attributionsOf,
+  hasRules,
+  isNode,
+  ruleIssues,
   unreviewed,
   type Unreviewed,
   pathOf,
@@ -255,6 +258,8 @@ export class DocumentOwner {
   private versions: VersionInfo[]
   /** The history as it is written: the entry being folded, and the last sealed */
   private readonly chain: HistoryChain
+  /** Whether the type's fields carry rules of their own, checked on every write */
+  private readonly ruled: boolean
   /** The content people have reviewed */
   private reviewed: Y.IdSet
   private seq: number
@@ -295,6 +300,7 @@ export class DocumentOwner {
       this.layers.set('suggestions', new Y.Doc({ gc: false, isSuggestionDoc: true }))
     }
     this.versions = stored.versions ?? []
+    this.ruled = hasRules(this.type.content)
     this.chain = new HistoryChain({
       doc: `${this.namespace}/${this.id}`,
       serial: (task) => this.serial(task),
@@ -649,8 +655,7 @@ export class DocumentOwner {
     const plain: Array<{ parent: Y.Node, key: string, value: unknown }> = []
     for (const path of paths) {
       const resolved = resolvePath(root, schema, path)
-      const field = resolved?.field.kind
-      if (resolved && field !== 'text' && field !== 'object' && field !== 'list') {
+      if (resolved && !isNode(resolved.field)) {
         const parent = resolvePath(root, schema, path.slice(0, -1))?.value
         if (parent instanceof Y.Node) {
           plain.push({ parent, key: path[path.length - 1], value: resolved.value })
@@ -1066,6 +1071,23 @@ export class DocumentOwner {
         return { layer, claims, revert: { paths: forbidden.length ? forbidden : paths, reason } }
       }
       return refuse(reason)
+    }
+    // The rules the type's fields carry: a write that breaks one goes as one
+    // the policy does not allow does. Only what this write broke counts, so a
+    // document that broke a rule before, its rule changed say, still takes writes.
+    if (this.ruled) {
+      const before = new Set((await ruleIssues(this.root, this.type.content, paths)).map(({ message }) => message))
+      const broken = (await ruleIssues(root, this.type.content, paths)).filter(({ message }) => !before.has(message))
+      if (broken.length) {
+        const reason = broken.map(({ message }) => message).join('; ')
+        const person = actor.principal.kind === 'person' && from?.writer === true && kind === undefined
+        if (person && from && (from.reverts ?? 0) < REVERTS_PER_OPENING) {
+          from.reverts = (from.reverts ?? 0) + 1
+          return { layer, claims, revert: { paths: broken.map(({ path }) => path), reason } }
+        }
+        reset()
+        return { code: 'invalid', reason }
+      }
     }
     // A person's write is repaired afterwards, not refused for its values;
     // an agent's or code's is checked first

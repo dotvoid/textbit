@@ -12,7 +12,9 @@ import { Element, Node, type Editor } from 'slate'
 import { createTextbitEditor, sharedOf, suggestedChanges, type TBPluginDefinition } from '@dotvoid/textbit/headless'
 import { createAgentPresence, createAgentTools, createDocumentAgent, type AgentPresence, type AgentTool, type DocumentAgent } from '@dotvoid/textbit-agent'
 import { createClient, type Client, type DocumentHandle } from '@dotvoid/y-quorum-client'
-import { resolvePath, toJSON, valueFits, type Field, type ObjectField, type TypeDefinition } from '@dotvoid/y-quorum-client/model'
+import {
+  isNode, membersOf, resolvePath, setIssue, toJSON, valueFits, type Field, type ObjectField, type TypeDefinition
+} from '@dotvoid/y-quorum-client/model'
 import type { ActorClaim } from '@dotvoid/y-quorum-client/protocol'
 
 /** What an agent may do in a document, beyond what the person may: the host's say */
@@ -358,8 +360,8 @@ export function createMcpModule(options: McpModuleOptions): McpModule {
     },
     {
       name: 'document_set_field',
-      description: 'Set a plain field (not a text field) of the document, by its dot path, e.g. status or meta.slug.',
-      input: { doc: docInput.doc, path: { type: 'string' }, value: { description: 'The new value: a string, number or boolean' } },
+      description: 'Set a plain field (not a text field) of the document, by its dot path, e.g. status or meta.slug. For a set of strings, give them all as an array.',
+      input: { doc: docInput.doc, path: { type: 'string' }, value: { description: 'The new value: a string, number, boolean or JSON; for a set, an array of strings' } },
       required: ['doc', 'path', 'value'],
       readOnly: false,
       handler: async (caller, input) => {
@@ -370,7 +372,32 @@ export function createMcpModule(options: McpModuleOptions): McpModule {
         const key = path.pop()!
         const parent = resolvePath(document.handle.content, type.content, path)
         const field = parent?.field.kind === 'object' ? parent.field.fields[key] : undefined
-        if (!parent || !(parent.value instanceof Y.Node) || !field || field.kind === 'text' || field.kind === 'object' || field.kind === 'list') {
+        if (field?.kind === 'set' && parent?.value instanceof Y.Node) {
+          const members = parent.value.getAttr(key)
+          const wanted = input.value
+          const issue = Array.isArray(wanted) && wanted.every((member) => typeof member === 'string')
+            ? setIssue(field, wanted)
+            : 'give the members as an array of strings'
+          if (issue || !(members instanceof Y.Node)) {
+            throw new ToolError('invalid', `${input.path}: ${issue ?? 'not there'}`)
+          }
+          // Only what differs, so it merges with others' changes to the set
+          const next = new Set(wanted as string[])
+          document.handle.doc.transact(() => {
+            for (const member of membersOf(members)) {
+              if (!next.has(member)) {
+                members.deleteAttr(member)
+              }
+            }
+            for (const member of next) {
+              if (members.getAttr(member) !== true) {
+                members.setAttr(member, true)
+              }
+            }
+          }, document.origin)
+          return `Set ${input.path}.`
+        }
+        if (!parent || !(parent.value instanceof Y.Node) || !field || isNode(field)) {
           throw new ToolError('invalid', `No plain field ${input.path}`)
         }
         if (!valueFits(field, input.value)) {
