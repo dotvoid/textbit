@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from '@y/y'
 import { TEXTBIT_2_DOCUMENT } from './_textbit2'
-import { Editor, Node, Path, Text, Transforms, createEditor } from 'slate'
+import { Editor, Element, Node, Path, Text, Transforms, createEditor } from 'slate'
 import { bindField, prepareBinding } from '../../lib/yjs/binding'
 import { blocksOf, canonical, comparable, seedField, fieldToValue as toSlateValue } from '../../lib/yjs/model'
 import { hashNode } from '../../lib/utils/hashNode'
@@ -222,13 +222,64 @@ const SEEDS = Number(process.env.SPIKE_SEEDS ?? 5)
 const STEPS = Number(process.env.SPIKE_STEPS ?? 300)
 
 describe('convergence under random edits', () => {
-  for (const live of [true, false]) {
-    for (let seed = 1; seed <= SEEDS; seed++) {
-      it(`${live ? 'live' : 'delayed'} sync, seed ${seed}`, () => {
-        fuzz(seed, live, STEPS)
-      })
+  const variants: Array<[string, Variant]> = [
+    ['', {}],
+    [' with undo and redo', { undo: true }],
+    [' with a normalizer that deletes', { normalizer: true }],
+    [' while one editor composes', { compose: true }],
+    [' with all of them', { undo: true, normalizer: true, compose: true }]
+  ]
+  for (const [name, variant] of variants) {
+    for (const live of [true, false]) {
+      for (let seed = 1; seed <= SEEDS; seed++) {
+        it(`${live ? 'live' : 'delayed'} sync${name}, seed ${seed}`, () => {
+          fuzz(seed, live, STEPS, variant)
+        })
+      }
     }
   }
+})
+
+describe('remote changes arriving together', () => {
+  it('two remote updates in one tick, one splitting the block the other types in', () => {
+    const network = new Network({ live: false })
+    const a = seeded()
+    network.add(a.doc)
+    const b = network.add(new Y.Doc())
+    network.flush()
+    const writer = makeAndBind(a.field)
+    const reader = makeEditor()
+    const binding = bindField(reader, b.get('body'))
+    Transforms.insertText(writer, 'Old ', { at: { path: [0, 0], offset: 0 } })
+    Transforms.splitNodes(writer, { at: { path: [0, 0], offset: 2 }, always: true })
+    Transforms.setNodes(writer, { id: newId() } as Partial<SlateElement>, { at: [1] })
+    expect(network.queue.length).toBeGreaterThan(1)
+    network.flush()
+    expect(binding.check()).toBe(true)
+    expect(comparable(blocksOf(reader.children))).toBe(comparable(blocksOf(writer.children)))
+  })
+
+  it('a remote update in the middle of the editor’s own transform', () => {
+    const network = new Network({ live: false })
+    const a = seeded()
+    network.add(a.doc)
+    const b = network.add(new Y.Doc())
+    network.flush()
+    const local = makeAndBind(b.get('body'))
+    const binding = bindField(makeEditor(), b.get('body'))
+    const other = makeAndBind(a.field)
+    Transforms.insertText(other, 'Theirs ', { at: { path: [0, 0], offset: 0 } })
+    Editor.withoutNormalizing(local, () => {
+      Transforms.insertText(local, 'Mine ', { at: { path: [0, 0], offset: 0 } })
+      network.flush()
+      Transforms.insertText(local, ' too', { at: Editor.end(local, [0]) })
+    })
+    network.flush()
+    expect(binding.check()).toBe(true)
+    expect(comparable(blocksOf(local.children))).toBe(comparable(blocksOf(other.children)))
+    expect(Node.string(local.children[0])).toContain('Mine ')
+    expect(Node.string(local.children[0])).toContain('Theirs ')
+  })
 })
 
 describe('an editor out of step', () => {
@@ -259,21 +310,49 @@ function makeAndBind(field: Y.Node) {
   return editor
 }
 
+interface Variant {
+  /** Undo and redo among the edits, each step its own */
+  undo?: boolean
+  /** Every editor removes an empty paragraph it makes, as a plugin's normalizer might */
+  normalizer?: boolean
+  /** The first editor composes now and then, holding others' changes until it is done */
+  compose?: boolean
+}
+
 // Two editors on one field in one document, a third on another client
-function fuzz(seed: number, live: boolean, steps: number) {
+function fuzz(seed: number, live: boolean, steps: number, variant: Variant = {}) {
   const rng = random(seed)
   const network = new Network({ live })
   const a = seeded()
   network.add(a.doc)
   const b = network.add(new Y.Doc())
+  let composing = false
   const editors = [
     { editor: makeEditor(), field: a.field, name: 'a1' },
     { editor: makeEditor(), field: a.field, name: 'a2' },
     { editor: makeEditor(), field: b.get('body'), name: 'b' }
-  ].map((e) => ({ ...e, binding: bindField(e.editor, e.field, { origin: { name: e.name } }) }))
+  ].map((e, index) => {
+    if (variant.normalizer) {
+      deletesEmptyParagraphs(e.editor)
+    }
+    const binding = bindField(e.editor, e.field, {
+      origin: { name: e.name },
+      ...(variant.undo ? { captureTimeout: 0 } : {}),
+      ...(variant.compose && index === 0 ? { isComposing: () => composing } : {})
+    })
+    return { ...e, binding }
+  })
 
   for (let step = 0; step < steps; step++) {
     const chosen = rng.pick(editors)
+    if (variant.compose && chosen === editors[0] && rng.next() < 0.2) {
+      // A composition starts, or ends with a change, as an input method's does
+      composing = !composing
+      if (!composing) {
+        chosen.editor.onChange()
+      }
+      continue
+    }
     const before = canonical(chosen.editor.children)
     const operations: unknown[] = []
     const { apply } = chosen.editor
@@ -281,10 +360,23 @@ function fuzz(seed: number, live: boolean, steps: number) {
       operations.push(op)
       apply(op)
     }
-    randomEdit(chosen.editor, rng)
+    if (composing && chosen === editors[0]) {
+      // What composing does: text typed at the caret
+      const texts = [...Node.texts(chosen.editor)]
+      if (texts.length) {
+        const [leaf, path] = rng.pick(texts)
+        Transforms.insertText(chosen.editor, rng.pick(['か', 'な', 'é']), { at: { path, offset: rng.int(leaf.text.length + 1) } })
+      }
+    } else {
+      randomEdit(chosen.editor, rng, variant)
+    }
     chosen.editor.apply = apply
-    // Editors on one document agree with it after every step
+    // Editors on one document agree with it after every step; one composing
+    // holds others' changes back, by design, until it is done
     for (const e of editors) {
+      if (composing && e === editors[0]) {
+        continue
+      }
       if (!e.binding.check()) {
         if (process.env.SPIKE_DEBUG) {
           console.log('edited by', chosen.name, 'before', before)
@@ -299,6 +391,10 @@ function fuzz(seed: number, live: boolean, steps: number) {
       network.deliver(rng.int(network.queue.length + 1))
     }
   }
+  if (composing) {
+    composing = false
+    editors[0].editor.onChange()
+  }
   network.flush()
   const values = editors.map((e) => comparable(blocksOf(e.editor.children)))
   for (const e of editors) {
@@ -309,7 +405,7 @@ function fuzz(seed: number, live: boolean, steps: number) {
   expect(editors.reduce((n, e) => n + e.binding.stats.rereads, 0)).toBe(0)
 }
 
-function randomEdit(editor: Editor, rng: ReturnType<typeof random>) {
+function randomEdit(editor: Editor, rng: ReturnType<typeof random>, variant: Variant = {}) {
   const texts = [...Node.texts(editor)]
   if (!texts.length) {
     Transforms.insertNodes(editor, paragraph('restart'), { at: [editor.children.length] })
@@ -317,8 +413,26 @@ function randomEdit(editor: Editor, rng: ReturnType<typeof random>) {
   }
   const [leaf, path] = rng.pick(texts)
   const point = { path, offset: rng.int(leaf.text.length + 1) }
-  const kind = rng.int(10)
+  const kind = rng.int(variant.undo ? 14 : 12)
   switch (kind) {
+    case 10:
+      // Line breaks in text, at the end of it too
+      Transforms.insertText(editor, rng.pick(['\n', 'line\n', 'end\n\n']), { at: point })
+      return
+    case 11: {
+      // An inline element at the caret, beside text or another inline
+      const inline = { id: newId(), type: 'core/link', class: 'inline', properties: { url: 'https://example.com' }, children: [{ text: rng.pick(['here', 'there']) }] }
+      if (Editor.above(editor, { at: point, match: (n) => Element.isElement(n) && n.class === 'text' })) {
+        Transforms.insertNodes(editor, inline as SlateElement, { at: point })
+      }
+      return
+    }
+    case 12:
+      (editor as Editor & { undo: () => void }).undo()
+      return
+    case 13:
+      (editor as Editor & { redo: () => void }).redo()
+      return
     case 0:
     case 1:
     case 2:
@@ -344,8 +458,13 @@ function randomEdit(editor: Editor, rng: ReturnType<typeof random>) {
     case 5: {
       const block = Editor.above(editor, { at: point, match: (n) => Editor.isBlock(editor, n as never) })
       if (block && Editor.isBlock(editor, block[0])) {
+        const id = (block[0] as SlateElement).id
         Transforms.splitNodes(editor, { at: point, always: true, match: (n) => n === block[0] })
-        Transforms.setNodes(editor, { id: newId() } as Partial<SlateElement>, { at: Path.next(block[1]) })
+        // The new half has the old one's id; a normalizer may have removed it already
+        const next = Path.next(block[1])
+        if (Node.has(editor, next) && (Node.get(editor, next) as SlateElement).id === id) {
+          Transforms.setNodes(editor, { id: newId() } as Partial<SlateElement>, { at: next })
+        }
       }
       return
     }
@@ -381,6 +500,21 @@ function randomEdit(editor: Editor, rng: ReturnType<typeof random>) {
         Transforms.removeNodes(editor, { at: [rng.int(editor.children.length)] })
       }
       return
+  }
+}
+
+// A plugin's normalizer that removes an empty paragraph, as many editors have:
+// what it removes in its own editor is that editor's change, sent like any other
+function deletesEmptyParagraphs(editor: Editor) {
+  const { normalizeNode } = editor
+  editor.normalizeNode = (entry, options) => {
+    const [node, path] = entry
+    if (path.length === 1 && Element.isElement(node) && node.class === 'text' && editor.children.length > 1 &&
+      Node.string(node) === '' && !node.children.some((child) => Element.isElement(child))) {
+      Transforms.removeNodes(editor, { at: path })
+      return
+    }
+    normalizeNode(entry, options)
   }
 }
 
