@@ -36,6 +36,7 @@ import {
   type ReasonCode
 } from './protocol'
 import { CommentsOfHandle, type Comments } from './commentsHandle'
+import type { LocalStore, PersonStore, Unsent } from './local'
 import { LiveAttributionsRenderer, contentOf, type ChangesOf, type Unreviewed } from './attributions'
 
 /**
@@ -51,7 +52,7 @@ export type Status = 'connecting' | 'connected' | 'disconnected' | 'unauthentica
  * again; or waiting to be asked for again, the server having been unable to
  * take it just now. Nothing written is let go in any of them.
  */
-export type Saving = 'saved' | 'sending' | 'offline' | 'signed-out' | 'retrying'
+export type Saving = 'saved' | 'sending' | 'kept-here' | 'offline' | 'signed-out' | 'retrying'
 export type Welcome = Headers[typeof ToClient.WELCOME]
 
 /** What a token function is told */
@@ -74,6 +75,19 @@ export interface ClientOptions {
   WebSocket?: typeof WebSocket
   /** Milliseconds a released document stays open, in case it is opened again */
   grace?: number
+  /**
+   * Copies kept on the device, e.g. `indexedDb()`: work written here survives a
+   * reload and a browser restart, and a document kept opens at once, offline
+   * too. Nothing is kept without it.
+   */
+  local?: LocalStore
+  /**
+   * Whom the client is for, `kind:id` (`person:alice`): known before the
+   * server says, so copies kept for them open offline. A token for someone
+   * else is refused as `principal-changed`. Without, the client is for whoever
+   * the first WELCOME names.
+   */
+  person?: string
 }
 
 /** A refusal, with its reason code */
@@ -116,6 +130,8 @@ export interface Rejection extends Refusal {
 export interface ClientEvents {
   status: Status
   refused: Refusal
+  /** Keeping a copy on the device failed: what is affected is no longer `kept-here` */
+  'local-error': Error
 }
 
 export interface DocumentEvents {
@@ -223,6 +239,11 @@ export interface Client {
    * `rejected`, as without.
    */
   close(options?: { flush?: boolean, timeout?: number }): Promise<void>
+  /**
+   * Deletes everything kept on this device for the client's person: for
+   * signing out. Their copies, unsent work and what was handed back go.
+   */
+  forget(): Promise<void>
 }
 
 export interface DocumentHandle {
@@ -570,6 +591,20 @@ interface DocState extends Opening {
   synced: boolean
   /** Where its work was when last looked */
   saving: Saving
+  /** Reading what is kept on the device, before the first OPEN */
+  restoring?: Promise<void>
+  /** The kept rows of unsent work this client wrote or took over, in order */
+  unsentKeys: number[]
+  /** Writes to the device under way */
+  writing: number
+  /** Writes to the device, one after another */
+  writes: Promise<void>
+  /** Keeping the copy a while after the last change */
+  keepTimer?: ReturnType<typeof setTimeout>
+  /** Let go of: nothing more of it is kept */
+  forgotten?: boolean
+  /** The server refused what the copy holds: the next one kept replaces it */
+  replaceCopy?: boolean
   /** Who waits for everything to be stored */
   flushes: Array<Waiter<number | undefined>>
   mode?: { mode: 'reading' | 'editing', visible: boolean }
@@ -633,6 +668,8 @@ class QuorumClient implements Client {
   private welcomed = false
   /** Whom the client is for, `kind:id`, from its first WELCOME on */
   private pinned: string | undefined
+  /** Where the person's copies are kept, once known */
+  private kept: Promise<PersonStore | undefined> | undefined
   /** The last token was refused */
   private refused = false
   private limits: Limits | undefined
@@ -659,6 +696,10 @@ class QuorumClient implements Client {
     })
     // Whoever awaits `ready` sees a refusal; nobody awaiting it is not an error
     this.ready.catch(() => undefined)
+    if (options.person !== undefined) {
+      this.pinned = options.person
+      this.kept = this.keptFor(options.person)
+    }
     this.listenForWaking()
     this.connect()
   }
@@ -678,10 +719,18 @@ class QuorumClient implements Client {
         this.wake()
       }
     }
+    // Leaving the page: what is open is kept on the device now, not in a while
+    const hide = () => {
+      for (const state of this.docs.values()) {
+        this.keepNow(state)
+      }
+    }
     win.addEventListener('online', online)
+    win.addEventListener('pagehide', hide)
     doc.addEventListener('visibilitychange', visible)
     this.stopWaking = () => {
       win.removeEventListener?.('online', online)
+      win.removeEventListener?.('pagehide', hide)
       doc.removeEventListener('visibilitychange', visible)
     }
   }
@@ -723,7 +772,17 @@ class QuorumClient implements Client {
     })
     if (!existing) {
       this.docs.set(key, state)
-      this.sendOpen(state)
+      if (this.kept) {
+        // What is kept goes in first, so the OPEN brings it and the handle has it at once
+        state.restoring = this.restoreKept(state).finally(() => {
+          state.restoring = undefined
+          if (state.phase === 'idle') {
+            this.sendOpen(state)
+          }
+        })
+      } else {
+        this.sendOpen(state)
+      }
     }
     return this.bounded(opened, options, () => handle.release())
   }
@@ -879,6 +938,14 @@ class QuorumClient implements Client {
         return
       }
     }
+    // What is open is kept on the device before the client goes
+    for (const state of this.docs.values()) {
+      this.keepNow(state)
+    }
+    await Promise.all([...this.docs.values()].map((state) => state.writes))
+    if ((this.status as Status) === 'closed') {
+      return
+    }
     this.shutdown({ code: 'unavailable', reason: 'y-quorum: the client was closed' })
     const ws = this.ws
     this.ws = undefined
@@ -932,6 +999,11 @@ class QuorumClient implements Client {
     }
     record.id ??= crypto.randomUUID()
     state.pendingRecords.push(record)
+    const { kind, data, id, ifSeq, claim } = record
+    this.keepUnsent(state, {
+      kind: 'record',
+      record: { kind, data, id, ...(ifSeq !== undefined ? { ifSeq } : {}), ...(claim ? { claim } : {}) }
+    })
     this.lookAgain(state)
     if (this.isOpen(state)) {
       this.sendRecord(state, record)
@@ -1263,6 +1335,7 @@ class QuorumClient implements Client {
       return
     }
     this.pinned = who
+    this.kept ??= this.keptFor(who)
     this.refused = false
     this.welcomed = true
     // A server that welcomes and then drops is no better than one that does
@@ -1344,6 +1417,190 @@ class QuorumClient implements Client {
     }
   }
 
+  // ---- Kept on the device ----------------------------------------------
+
+  /** The person's copies, opened once; unused ones let go */
+  private keptFor(person: string): Promise<PersonStore | undefined> | undefined {
+    const local = this.options.local
+    if (!local) {
+      return undefined
+    }
+    return local.open(person).then((store) => {
+      void store.evict({ budget: local.budget, unusedFor: local.unusedFor })
+        .catch((error: unknown) => this.localFailed(error))
+      return store
+    }, (error: unknown) => {
+      this.localFailed(error)
+      return undefined
+    })
+  }
+
+  private localFailed(error: unknown): void {
+    this.events.emit('local-error', error instanceof Error ? error : new Error(String(error)))
+  }
+
+  // What the device keeps of a document, in before the first OPEN: the copy,
+  // and what was written and never stored, by this client or one gone since.
+  // All of it goes in as the server's would, and the OPEN brings what the
+  // server lacks; unsent work is waited for as this client's own.
+  private async restoreKept(state: DocState): Promise<void> {
+    const store = await this.kept
+    if (!store) {
+      return
+    }
+    let kept: Awaited<ReturnType<PersonStore['read']>>
+    try {
+      kept = await store.read(state.namespace, state.id)
+    } catch (error) {
+      this.localFailed(error)
+      return
+    }
+    if (state.phase === 'closed') {
+      return
+    }
+    const { copy, unsent } = kept
+    if (copy) {
+      Y.applyUpdate(state.doc, copy.states.content ?? Y.encodeStateAsUpdate(new Y.Doc()), this.remote)
+      if (copy.states.comments) {
+        Y.applyUpdate(state.commentsDoc, copy.states.comments, this.remote)
+      }
+      if (copy.states.suggestions) {
+        state.forked = true
+        Y.applyUpdate(state.suggestionsDoc, copy.states.suggestions, this.remote)
+        Y.applyUpdate(state.suggestionsDoc, Y.encodeStateAsUpdate(state.doc), this.remote)
+      }
+      state.type = copy.type
+      state.incarnation = copy.incarnation
+      state.log = copy.log
+      state.capabilities = copy.capabilities ?? state.capabilities
+      state.layers = copy.layers ?? state.layers
+    }
+    for (const row of unsent) {
+      if (row.kind === 'update') {
+        Y.applyUpdate(layerDoc(state, row.layer), row.update, this.remote)
+        state.local.push({ layer: row.layer, update: row.update, ...(row.claim ? { claim: row.claim } : {}) })
+      } else {
+        state.pendingRecords.push({ ...row.record })
+      }
+      state.unsentKeys.push(row.key)
+    }
+    if (copy) {
+      // Opened from what is kept: the handle has it now, offline too
+      state.everOpened = true
+      for (const waiter of state.waiters.splice(0)) {
+        waiter.resolve()
+      }
+    }
+    this.lookAgain(state)
+  }
+
+  /** Keeps what was written here and not yet stored, before it goes */
+  private keepUnsent(state: DocState, unsent: DistributiveOmit<Unsent, 'namespace' | 'id'>): void {
+    const kept = this.kept
+    if (!kept || state.forgotten) {
+      return
+    }
+    state.writing++
+    this.syncedAgain(state)
+    state.writes = state.writes.then(async () => {
+      const store = await kept
+      if (store && !state.forgotten) {
+        state.unsentKeys.push(await store.addUnsent({ ...unsent, namespace: state.namespace, id: state.id }))
+      }
+    }).catch((error: unknown) => this.localFailed(error)).finally(() => {
+      state.writing--
+      this.syncedAgain(state)
+    })
+  }
+
+  // Everything written here, and taken over from what was kept, is stored:
+  // the rows of it go. Rows written after this are queued after it, and stay.
+  private unsentStored(state: DocState): void {
+    const kept = this.kept
+    if (!kept) {
+      return
+    }
+    state.writes = state.writes.then(async () => {
+      const store = await kept
+      const keys = state.unsentKeys.splice(0)
+      if (store && keys.length) {
+        await store.dropUnsent(keys)
+      }
+    }).catch((error: unknown) => this.localFailed(error))
+    this.keepSoon(state)
+  }
+
+  private keepSoon(state: DocState): void {
+    if (!this.kept || state.forgotten || state.keepTimer) {
+      return
+    }
+    state.keepTimer = setTimeout(() => {
+      state.keepTimer = undefined
+      this.keepNow(state)
+    }, KEEP_AFTER)
+    unref(state.keepTimer)
+  }
+
+  /** Keeps the document's copy now, as it shows: merged with what is kept, or replacing it after a refusal */
+  private keepNow(state: DocState): void {
+    clearTimeout(state.keepTimer)
+    state.keepTimer = undefined
+    const kept = this.kept
+    // Nothing to keep before the server or a copy said what it is
+    if (!kept || state.forgotten || !state.incarnation || state.aside) {
+      return
+    }
+    const replace = state.replaceCopy === true
+    state.replaceCopy = false
+    const copy = {
+      type: state.type,
+      incarnation: state.incarnation,
+      states: {
+        content: Y.encodeStateAsUpdate(state.doc),
+        comments: Y.encodeStateAsUpdate(state.commentsDoc),
+        ...(state.forked ? { suggestions: Y.encodeStateAsUpdate(state.suggestionsDoc) } : {})
+      },
+      log: state.log,
+      capabilities: state.capabilities,
+      layers: state.layers
+    }
+    state.writes = state.writes.then(async () => {
+      const store = await kept
+      if (store && !state.forgotten) {
+        await store.keep(state.namespace, state.id, copy, { replace })
+      }
+    }).catch((error: unknown) => this.localFailed(error))
+  }
+
+  /** Lets go of what the device keeps of a document; for good, or until the document is kept again */
+  private forgetCopy(state: DocState, forever = true): void {
+    const kept = this.kept
+    clearTimeout(state.keepTimer)
+    state.keepTimer = undefined
+    state.forgotten ||= forever
+    if (!kept) {
+      return
+    }
+    state.unsentKeys = []
+    state.writes = state.writes.then(async () => {
+      const store = await kept
+      await store?.letGoOf(state.namespace, state.id)
+    }).catch((error: unknown) => this.localFailed(error))
+  }
+
+  async forget(): Promise<void> {
+    const kept = this.kept
+    this.kept = undefined
+    for (const state of this.docs.values()) {
+      state.forgotten = true
+      clearTimeout(state.keepTimer)
+      this.syncedAgain(state)
+    }
+    await Promise.all([...this.docs.values()].map((state) => state.writes))
+    const store = await kept
+    await store?.forget()
+  }
+
   // Opening and closing
 
   private createDoc(key: string, namespace: string, id: string): DocState {
@@ -1385,6 +1642,9 @@ class QuorumClient implements Client {
       unsaved: false,
       synced: false,
       saving: 'saved',
+      unsentKeys: [],
+      writing: 0,
+      writes: Promise.resolve(),
       flushes: [],
       claims: new WeakMap(),
       handles: new Set(),
@@ -1409,6 +1669,7 @@ class QuorumClient implements Client {
       if (layer === 'content' && state.forked) {
         Y.applyUpdate(suggestionsDoc, update, this.remote)
       }
+      this.keepSoon(state)
       if (origin === this.remote) {
         return
       }
@@ -1424,6 +1685,7 @@ class QuorumClient implements Client {
       const claim = typeof origin === 'object' && origin !== null
         ? state.claims.get(origin)
         : undefined
+      this.keepUnsent(state, { kind: 'update', layer, update, ...(claim ? { claim } : {}) })
       if (this.isOpen(state)) {
         this.sendUpdate(state, layer, update, claim)
       } else {
@@ -1498,6 +1760,9 @@ class QuorumClient implements Client {
       }
       state.counted = true
     }
+    if (state.kind === 'doc' && state.restoring) {
+      return
+    }
     const ref = this.nextRef++
     state.ref = ref
     state.phase = 'opening'
@@ -1534,6 +1799,7 @@ class QuorumClient implements Client {
   private opened(state: DocState, header: Headers[typeof ToClient.OPENED], missing: Uint8Array) {
     if (state.incarnation && header.incarnation !== state.incarnation) {
       // The document was wiped or reseeded since: this copy is of another one
+      this.forgetCopy(state, false)
       const refusal = { code: 'gone' as const, reason: 'y-quorum: the document was replaced on the server' }
       this.rebuild(state, refusal, true, state.local.length > 0, ['content', 'comments'])
       return
@@ -1611,6 +1877,8 @@ class QuorumClient implements Client {
       this.sendRecord(state, record)
     }
     state.everOpened = true
+    // A copy on the device from the first opening on, not a while later
+    this.keepNow(state)
     for (const waiter of state.waiters.splice(0)) {
       waiter.resolve()
     }
@@ -1726,7 +1994,9 @@ class QuorumClient implements Client {
           ? 'signed-out'
           : this.status === 'connected' && state.phase !== 'idle'
             ? 'sending'
-            : 'offline'
+            : this.kept && state.writing === 0 && !state.forgotten
+              ? 'kept-here'
+              : 'offline'
     if (saving !== state.saving) {
       state.saving = saving
       emitAll(state.handles, 'saving', saving)
@@ -1734,6 +2004,7 @@ class QuorumClient implements Client {
   }
 
   private allSaved(state: DocState, log: number | undefined): void {
+    this.unsentStored(state)
     emitAll(state.handles, 'saved', log === undefined ? {} : { log })
     for (const flush of state.flushes.splice(0)) {
       flush.resolve(log ?? (state.log || undefined))
@@ -1787,6 +2058,8 @@ class QuorumClient implements Client {
     refused?: Uint8Array
   ): void {
     const presence = state.awareness.getLocalState()
+    // What is kept held the refused work: kept anew, not merged into
+    state.replaceCopy = true
     if (close && this.refs.has(state.ref)) {
       this.removeLocalAwareness(state)
       this.send(encodeFrame(ToServer.CLOSE, { ref: state.ref }))
@@ -1931,6 +2204,10 @@ class QuorumClient implements Client {
       }
       return
     }
+    if (state.kind === 'doc' && ['gone', 'not-found', 'not-allowed'].includes(refusal.code)) {
+      // Deleted, or no longer theirs to read: nothing of it stays on the device
+      this.forgetCopy(state)
+    }
     this.fail(state, new QuorumError(refusal.code, refusal.reason))
   }
 
@@ -1998,6 +2275,9 @@ class QuorumClient implements Client {
   private closeOpening(state: DocState | WatchState): void {
     if (state.handles.size || state.phase === 'closed') {
       return
+    }
+    if (state.kind === 'doc') {
+      this.keepNow(state)
     }
     if (this.refs.has(state.ref)) {
       if (state.kind === 'doc') {
@@ -2278,6 +2558,11 @@ function inContent(content: Y.Doc, tr: Y.Transaction): boolean {
 }
 
 /** The Y.Doc of a document's layer */
+/** How long after a change the copy on the device is kept */
+const KEEP_AFTER = 2000
+
+type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never
+
 function layerDoc(state: DocState, layer: Layer): Y.Doc {
   return layer === 'comments' ? state.commentsDoc : layer === 'suggestions' ? state.suggestionsDoc : state.doc
 }
