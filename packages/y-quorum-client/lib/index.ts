@@ -3,6 +3,10 @@
 // its types are here too, so a handle's types can be named from one place.
 export * from './client'
 export type { Comments } from './commentsHandle'
+export {
+  indexedDb, type HandedBack, type HandedBackWhy, type IndexedDbOptions, type KeptCopy, type LocalStore,
+  type PersonStore, type Unsent
+} from './local'
 export type {
   ActorClaim,
   Capabilities,
