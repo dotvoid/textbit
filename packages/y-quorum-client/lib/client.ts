@@ -605,10 +605,19 @@ interface DocState extends Opening {
   unsentKeys: Array<{ key: number, record?: string }>
   /** Writes to the device under way */
   writing: number
+  /** This client's ids with work not yet stored by the server, each from the clock it begins at */
+  writers: Map<number, number>
+  /** Writers whose work is stored now, to clear from the copy when next kept */
+  storedWriters: Set<number>
+  /** Changes made here, counted, and how many of them the copy has */
+  changes: number
+  keptChanges: number
   /** Writes to the device, one after another */
   writes: Promise<void>
   /** Keeping the copy a while after the last change */
   keepTimer?: ReturnType<typeof setTimeout>
+  /** The timer is the short one, for the person's own change */
+  keepingSoon?: boolean
   /** Let go of: nothing more of it is kept */
   forgotten?: boolean
   /** The server refused what the copy holds: the next one kept replaces it */
@@ -1482,6 +1491,32 @@ class QuorumClient implements Client {
       state.log = copy.log
       state.capabilities = copy.capabilities ?? state.capabilities
       state.layers = copy.layers ?? state.layers
+      // Work in the copy the server has not stored yet, this tab's before or
+      // another's: waited for as this client's own, and sent with the OPEN
+      const writers = new Map((copy.writers ?? []).map(({ client, from }) => [client, from]))
+      for (const layer of writers.size ? (['content', 'comments', 'suggestions'] as const) : []) {
+        const of = layerDoc(state, layer)
+        const theirs = Y.createIdSet()
+        Y.createInsertSetFromStructStore(of.store, false).clients.forEach((ranges, client) => {
+          const from = writers.get(client)
+          if (from === undefined) {
+            return
+          }
+          // Only what was written after the server last had all of it
+          for (const range of ranges.getIds()) {
+            const start = Math.max(range.clock, from)
+            const end = range.clock + range.len
+            if (start < end) {
+              theirs.add(client, start, end - start)
+            }
+          }
+        })
+        if (!theirs.isEmpty()) {
+          const update = Y.intersectUpdateWithContentIds(Y.encodeStateAsUpdate(of), Y.createContentIds(theirs, Y.createIdSet()))
+          state.local.push({ layer, update })
+        }
+      }
+      writers.forEach((from, writer) => state.writers.set(writer, from))
     }
     for (const row of unsent) {
       if (row.kind === 'update') {
@@ -1536,17 +1571,27 @@ class QuorumClient implements Client {
         await store.dropUnsent(keys)
       }
     }).catch((error: unknown) => this.localFailed(error))
+    for (const writer of state.writers.keys()) {
+      state.storedWriters.add(writer)
+    }
+    state.writers.clear()
     this.keepSoon(state)
   }
 
-  private keepSoon(state: DocState): void {
-    if (!this.kept || state.forgotten || state.keepTimer) {
+  // Kept a while after the server's changes, and at once after the person's own
+  private keepSoon(state: DocState, own = false): void {
+    if (!this.kept || state.forgotten || (state.keepTimer && !own)) {
       return
     }
+    if (state.keepTimer && state.keepingSoon) {
+      return
+    }
+    clearTimeout(state.keepTimer)
+    state.keepingSoon = own
     state.keepTimer = setTimeout(() => {
       state.keepTimer = undefined
       this.keepNow(state)
-    }, KEEP_AFTER)
+    }, own ? KEEP_OWN_AFTER : KEEP_AFTER)
     unref(state.keepTimer)
   }
 
@@ -1561,6 +1606,8 @@ class QuorumClient implements Client {
     }
     const replace = state.replaceCopy === true
     state.replaceCopy = false
+    const changes = state.changes
+    const stored = [...state.storedWriters]
     const copy = {
       type: state.type,
       incarnation: state.incarnation,
@@ -1571,14 +1618,22 @@ class QuorumClient implements Client {
       },
       log: state.log,
       capabilities: state.capabilities,
-      layers: state.layers
+      layers: state.layers,
+      writers: [...state.writers].map(([client, from]) => ({ client, from }))
     }
+    state.writing++
+    this.syncedAgain(state)
     state.writes = state.writes.then(async () => {
       const store = await kept
       if (store && !state.forgotten) {
-        await store.keep(state.namespace, state.id, copy, { replace })
+        await store.keep(state.namespace, state.id, copy, { replace, stored })
+        stored.forEach((writer) => state.storedWriters.delete(writer))
+        state.keptChanges = Math.max(state.keptChanges, changes)
       }
-    }).catch((error: unknown) => this.localFailed(error))
+    }).catch((error: unknown) => this.localFailed(error)).finally(() => {
+      state.writing--
+      this.syncedAgain(state)
+    })
   }
 
   /** Lets go of what the device keeps of a document; for good, or until the document is kept again */
@@ -1697,6 +1752,10 @@ class QuorumClient implements Client {
       saving: 'saved',
       unsentKeys: [],
       writing: 0,
+      writers: new Map(),
+      storedWriters: new Set(),
+      changes: 0,
+      keptChanges: 0,
       writes: Promise.resolve(),
       flushes: [],
       claims: new WeakMap(),
@@ -1738,7 +1797,20 @@ class QuorumClient implements Client {
       const claim = typeof origin === 'object' && origin !== null
         ? state.claims.get(origin)
         : undefined
-      this.keepUnsent(state, { kind: 'update', layer, update, ...(claim ? { claim } : {}) })
+      if (claim) {
+        this.keepUnsent(state, { kind: 'update', layer, update, claim })
+      } else if (this.kept && !state.forgotten) {
+        // In the copy, kept in a moment: one write for a burst of typing. Its
+        // unsent writes begin where this change does
+        const writer = layerDoc(state, layer).clientID
+        if (!state.writers.has(writer)) {
+          const { inserts } = Y.createContentIdsFromUpdate(update)
+          const first = inserts.clients.get(writer)?.getIds()[0]?.clock
+          state.writers.set(writer, first ?? Y.decodeStateVector(Y.encodeStateVector(layerDoc(state, layer))).get(writer) ?? 0)
+        }
+        state.changes++
+        this.keepSoon(state, true)
+      }
       if (this.isOpen(state)) {
         this.sendUpdate(state, layer, update, claim)
       } else {
@@ -2047,7 +2119,7 @@ class QuorumClient implements Client {
           ? 'signed-out'
           : this.status === 'connected' && state.phase !== 'idle'
             ? 'sending'
-            : this.kept && state.writing === 0 && !state.forgotten
+            : this.kept && state.writing === 0 && state.keptChanges === state.changes && !state.forgotten
               ? 'kept-here'
               : 'offline'
     if (saving !== state.saving) {
@@ -2620,8 +2692,10 @@ function inContent(content: Y.Doc, tr: Y.Transaction): boolean {
 }
 
 /** The Y.Doc of a document's layer */
-/** How long after a change the copy on the device is kept */
+/** How long after the server's changes the copy on the device is kept */
 const KEEP_AFTER = 2000
+/** How long after the person's own change: a burst of typing is one write */
+const KEEP_OWN_AFTER = 300
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never
 
