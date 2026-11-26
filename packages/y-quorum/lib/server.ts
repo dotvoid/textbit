@@ -69,6 +69,12 @@ function openIssue(header: Headers[typeof ToServer.OPEN]): string | undefined {
   if (header.clientId !== undefined && !Number.isInteger(header.clientId)) {
     return 'clientId is a number'
   }
+  const { create } = header
+  const object = (value: unknown) => typeof value === 'object' && value !== null && !Array.isArray(value)
+  if (create !== undefined && (header.mode !== 'open' || !object(create) ||
+    typeof create.type !== 'string' || (create.initial !== undefined && !object(create.initial)))) {
+    return 'create is a type and initial JSON, when opening'
+  }
   if (header.mode === 'watch' && (!Array.isArray(header.paths) ||
     !header.paths.every((path) => typeof path === 'string' || (Array.isArray(path) && path.every((part) => typeof part === 'string'))))) {
     return 'paths are dot paths or lists of segments'
@@ -985,6 +991,17 @@ export function createServer(options: ServerOptions): QuorumServer {
     connection.opening.set(header.ref, header.mode)
     let loaded: DocumentOwner | undefined
     try {
+      // Made first when asked and not there, as the caller: a document of the
+      // type already there, or made meanwhile, is simply opened
+      if (header.create && !owners.has(keyOf(header.namespace, header.id))) {
+        const { type, initial } = header.create
+        const made = await scoped(auth)
+          .create(header.namespace, header.id, type, initial, { ifAbsent: true })
+        if (!made.ok) {
+          closed(made.code === 'exists' ? 'conflict' : made.code, made.reason)
+          return
+        }
+      }
       loaded = await openHere(connection, header, vector, closed)
     } catch (error) {
       // Answered whatever went wrong, or the client would wait for good; the

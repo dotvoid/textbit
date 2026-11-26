@@ -161,6 +161,16 @@ export interface WatchEvents {
 }
 
 /** How long to wait for an answer that may never come, offline or with the server down */
+/** How a document is opened */
+export interface OpenOptions extends WaitOptions {
+  /**
+   * Made first when there is no such document, as `create` with `ifAbsent`
+   * makes it: one round trip to make it and start editing. A refusal closes
+   * the opening with its code, `conflict` for a document of another type.
+   */
+  create?: { type: string, initial?: Record<string, unknown> }
+}
+
 export interface WaitOptions {
   /** Gives up when aborted, rejecting with the signal's reason */
   signal?: AbortSignal
@@ -182,7 +192,7 @@ export interface Client {
   /** Listens to an event; returns a function that stops listening, as `off` does */
   on<K extends keyof ClientEvents>(event: K, fn: (arg: ClientEvents[K]) => void): () => void
   off<K extends keyof ClientEvents>(event: K, fn: (arg: ClientEvents[K]) => void): void
-  open(namespace: string, id: string, options?: WaitOptions): Promise<DocumentHandle>
+  open(namespace: string, id: string, options?: OpenOptions): Promise<DocumentHandle>
   /**
    * Watches fields of a document, by dot path (`meta.slug`) or by segments
    * where a list key holds a dot (`['images', '#a.jpg', 'caption']`). The

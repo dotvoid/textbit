@@ -23,8 +23,8 @@ import { type Unreviewed } from './attributions'
 export * from './clientTypes'
 import {
   QuorumError, type Status, type Saving, type Welcome, type Token, type ClientOptions,
-  type Refusal, type ClientEvents, type WaitOptions, type Client, type DocumentHandle,
-  type WatchHandle
+  type Refusal, type ClientEvents, type WaitOptions, type OpenOptions, type Client,
+  type DocumentHandle, type WatchHandle
 } from './clientTypes'
 import { Handle, Watch } from './handles'
 import {
@@ -205,7 +205,9 @@ export class QuorumClient implements Client {
     this.events.off(event, fn)
   }
 
-  open(namespace: string, id: string, options: WaitOptions = {}): Promise<DocumentHandle> {
+  open(
+    namespace: string, id: string, { create, ...options }: OpenOptions = {}
+  ): Promise<DocumentHandle> {
     if (this.status === 'closed') {
       return Promise.reject(new QuorumError('unavailable', 'y-quorum: the client is closed'))
     }
@@ -224,6 +226,9 @@ export class QuorumClient implements Client {
     })
     if (!existing) {
       this.docs.set(key, state)
+      if (create) {
+        state.create = create
+      }
       if (this.kept) {
         // What is kept goes in first, so the OPEN brings it and the handle has it at once
         state.restoring = this.restoreKept(state).finally(() => {
@@ -1384,6 +1389,7 @@ export class QuorumClient implements Client {
       mode: 'open' as const,
       clientId: doc.clientID,
       ...(state.incarnation ? { incarnation: state.incarnation } : {}),
+      ...(state.create ? { create: state.create } : {}),
       layers: {
         comments: toBase64(Y.encodeStateVector(commentsDoc)),
         ...(state.forked ? { suggestions: toBase64(Y.encodeStateVector(suggestionsDoc)) } : {})

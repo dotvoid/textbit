@@ -145,6 +145,8 @@ export interface DocState extends Opening {
   synced: boolean
   /** Where its work was when last looked */
   saving: Saving
+  /** Made first, as the caller, when the server has no such document */
+  create?: { type: string, initial?: Record<string, unknown> }
   /** Reading what is kept on the device, before the first OPEN */
   restoring?: Promise<void>
   /** The kept rows of unsent work this client wrote or took over, in order; a record's by its id */
