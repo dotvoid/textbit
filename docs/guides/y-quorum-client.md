@@ -117,7 +117,8 @@ handle.on('closed', ({ code, reason }) => console.warn(code, reason))
 ```
 
 `open` resolves once the document can be worked on: today, once the server's state is here.
-When local copies come (planned), it will resolve from the local copy at once, offline too.
+With copies kept on the device (`local`, below), a document kept resolves from its copy at once,
+offline too.
 Either way, `handle.synced` says whether the document is in step with the server: connected,
 the server's state here, and everything written here stored. It turns false offline, while a
 change waits, and while a refused layer is rebuilt, and true again once caught up; the `synced`
@@ -130,7 +131,8 @@ says when it changes:
 |----------|-----------------------|
 | `saved` | is stored |
 | `sending` | is on its way, and acknowledged once stored |
-| `offline` | is kept here while there is no connection |
+| `kept-here` | is kept on this device, with `local`, until the server takes it |
+| `offline` | is kept in this page while there is no connection |
 | `signed-out` | is kept here until the person signs in again (`setToken`) |
 | `retrying` | waits for the server, which could not take it just now and is asked again |
 
@@ -545,11 +547,60 @@ await handle.flush()
 - **`client.close({ flush: true })`** waits for every document's changes to be stored, refused
   or closed, at most `timeout` milliseconds when given, before closing. Plain `close()` closes
   at once and hands back what was not stored as `rejected`.
-- **Offline,** changes are kept and sent when the connection is back, in one update.
+- **Offline,** changes are kept and sent when the connection is back, in one update; with
+  `local`, on the device, through a reload too.
 - **`save()`** is for a moment that must hold everything the person has, before publishing for
   instance: it resolves once the server holds all of it. For a type with history it makes a
   version and takes `versions: 'create'`; without, it calls the host's `onSave` and takes
   `write`.
+
+## Kept on the device
+
+With `local`, the client keeps a copy of each document it opens on the device, in IndexedDB,
+and every change written here until the server has stored it:
+
+```ts
+import { createClient, indexedDb } from '@dotvoid/y-quorum-client'
+
+const client = createClient({
+  url, token,
+  local: indexedDb(),       // unused copies go after 30 days, and beyond 200 MiB
+  person: 'person:alice'    // whose copies, before the server says
+})
+```
+
+- **Work survives the page.** A reload, a crash or a browser restart: what was written and not
+  yet stored is there when the document is opened again, and is sent once the server is
+  reachable. `handle.saving` is `kept-here` meanwhile, on the device but not on the server.
+- **A document kept opens at once,** offline too, and `synced` turns true once the server is
+  caught up. One never kept waits for the server, as before.
+- **Each person's own.** One database per person; `person` says whose before the first
+  WELCOME, and a token for someone else is refused as `principal-changed`. On signing out,
+  `client.forget()` deletes everything kept for them.
+- **Tabs share it.** Each tab writes with its own client id and keeps its own unsent work; a
+  copy kept by one tab merges with another's. Nothing is passed between tabs that the server
+  has not judged.
+- **What may no longer be kept goes.** A document deleted, replaced, or no longer the person's
+  to read is let go of on the device. What they wrote themselves and never got stored stays,
+  and nothing else of the document:
+
+```ts
+for (const work of await client.handedBack()) {
+  // why: 'deleted' | 'not-found' | 'no-access' | 'replaced' | 'refused'
+  // written: [{ path: ['body'], text: 'Late addition about the harbour.' }]
+  // Say plainly that the document itself is gone, and why; once the person
+  // has copied it out or started anew, let it go
+  await showUnsavedWork(work)
+  await client.letGo(work)
+}
+```
+
+  A refused change is kept the same way, besides `rejected`. `written` is the text and values
+  they put in, by field, without what was around them.
+- **The browser decides in the end.** IndexedDB lives in the site's storage, which the browser
+  may clear under pressure, and Safari after weeks without a visit. Ask to keep it with
+  `navigator.storage.persist()` where that matters. A write that fails is told as
+  `local-error`, and `saving` then stays `offline`.
 
 ## Rejections and rebuilds
 

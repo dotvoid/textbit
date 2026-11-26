@@ -91,6 +91,33 @@ describe('a copy on the device', () => {
     await until(async () => (await person.read('news', 'm-1')).unsent.length === 0)
   })
 
+  it('keeps what two tabs wrote offline, neither overwriting the other', async () => {
+    storage = memory()
+    await start()
+    await server!.create('news', 'm-4', 'example/memo', { title: [paragraph('t', 'Harbour')] })
+    const local = indexedDb({ indexedDB: new IDBFactory() })
+    const [one, two] = [client(local), client(local)]
+    const [first, second] = await Promise.all([one.open('news', 'm-4'), two.open('news', 'm-4')])
+    await server!.close()
+    await until(() => one.status !== 'connected' && two.status !== 'connected')
+    type(first, 'One. ')
+    type(second, 'Two. ')
+    await until(() => first.saving === 'kept-here' && second.saving === 'kept-here')
+    await Promise.all([one.close(), two.close()])
+
+    // A third tab, offline: both are there
+    const three = client(local)
+    const third = await three.open('news', 'm-4')
+    expect(title(third)).toContain('One. ')
+    expect(title(third)).toContain('Two. ')
+    server = undefined
+    await start()
+    await until(() => third.saving === 'saved')
+    const stored = JSON.stringify((await server!.read('news', 'm-4'))!.json.title)
+    expect(stored).toContain('One. ')
+    expect(stored).toContain('Two. ')
+  })
+
   it('lets go of the copy when the document is gone, keeping only what they wrote, readable', async () => {
     storage = memory()
     await start()
