@@ -336,6 +336,18 @@ be asked; `signal` and `timeout` work as for `open`. A create given up on may ha
 all the same: with `ifAbsent`, asking again is safe, and a document of the type already there
 answers `existed: true`. Then open it as any other.
 
+To make it and start editing in one round trip, open it with `create`:
+
+```ts
+const handle = await client.open('team-1', 'article-9', {
+  create: { type: 'example/article', initial: { status: 'draft' } }
+})
+```
+
+It is made first when there is none, as `create` with `ifAbsent` makes it, and opened; one
+already there of the type is opened as it is. A refusal rejects the open with its code, and
+`conflict` for a document of another type or one deleted.
+
 ## Records and messages
 
 ```ts

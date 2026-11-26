@@ -125,3 +125,26 @@ describe('creating as the caller', () => {
     })).toMatchObject({ ok: false, code: 'not-allowed' })
   })
 })
+
+describe('opening, made first when it is not there', () => {
+  it('makes it and opens it in one round trip, and opens one there as it is', async () => {
+    await start()
+    const alice = connect('alice')
+    const create = { type: 'example/memo', initial: { title: 'Fresh', status: 'draft' } }
+    const handle = await alice.open('news', 'o-1', { create })
+    expect(handle.content.getAttr('title')).toBe('Fresh')
+    expect(await storage.people('news', 'o-1')).toMatchObject({ 'person:alice': { name: 'Alice' } })
+    // There already: opened as it is, the initial values not written again
+    await server.create('news', 'o-2', 'example/memo', { title: 'Kept', status: 'draft' })
+    const there = await connect('alice').open('news', 'o-2', { create })
+    expect(there.content.getAttr('title')).toBe('Kept')
+  })
+
+  it('closes with the refusal when it may not be made', async () => {
+    await start()
+    const create = { type: 'example/memo', initial: { title: 'No', status: 'draft' } }
+    await expect(connect('bob').open('news', 'o-3', { create })).rejects.toMatchObject({ code: 'not-allowed' })
+    await server.create('news', 'o-4', 'example/sheet', { status: 'draft', meta: {} })
+    await expect(connect('alice').open('news', 'o-4', { create })).rejects.toMatchObject({ code: 'conflict' })
+  })
+})

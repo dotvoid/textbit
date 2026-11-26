@@ -269,6 +269,8 @@ export interface Headers {
     incarnation?: string
     /** The client's state vector of each layer besides the content, base64 */
     layers?: Partial<Record<Layer, string>>
+    /** Made first, as the caller, when there is no such document: one round trip for both */
+    create?: { type: string, initial?: Record<string, unknown> }
   }
   [ToServer.CLOSE]: { ref: number }
   [ToServer.UPDATE]: { ref: number, layer: Layer, seq: number, claim?: ActorClaim }
