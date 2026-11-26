@@ -36,7 +36,7 @@ import {
   type ReasonCode
 } from './protocol'
 import { CommentsOfHandle, type Comments } from './commentsHandle'
-import type { LocalStore, PersonStore, Unsent } from './local'
+import { writtenIn, type HandedBack, type HandedBackWhy, type LocalStore, type PersonStore, type Unsent } from './local'
 import { LiveAttributionsRenderer, contentOf, type ChangesOf, type Unreviewed } from './attributions'
 
 /**
@@ -244,6 +244,14 @@ export interface Client {
    * signing out. Their copies, unsent work and what was handed back go.
    */
   forget(): Promise<void>
+  /**
+   * What the person wrote that the server could not take, kept on the device
+   * until let go: a refusal, or a document deleted, replaced or no longer
+   * theirs. Only their own writes, readable in `written`, never the document.
+   */
+  handedBack(): Promise<HandedBack[]>
+  /** Lets go of work handed back, once the person has dealt with it */
+  letGo(work: HandedBack): Promise<void>
 }
 
 export interface DocumentHandle {
@@ -593,8 +601,8 @@ interface DocState extends Opening {
   saving: Saving
   /** Reading what is kept on the device, before the first OPEN */
   restoring?: Promise<void>
-  /** The kept rows of unsent work this client wrote or took over, in order */
-  unsentKeys: number[]
+  /** The kept rows of unsent work this client wrote or took over, in order; a record's by its id */
+  unsentKeys: Array<{ key: number, record?: string }>
   /** Writes to the device under way */
   writing: number
   /** Writes to the device, one after another */
@@ -1482,7 +1490,7 @@ class QuorumClient implements Client {
       } else {
         state.pendingRecords.push({ ...row.record })
       }
-      state.unsentKeys.push(row.key)
+      state.unsentKeys.push({ key: row.key, ...(row.kind === 'record' ? { record: row.record.id } : {}) })
     }
     if (copy) {
       // Opened from what is kept: the handle has it now, offline too
@@ -1505,7 +1513,8 @@ class QuorumClient implements Client {
     state.writes = state.writes.then(async () => {
       const store = await kept
       if (store && !state.forgotten) {
-        state.unsentKeys.push(await store.addUnsent({ ...unsent, namespace: state.namespace, id: state.id }))
+        const key = await store.addUnsent({ ...unsent, namespace: state.namespace, id: state.id })
+        state.unsentKeys.push({ key, ...(unsent.kind === 'record' ? { record: unsent.record.id } : {}) })
       }
     }).catch((error: unknown) => this.localFailed(error)).finally(() => {
       state.writing--
@@ -1522,7 +1531,7 @@ class QuorumClient implements Client {
     }
     state.writes = state.writes.then(async () => {
       const store = await kept
-      const keys = state.unsentKeys.splice(0)
+      const keys = state.unsentKeys.splice(0).map(({ key }) => key)
       if (store && keys.length) {
         await store.dropUnsent(keys)
       }
@@ -1586,6 +1595,50 @@ class QuorumClient implements Client {
       const store = await kept
       await store?.letGoOf(state.namespace, state.id)
     }).catch((error: unknown) => this.localFailed(error))
+  }
+
+  /**
+   * Keeps what the server could not take as handed back, readable: only what
+   * the person wrote, worked out from the document before it goes. A record
+   * alone, or a layer's updates; their unsent rows go with it.
+   */
+  private handBack(
+    state: DocState, why: HandedBackWhy, layer: Layer | undefined, updates: Uint8Array[],
+    record?: { kind: string, data: unknown, id?: string }
+  ): void {
+    const kept = this.kept
+    if (!kept || state.forgotten || (!updates.length && !record)) {
+      return
+    }
+    const mine = Y.mergeIdSets(updates.map((update) => Y.createContentIdsFromUpdate(update).inserts))
+    const work = {
+      namespace: state.namespace,
+      id: state.id,
+      type: state.type,
+      why,
+      at: Date.now(),
+      written: layer === 'content' ? writtenIn(state.content, mine) : [],
+      updates,
+      ...(record ? { record: { kind: record.kind, data: record.data } } : {})
+    }
+    // Which rows, once every row written before is known: one still being
+    // written when the server answered would otherwise stay, and go out again
+    state.writes = state.writes.then(async () => {
+      const gone = state.unsentKeys.filter((row) => (record ? row.record === record.id : row.record === undefined))
+      state.unsentKeys = state.unsentKeys.filter((row) => !gone.includes(row))
+      const store = await kept
+      await store?.handBack(work, gone.map(({ key }) => key))
+    }).catch((error: unknown) => this.localFailed(error))
+  }
+
+  async handedBack(): Promise<HandedBack[]> {
+    const store = await this.kept
+    return store ? store.handedBack() : []
+  }
+
+  async letGo(work: HandedBack): Promise<void> {
+    const store = await this.kept
+    await store?.letGo(work.key)
   }
 
   async forget(): Promise<void> {
@@ -2031,6 +2084,7 @@ class QuorumClient implements Client {
     if (record) {
       // A refused record leaves the document as it was: nothing to rebuild
       state.pendingRecords = state.pendingRecords.filter((entry) => entry !== record)
+      this.handBack(state, 'refused', undefined, [], record)
       const { kind, data } = record
       this.refuseFlushes(state, code, reason)
       this.lookAgain(state)
@@ -2079,6 +2133,8 @@ class QuorumClient implements Client {
     // What was never stored, by layer, and the layers as they were
     const { [asked[0]]: refusedLayer = [], ...dropped } = byLayer(state.local)
     const updates = refused ? [refused, ...refusedLayer] : refusedLayer
+    // Kept on the device too, readable, from the layer as it still is
+    this.handBack(state, refusal.code === 'gone' ? 'replaced' : 'refused', asked[0], updates)
     const previous: Partial<Record<Layer, Y.Doc>> = {}
     for (const layer of layers) {
       previous[layer] = frozenCopy(layerDoc(state, layer))
@@ -2206,6 +2262,12 @@ class QuorumClient implements Client {
     }
     if (state.kind === 'doc' && ['gone', 'not-found', 'not-allowed'].includes(refusal.code)) {
       // Deleted, or no longer theirs to read: nothing of it stays on the device
+      // but what they wrote themselves and never got stored, readable
+      const why = refusal.code === 'gone' ? 'deleted' : refusal.code === 'not-found' ? 'not-found' : 'no-access'
+      this.handBack(state, why, 'content', byLayer(state.local).content ?? [])
+      for (const record of state.pendingRecords) {
+        this.handBack(state, why, undefined, [], record)
+      }
       this.forgetCopy(state)
     }
     this.fail(state, new QuorumError(refusal.code, refusal.reason))

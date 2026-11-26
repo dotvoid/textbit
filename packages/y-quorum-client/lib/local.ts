@@ -25,7 +25,7 @@ export type Unsent = { namespace: string, id: string } & (
 )
 
 /** Why work was handed back */
-export type HandedBackWhy = 'deleted' | 'no-access' | 'replaced' | 'refused'
+export type HandedBackWhy = 'deleted' | 'not-found' | 'no-access' | 'replaced' | 'refused'
 
 /** What a person wrote that the server could not take, kept until the app lets it go */
 export interface HandedBack {
@@ -55,7 +55,8 @@ export interface PersonStore {
   dropUnsent(keys: number[]): Promise<void>
   /** Lets go of a document's copy and its unsent work */
   letGoOf(namespace: string, id: string): Promise<void>
-  handBack(work: Omit<HandedBack, 'key'>): Promise<void>
+  /** Keeps work as handed back; its unsent rows go in the same step, never to be sent again */
+  handBack(work: Omit<HandedBack, 'key'>, unsent?: number[]): Promise<void>
   handedBack(): Promise<HandedBack[]>
   letGo(key: number): Promise<void>
   /** Lets go of copies unused or beyond the budget, never one with unsent work */
@@ -144,7 +145,10 @@ export function indexedDb(options: IndexedDbOptions = {}): LocalStore {
             tx.objectStore('unsent').delete(row.key)
           }
         }),
-        handBack: (work) => run(['handedBack'], 'readwrite', async (tx) => {
+        handBack: (work, unsent = []) => run(['handedBack', 'unsent'], 'readwrite', async (tx) => {
+          for (const key of unsent) {
+            tx.objectStore('unsent').delete(key)
+          }
           await request(tx.objectStore('handedBack').add(work))
         }),
         handedBack: () => run(['handedBack'], 'readonly', (tx) =>

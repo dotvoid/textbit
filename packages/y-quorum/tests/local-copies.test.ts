@@ -11,7 +11,10 @@ import { fieldToValue } from '@dotvoid/textbit/headless'
 import { createServer, memory, type QuorumServer, type ServerType, type Storage } from '../lib'
 
 const memo: ServerType = defineType('example/memo', { content: object({ title: text() }) })
-const people: Record<string, Principal> = { alice: { kind: 'person', id: 'alice', name: 'Alice' } }
+const people: Record<string, Principal> = {
+  alice: { kind: 'person', id: 'alice', name: 'Alice' },
+  bob: { kind: 'person', id: 'bob', name: 'Bob' }
+}
 const paragraph = (id: string, words: string) => ({ id, type: 'base/text', class: 'text', children: [{ text: words }] })
 
 let storage: Storage
@@ -24,14 +27,14 @@ async function start() {
     types: [memo],
     storage,
     authenticate: (token) => (people[token] ? { principal: people[token], namespaces: ['news'] } : null),
-    authorize: () => ['editor'],
+    authorize: ({ principal }) => (principal.id === 'alice' ? ['editor'] : ['reader']),
     idle: 60_000
   })
   port = ((await server.listen(port)).address() as AddressInfo).port
 }
 
-function client(local: ReturnType<typeof indexedDb>) {
-  const made = createClient({ url: `ws://localhost:${port}`, token: () => 'alice', grace: 20, local, person: 'person:alice' })
+function client(local: ReturnType<typeof indexedDb>, who = 'alice') {
+  const made = createClient({ url: `ws://localhost:${port}`, token: () => who, grace: 20, local, person: `person:${who}` })
   clients.push(made)
   return made
 }
@@ -88,7 +91,7 @@ describe('a copy on the device', () => {
     await until(async () => (await person.read('news', 'm-1')).unsent.length === 0)
   })
 
-  it('lets go of the copy when the document is gone', async () => {
+  it('lets go of the copy when the document is gone, keeping only what they wrote, readable', async () => {
     storage = memory()
     await start()
     await server!.create('news', 'm-2', 'example/memo', { title: [paragraph('t', 'Harbour')] })
@@ -97,11 +100,18 @@ describe('a copy on the device', () => {
     const handle = await first.open('news', 'm-2')
     type(handle, 'Kept ')
     await until(() => handle.saving === 'saved')
+    await server!.close()
+    await until(() => first.status !== 'connected')
+    type(handle, 'Late words. ')
+    await until(() => handle.saving === 'kept-here')
     // The browser goes away; the copy stays on the device
     await first.close()
     const person = await local.open('person:alice')
     expect((await person.read('news', 'm-2')).copy).toBeDefined()
 
+    // Deleted meanwhile
+    server = undefined
+    await start()
     await server!.delete('news', 'm-2')
     // Opened from the copy at once; the server then says it is gone, and the copy goes
     const second = client(local)
@@ -111,5 +121,30 @@ describe('a copy on the device', () => {
     await until(() => closed.length === 1)
     expect(closed).toEqual(['not-found'])
     await until(async () => (await person.read('news', 'm-2')).copy === undefined)
+    expect((await person.read('news', 'm-2')).unsent).toEqual([])
+    // What she wrote and never got stored, and nothing else of the document
+    const [work] = await second.handedBack()
+    expect(work).toMatchObject({ id: 'm-2', why: 'not-found', written: [{ path: ['title'], text: 'Late words. ' }] })
+    expect(JSON.stringify(work.written)).not.toContain('Harbour')
+    await second.letGo(work)
+    expect(await second.handedBack()).toEqual([])
+  })
+
+  it('keeps a refused write as handed back, readable, and never sends it again', async () => {
+    storage = memory()
+    await start()
+    await server!.create('news', 'm-3', 'example/memo', { title: [paragraph('t', 'Harbour')] })
+    const local = indexedDb({ indexedDB: new IDBFactory() })
+    const reader = client(local, 'bob')
+    const handle = await reader.open('news', 'm-3')
+    const rejected: string[] = []
+    handle.on('rejected', ({ code }) => rejected.push(code))
+    type(handle, 'Not mine to write. ')
+    await until(() => rejected.length === 1)
+    await until(async () => (await reader.handedBack()).length === 1)
+    const [work] = await reader.handedBack()
+    expect(work).toMatchObject({ why: 'refused', written: [{ path: ['title'], text: 'Not mine to write. ' }] })
+    const person = await local.open('person:bob')
+    expect((await person.read('news', 'm-3')).unsent).toEqual([])
   })
 })
