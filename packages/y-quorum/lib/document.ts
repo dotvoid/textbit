@@ -51,8 +51,9 @@ import { differsFromFork } from './suggestionActs'
 import { reportError } from './errors'
 import { judgeComments } from './judgeComments'
 import { presenceOf } from './presence'
-import { GENESIS, seal, signedHead, type ActorKeys, type HistoryKind } from './history'
+import { GENESIS, signedHead, type ActorKeys, type HistoryKind } from './history'
 import { REPAIRER, Repairs, checkWrite, repair, shapeChange } from './repairs'
+import { HistoryChain, keysOf } from './historyChain'
 
 /** The origin of the owner's repairs in its copies */
 const REPAIRED = { yQuorum: 'repair' }
@@ -113,30 +114,6 @@ function pause(since: number, wait: number): number {
 }
 /** How often unloading tries the storage again before giving up */
 const UNLOAD_RETRIES = 3
-
-/** How long writes of one actor are folded into one history entry at most */
-const BATCH_MS = 10_000
-
-/** Writes being folded into the next history entry */
-interface Batch {
-  key: string
-  layer: Layer
-  actor: ActorKeys
-  connection?: string
-  kind: HistoryKind
-  refs?: Record<string, string>
-  from: number
-  to: number
-  at: number
-  until: number
-  updates: Uint8Array[]
-  timer: ReturnType<typeof setTimeout>
-  /**
-   * A write in the fork by the same person, just after: held back until the
-   * next write tells whether it was their writing passed on to the content
-   */
-  aside?: LogEntry
-}
 
 /** A connection, as a document sees it */
 export interface Peer {
@@ -276,9 +253,8 @@ export class DocumentOwner {
   private people: Record<string, Person> = {}
   /** For a type with history: its versions, oldest first */
   private versions: VersionInfo[]
-  /** The writes being folded into the next history entry, and the last entry */
-  private batch: Batch | undefined
-  private historyHead: { seq: number, hash: string, to: number }
+  /** The history as it is written: the entry being folded, and the last sealed */
+  private readonly chain: HistoryChain
   /** The content people have reviewed */
   private reviewed: Y.IdSet
   private seq: number
@@ -319,7 +295,14 @@ export class DocumentOwner {
       this.layers.set('suggestions', new Y.Doc({ gc: false, isSuggestionDoc: true }))
     }
     this.versions = stored.versions ?? []
-    this.historyHead = stored.historyHead ?? { seq: 0, hash: GENESIS, to: 0 }
+    this.chain = new HistoryChain({
+      doc: `${this.namespace}/${this.id}`,
+      serial: (task) => this.serial(task),
+      failed: (error, during) => this.failed(error, during),
+      lost: () => this.lost,
+      append: (entry) => this.fenced(this.storage.appendHistory(this.namespace, this.id, [entry], this.epoch)),
+      enrol: (actor) => this.enrol(actor)
+    }, stored.historyHead ?? { seq: 0, hash: GENESIS, to: 0 })
     this.reviewed = stored.checkpoint?.reviewed ? Y.decodeIdSet(stored.checkpoint.reviewed) : Y.createIdSet()
     for (const [layer, doc] of this.layers) {
       const state = stored.checkpoint?.states[layer]
@@ -1147,7 +1130,7 @@ export class DocumentOwner {
       return
     }
     this.lost = true
-    clearTimeout(this.batch?.timer)
+    this.chain.stop()
     clearTimeout(this.checkpointTimer)
     clearTimeout(this.settling)
     clearTimeout(this.repairing)
@@ -1318,7 +1301,7 @@ export class DocumentOwner {
     this.seq = entry.seq
     this.updatedAt = Math.max(this.updatedAt, entry.at)
     if (this.type.history) {
-      await this.fold(entry, from?.peer.id, kind, refs, echoed)
+      await this.chain.fold(entry, from?.peer.id, kind, refs, echoed)
     }
     const attributed = this.apply(layer, update, actor, entry.at, from ?? this)
     // The fork's shadow follows the content as the fork does, so a suggestion
@@ -1588,7 +1571,7 @@ export class DocumentOwner {
         return
       }
       // Everything sealed and checkpointed first: nothing pruned is needed to load
-      await this.flushHistory()
+      await this.chain.flush()
       await this.checkpoint()
       await this.storage.prune(this.namespace, this.id, { before, upTo: this.seq })
       this.pastStates.clear()
@@ -1601,15 +1584,15 @@ export class DocumentOwner {
     if (!signer || !this.type.history) {
       return
     }
-    await this.flushHistory()
-    const head = this.historyHead
+    await this.chain.flush()
+    const head = this.chain.head
     if (head.seq === 0 || head.seq === this.signedSeq) {
       return
     }
     const signature = await signer.sign(signedHead(`${this.namespace}/${this.id}`, head.seq, head.hash))
-    await this.sealAside('signature', { principal: { kind: 'service', id: 'server', name: 'Server' } }, undefined,
+    await this.chain.sealAside('signature', { principal: { kind: 'service', id: 'server', name: 'Server' } }, undefined,
       { keyId: signer.keyId, signs: String(head.seq), head: head.hash }, signature)
-    this.signedSeq = this.historyHead.seq
+    this.signedSeq = this.chain.head.seq
   }
 
   // Who an update is from: the connection's principal, or an agent claiming to act for it
@@ -1745,7 +1728,7 @@ export class DocumentOwner {
   private async recorded(record: DocumentRecord, actor: Actor, connection?: string) {
     if (this.type.history) {
       // A record is part of the history too: in the chain, beside the writes
-      await this.sealAside('record', actor, connection, { record: String(record.seq), kind: record.kind },
+      await this.chain.sealAside('record', actor, connection, { record: String(record.seq), kind: record.kind },
         new TextEncoder().encode(JSON.stringify(record))).catch((error: unknown) => {
         if (error instanceof StaleLease) {
           throw error
@@ -1851,125 +1834,13 @@ export class DocumentOwner {
    * The history's entries each cover a run of the log, so the write in the
    * fork waits beside the open entry for the next write to tell which it is.
    */
-  private async fold(entry: LogEntry, connection: string | undefined, kind: HistoryKind, refs?: Record<string, string>, echoed = false) {
-    const { actor } = entry
-    const keyOf = (layer: Layer) =>
-      JSON.stringify([layer, actor.by, actor.onBehalfOf ?? null, actor.run ?? null, connection ?? null, kind])
-    const key = keyOf(entry.layer)
-    const open = this.batch
-    const aside = open?.aside
-    const writing = echoed && entry.layer === CONTENT && kind === 'edit'
-    if (open && aside) {
-      if (writing && aside.seq === entry.seq - 1 && open.key === key && entry.at - open.at <= BATCH_MS) {
-        open.aside = undefined
-        this.extend(open, aside)
-        this.extend(open, entry)
-        return
-      }
-      await this.flushHistory()
-    } else if (open && writing && open.layer === 'suggestions' && open.to === entry.seq - 1 && open.key === keyOf('suggestions')) {
-      // The first of them: the write in the fork leaves its entry for this one
-      const update = open.updates.pop()!
-      const at = open.until
-      open.to -= 1
-      if (open.updates.length) {
-        await this.flushHistory()
-      } else {
-        clearTimeout(open.timer)
-        this.batch = undefined
-      }
-      this.start({ ...entry, seq: entry.seq - 1, at, update }, key, connection, kind, refs)
-      this.extend(this.batch!, entry)
-      return
-    } else if (open && entry.layer === 'suggestions' && kind === 'edit' && open.layer === CONTENT && open.key === keyOf(CONTENT) && open.to === entry.seq - 1) {
-      open.aside = entry
-      return
-    }
-    if (this.batch && (this.batch.key !== key || kind !== 'edit' || entry.at - this.batch.at > BATCH_MS)) {
-      await this.flushHistory()
-    }
-    if (this.batch) {
-      this.extend(this.batch, entry)
-    } else {
-      this.start(entry, key, connection, kind, refs)
-    }
-    if (kind !== 'edit') {
-      await this.flushHistory()
-    }
-  }
-
-  private extend(batch: Batch, entry: LogEntry) {
-    batch.to = entry.seq
-    batch.until = entry.at
-    batch.updates.push(entry.update)
-  }
-
-  private start(entry: LogEntry, key: string, connection: string | undefined, kind: HistoryKind, refs?: Record<string, string>) {
-    this.batch = {
-      key, layer: entry.layer, actor: entry.actor, kind, from: entry.seq, to: entry.seq, at: entry.at, until: entry.at,
-      updates: [entry.update],
-      ...(connection ? { connection } : {}),
-      ...(refs ? { refs } : {}),
-      // Written once the time is up, even when nothing follows
-      timer: this.flushLater()
-    }
-  }
-
   /** Seals the open history entry now, in turn with the document's other work */
   /** Seals the open entry into the chain and, with a signer, signs the head */
   sealHistory(): Promise<void> {
     return this.serial(async () => {
-      await this.flushHistory()
+      await this.chain.flush()
       await this.signHead()
     })
-  }
-
-  private flushLater() {
-    return setTimeout(() => void this.serial(() => this.flushHistory())
-      .catch((error: unknown) => this.failed(error, 'history')), BATCH_MS)
-  }
-
-  /** Seals the open history entry into the chain and stores it */
-  async flushHistory(): Promise<void> {
-    const batch = this.batch
-    if (!batch) {
-      return
-    }
-    this.batch = undefined
-    clearTimeout(batch.timer)
-    try {
-      await this.seal(batch)
-    } catch (error) {
-      // Not stored: kept, to be sealed again, so the chain leaves out nothing
-      if (!this.lost && !this.batch) {
-        this.batch = batch
-        batch.timer = this.flushLater()
-      }
-      throw error
-    }
-    // A write in the fork that nothing followed: an entry of its own
-    if (batch.aside) {
-      const aside = batch.aside
-      const keyed = JSON.parse(batch.key) as unknown[]
-      this.start(aside, JSON.stringify(['suggestions', ...keyed.slice(1)]), batch.connection, 'edit')
-      await this.flushHistory()
-    }
-  }
-
-  private async seal(batch: Batch) {
-    const entry = seal({
-      doc: `${this.namespace}/${this.id}`,
-      seq: this.historyHead.seq + 1,
-      from: batch.from, to: batch.to, layer: batch.layer, at: batch.at, until: batch.until,
-      actor: batch.actor, kind: batch.kind,
-      ...(batch.connection ? { connection: batch.connection } : {}),
-      ...(batch.refs ? { refs: batch.refs } : {}),
-      payload: Y.mergeUpdates(batch.updates)
-    }, this.historyHead.hash)
-    // The head moves once the entry is stored: a failed write leaves the
-    // chain as it was, and the log's writes are folded again on the next load
-    await this.fenced(this.storage.appendHistory(this.namespace, this.id, [entry], this.epoch))
-    this.historyHead = { seq: entry.seq, hash: entry.hash, to: entry.to }
   }
 
   /**
@@ -1983,33 +1854,15 @@ export class DocumentOwner {
       if (!this.type.history) {
         return
       }
-      for (const entry of await this.storage.log(this.namespace, this.id, this.historyHead.to)) {
-        await this.fold(entry, undefined, 'edit', { recovered: 'true' })
+      for (const entry of await this.storage.log(this.namespace, this.id, this.chain.head.to)) {
+        await this.chain.fold(entry, undefined, 'edit', { recovered: 'true' })
       }
-      await this.flushHistory()
+      await this.chain.flush()
     })
     // Writes the host may not have had, as after a crash: it is given them
     if (this.settledSeq === undefined) {
       this.settleSoon()
     }
-  }
-
-  /**
-   * An entry of the history beside the writes, taking no log position: a
-   * review, a record. Sealed after what is being folded, at the position
-   * reached.
-   */
-  private async sealAside(kind: HistoryKind, actor: Actor, connection: string | undefined, refs: Record<string, string>, payload: Uint8Array) {
-    await this.flushHistory()
-    await this.enrol(actor)
-    const at = Date.now()
-    const entry = seal({
-      doc: `${this.namespace}/${this.id}`, seq: this.historyHead.seq + 1,
-      from: this.historyHead.to, to: this.historyHead.to, layer: 'content', at, until: at,
-      actor: keysOf(actor), ...(connection ? { connection } : {}), kind, refs, payload
-    }, this.historyHead.hash)
-    await this.fenced(this.storage.appendHistory(this.namespace, this.id, [entry], this.epoch))
-    this.historyHead = { seq: entry.seq, hash: entry.hash, to: entry.to }
   }
 
   /** Keeps a version of the content at a log position, and tells everyone */
@@ -2020,7 +1873,7 @@ export class DocumentOwner {
     state: Uint8Array
   ): Promise<VersionInfo> {
     // A version cuts the history: what comes after it is another entry
-    await this.flushHistory()
+    await this.chain.flush()
     await this.enrol(by)
     const version: VersionInfo = { id: randomUUID(), seq, at: Date.now(), by: actorKey(by.principal), ...what }
     await this.fenced(this.storage.addVersion(this.namespace, this.id, version, state, this.epoch))
@@ -2178,7 +2031,7 @@ export class DocumentOwner {
       }
       const ids = agentContent(this.attributions.get('content') ?? Y.createContentMap(), header.run !== undefined ? { run: header.run } : {})
       this.reviewed = Y.mergeIdSets([this.reviewed, ids])
-      await this.sealAside('review', { principal }, opening.peer.id,
+      await this.chain.sealAside('review', { principal }, opening.peer.id,
         header.run !== undefined ? { run: header.run } : { scope: 'agents' }, Y.encodeIdSet(ids))
       // Kept soon: a review must not be lost to a crash, and many reviews in a
       // row share one checkpoint
@@ -2240,7 +2093,7 @@ export class DocumentOwner {
       this.checkpointTimer = undefined
       // What waits for repair is repaired now, not left for whoever loads it next
       await this.repairNow()
-      await this.flushHistory()
+      await this.chain.flush()
       // Only what changed is stored again: a document opened to read costs no writes
       if (this.seq !== this.checkpointSeq) {
         await this.checkpoint()
@@ -2275,15 +2128,6 @@ export class DocumentOwner {
 }
 
 /** An actor as everything stored holds it: by key, never by name */
-function keysOf(actor: Actor): ActorKeys {
-  return {
-    by: actorKey(actor.principal),
-    ...(actor.onBehalfOf ? { onBehalfOf: actorKey(actor.onBehalfOf) } : {}),
-    ...(actor.run ? { run: actor.run } : {}),
-    ...(actor.model ? { model: actor.model } : {})
-  }
-}
-
 function toBase64(bytes: Uint8Array): string {
   return Buffer.from(bytes).toString('base64')
 }
