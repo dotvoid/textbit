@@ -91,7 +91,43 @@ describe('a person’s copies', () => {
   })
 })
 
+describe('what the review found', () => {
+  it('never lets go of a copy holding work not yet stored, rows or none', async () => {
+    const alice = await store().open('person:alice')
+    const writers = [{ client: 7, from: 0 }]
+    await alice.keep('news', 'busy', { ...copy({ content: state('mine') }), writers })
+    await alice.evict({ budget: 0, unusedFor: 0, now: Date.now() + 1 })
+    expect((await alice.read('news', 'busy')).copy).toBeDefined()
+  })
+
+  it('lets another tab sign the person out while this one has the store open', async () => {
+    const local = store()
+    const here = await local.open('person:alice')
+    const there = await local.open('person:alice')
+    await here.keep('news', 'm-1', copy({ content: state('a') }))
+    const forgotten = there.forget()
+    const blocked = new Promise((resolve) => setTimeout(() => resolve('blocked'), 1000))
+    await expect(Promise.race([forgotten.then(() => 'done'), blocked])).resolves.toBe('done')
+  })
+})
+
 describe('what a person wrote', () => {
+  it('reads in the order the document has it, a line for each block', () => {
+    const doc = new Y.Doc()
+    const root = doc.get('content')
+    const body = new Y.Node('text')
+    root.setAttr('body', body)
+    const before = Y.encodeStateVector(doc)
+    const first = new Y.Node('block')
+    const second = new Y.Node('block')
+    body.insert(0, [first, second])
+    first.insert(0, 'world')
+    first.insert(0, 'hello ')
+    second.insert(0, 'Second')
+    const mine = Y.createContentIdsFromUpdate(Y.encodeStateAsUpdate(doc, before)).inserts
+    expect(writtenIn(root, mine)).toEqual([{ path: ['body'], text: 'hello world\nSecond' }])
+  })
+
   it('is their own text and values, by field, without what was around it', () => {
     const doc = new Y.Doc()
     const root = doc.get('content')

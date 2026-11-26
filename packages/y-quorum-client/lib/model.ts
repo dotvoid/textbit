@@ -434,7 +434,8 @@ export function valueFits(field: ScalarField, value: unknown): boolean {
     return field.optional === true
   }
   if (value === null) {
-    return field.nullable === true
+    // JSON's own null is JSON; anywhere else, only where the field allows it
+    return field.nullable === true || field.kind === 'json'
   }
   switch (field.kind) {
     case 'string':
