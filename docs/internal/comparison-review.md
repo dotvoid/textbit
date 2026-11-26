@@ -158,7 +158,7 @@ document. To carry more without giving up what an acknowledgement means:
 - **Several writes in one append.** Writes judged while an append is under way are stored
   together in the next; each is acknowledged once it is stored. `append` already takes
   several entries. 3.x.
-- **Checkpoints after the acknowledgement,** not before it. 3.x.
+- **Checkpoints after the acknowledgement,** not before it. Done: the document's next task.
 - **Letting go of quiet documents** while they are open, and a byte budget for loaded
   documents. 3.x, already listed.
 - **One link per pair of nodes.** 3.x, already listed.
