@@ -1,0 +1,99 @@
+// Creating a document as the caller: from a client, or a service for a person
+import { afterEach, describe, expect, it } from 'vitest'
+import type { AddressInfo } from 'node:net'
+import { createClient, type Client } from '@dotvoid/y-quorum-client'
+import { defineType, object, oneOf, string } from '@dotvoid/y-quorum-client/model'
+import type { Principal } from '@dotvoid/y-quorum-client/protocol'
+import { createServer, memory, type QuorumServer, type ServerType, type Storage } from '../lib'
+
+// Anyone with roles writes a draft; only an editor makes one published
+const memo: ServerType = {
+  ...defineType('example/memo', { content: object({ title: string(), status: oneOf(['draft', 'published']) }), history: true }),
+  policy: ({ roles, next }) => ({
+    read: true,
+    write: roles.includes('editor') || (roles.includes('writer') && next?.get('status') !== 'published')
+  })
+}
+const people: Record<string, Principal> = {
+  alice: { kind: 'person', id: 'alice', name: 'Alice' },
+  wes: { kind: 'person', id: 'wes', name: 'Wes' },
+  bob: { kind: 'person', id: 'bob', name: 'Bob' }
+}
+const roles: Record<string, string[]> = { alice: ['editor'], wes: ['writer'], bob: ['reader'] }
+const importer: Principal = { kind: 'service', id: 'importer', name: 'Importer' }
+
+let server: QuorumServer
+let storage: Storage
+let url = ''
+const clients: Client[] = []
+
+async function start() {
+  storage = memory()
+  server = createServer({
+    types: [memo],
+    storage,
+    authenticate: (token) => (people[token] ? { principal: people[token], namespaces: ['news'] } : null),
+    // Nobody may make documents in `locked`
+    authorize: ({ principal, id }) => id.startsWith('locked') ? null : roles[principal.id] ?? null,
+    idle: 60_000
+  })
+  url = `ws://localhost:${((await server.listen(0)).address() as AddressInfo).port}`
+}
+
+function connect(token: string) {
+  const client = createClient({ url, token, grace: 20 })
+  clients.push(client)
+  return client
+}
+
+afterEach(async () => {
+  await Promise.all(clients.splice(0).map((client) => client.close()))
+  await server.close()
+})
+
+describe('creating as the caller', () => {
+  it('from a client: made, named as theirs, and safe to ask again', async () => {
+    await start()
+    const alice = connect('alice')
+    const made = await alice.create('news', 'm-1', 'example/memo', { title: 'Harbour', status: 'draft' })
+    expect(made).toMatchObject({ ok: true, seq: 0 })
+    expect(await storage.people('news', 'm-1')).toMatchObject({ 'person:alice': { name: 'Alice' } })
+    expect((await storage.load('news', 'm-1'))?.versions?.[0]).toMatchObject({ kind: 'created', by: 'person:alice' })
+    expect(await alice.create('news', 'm-1', 'example/memo', { title: 'Harbour', status: 'draft' }, { ifAbsent: true }))
+      .toMatchObject({ ok: true, existed: true })
+  })
+
+  it('as the policy judges writing it as it would be', async () => {
+    await start()
+    const wes = connect('wes')
+    expect(await wes.create('news', 'm-2', 'example/memo', { title: 'Mine', status: 'draft' }))
+      .toMatchObject({ ok: true })
+    expect(await wes.create('news', 'm-3', 'example/memo', { title: 'Mine', status: 'published' }))
+      .toMatchObject({ ok: false, code: 'not-allowed' })
+    expect(await connect('bob').create('news', 'm-4', 'example/memo', { title: 'No', status: 'draft' }))
+      .toMatchObject({ ok: false, code: 'not-allowed' })
+    expect(await storage.load('news', 'm-3')).toBeUndefined()
+  })
+
+  it('as not found outside the caller’s namespaces, or where they have no roles', async () => {
+    await start()
+    const alice = connect('alice')
+    expect(await alice.create('sport', 'm-5', 'example/memo', { title: 'Far', status: 'draft' }))
+      .toMatchObject({ ok: false, code: 'not-found' })
+    expect(await alice.create('news', 'locked-1', 'example/memo', { title: 'Shut', status: 'draft' }))
+      .toMatchObject({ ok: false, code: 'not-found' })
+  })
+
+  it('by a service for a person, both named; a person may not claim to act for another', async () => {
+    await start()
+    const service = server.as({ principal: importer, namespaces: ['news'] })
+    expect(await service.create('news', 'm-6', 'example/memo', { title: 'Imported', status: 'draft' }, {
+      onBehalfOf: people.wes
+    })).toMatchObject({ ok: true })
+    expect(Object.keys(await storage.people('news', 'm-6')).sort()).toEqual(['person:wes', 'service:importer'])
+    const person = server.as({ principal: people.alice, namespaces: ['news'] })
+    expect(await person.create('news', 'm-7', 'example/memo', { title: 'X', status: 'draft' }, {
+      onBehalfOf: people.wes
+    })).toMatchObject({ ok: false, code: 'not-allowed' })
+  })
+})

@@ -13,7 +13,7 @@ import {
 } from '@y/protocols/awareness'
 import {
   PROTOCOL_VERSION, CloseCode, ToClient, ToServer, decodeFrame, encodeFrame, isFrame,
-  type ActorClaim, type Frame, type Headers, type Layer, type Limits, type PresenceEntry,
+  type ActorClaim, type CreateResult, type Frame, type Headers, type Layer, type Limits, type PresenceEntry,
   type Principal, type ReasonCode
 } from './protocol'
 import {
@@ -298,6 +298,20 @@ export class QuorumClient implements Client {
       this.send(encodeFrame(ToServer.RPC, { call, name, args }))
     }) as Promise<T>
     // Given up: an answer that still comes is dropped. The server may have run it.
+    return this.bounded(answered, options, () => this.calls.delete(call))
+  }
+
+  create(
+    namespace: string, id: string, type: string, initial?: Record<string, unknown>,
+    { ifAbsent, ...options }: WaitOptions & { ifAbsent?: boolean } = {}
+  ): Promise<CreateResult> {
+    const call = this.nextCall++
+    const answered = this.call(call, () => {
+      this.send(encodeFrame(ToServer.CREATE, {
+        call, namespace, id, type, ...(initial ? { initial } : {}), ...(ifAbsent ? { ifAbsent } : {})
+      }))
+    }) as Promise<CreateResult>
+    // Given up: the server may have made it all the same; `ifAbsent` asks again safely
     return this.bounded(answered, options, () => this.calls.delete(call))
   }
 

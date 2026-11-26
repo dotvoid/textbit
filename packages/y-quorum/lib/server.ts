@@ -31,7 +31,7 @@ import {
   type CommentAuthor,
   type CommentThread
 } from '@dotvoid/y-quorum-client/model'
-import { DocumentOwner, type Opening, type Peer } from './document'
+import { DocumentOwner, viewOf, type Opening, type Peer } from './document'
 import type {
   Actor, Authenticated, CreateOptions, CreateResult, ErrorContext, Lease, QuorumServer, ScopedServer,
   ServerOptions, ServerType,
@@ -212,7 +212,9 @@ export function createServer(options: ServerOptions): QuorumServer {
     typeName: string,
     initial: Record<string, unknown> = {},
     comments: CommentThread[] = [],
-    { actor, ifAbsent = false }: CreateOptions = {}
+    { actor, ifAbsent = false }: CreateOptions = {},
+    /** Whether the caller may write the document as it would be */
+    may?: (content: Y.Node) => boolean
   ): Promise<CreateResult> {
     const invalid = (reason: string) => ({ ok: false as const, code: 'invalid' as const, reason })
     if (actor && isReserved(actor.principal)) {
@@ -240,6 +242,9 @@ export function createServer(options: ServerOptions): QuorumServer {
     if (broken.length) {
       return invalid(broken.map(({ message }) => message).join('; '))
     }
+    if (may && !may(doc.get('content'))) {
+      return { ok: false, code: 'not-allowed', reason: `Not allowed to create ${typeName} here` }
+    }
     // Comments are a Y.Doc of their own beside the content
     const commentsDoc = new Y.Doc()
     if (type.comments && comments.length) {
@@ -252,7 +257,10 @@ export function createServer(options: ServerOptions): QuorumServer {
     const history = type.history
       ? (() => {
           const ids = Y.createContentIdsFromDoc(doc, false)
-          const change = { by: actorKey(by), at: createdAt }
+          const change = {
+            by: actorKey(by), at: createdAt,
+            ...(actor?.onBehalfOf ? { onBehalfOf: actorKey(actor.onBehalfOf) } : {})
+          }
           return { attributions: { content: Y.encodeContentMap(attributionsOf(ids.inserts, ids.deletes, change)) } }
         })()
       : {}
@@ -280,7 +288,8 @@ export function createServer(options: ServerOptions): QuorumServer {
     }
     // Names only in the register: whoever made it, and the comments' authors
     const people: Record<string, Person> = {}
-    for (const who of [by, ...authorsOf(type.comments ? comments : [])]) {
+    const behalf = actor?.onBehalfOf ? [actor.onBehalfOf] : []
+    for (const who of [by, ...behalf, ...authorsOf(type.comments ? comments : [])]) {
       people[actorKey(who)] = { kind: who.kind, id: who.id, name: who.name }
     }
     await options.storage.addPeople(namespace, id, people)
@@ -744,6 +753,8 @@ export function createServer(options: ServerOptions): QuorumServer {
       follow(connection, frame.header)
     } else if (isFrame(frame, ToServer.RPC)) {
       await call(connection, frame.header)
+    } else if (isFrame(frame, ToServer.CREATE)) {
+      await createFor(connection, frame.header)
     } else if (isFrame(frame, ToServer.NODE_MESSAGE) && connection.link) {
       const { namespace, id, message } = frame.header
       void owners.get(keyOf(namespace, id))?.then((owner) => owner?.message(message))
@@ -1107,7 +1118,58 @@ export function createServer(options: ServerOptions): QuorumServer {
           throw new Error(`y-quorum: no document ${namespace}/${id}`)
         }
         return server.appendRecord(namespace, id, actor, kind, data)
+      },
+      create: async (namespace, id, typeName, initial, { ifAbsent, onBehalfOf } = {}) => {
+        // Only a service makes documents for someone: a person is named as themselves
+        if (onBehalfOf && auth.principal.kind !== 'service') {
+          return { ok: false, code: 'not-allowed', reason: 'Only a service creates on behalf of someone' }
+        }
+        const by: Actor = { principal: auth.principal, ...(onBehalfOf ? { onBehalfOf } : {}) }
+        if (!mayEnter(auth, namespace)) {
+          return { ok: false, code: 'not-found', reason: `No document ${namespace}/${id}` }
+        }
+        const roles = options.authorize
+          ? (await inTime(options.authorize({
+              principal: onBehalfOf ?? auth.principal, namespace, id, type: typeName
+            }), 'authorize')) ?? null
+          : ['editor']
+        if (!roles) {
+          return { ok: false, code: 'not-found', reason: `No document ${namespace}/${id}` }
+        }
+        // As the policy would judge writing it as it would be: one place decides
+        const type = types.get(typeName)
+        const may = (content: Y.Node) => {
+          if (!type?.policy) {
+            return roles.some((role) => role === 'editor' || role === 'owner')
+          }
+          const view = viewOf(content, type.content)
+          const paths = Object.keys(type.content.fields).map((key) => [key])
+          return type.policy({ actor: by, roles, layer: 'content', content: view, next: view, paths }).write
+        }
+        return create(namespace, id, typeName, initial, [], { actor: by, ...(ifAbsent ? { ifAbsent } : {}) }, may)
       }
+    }
+  }
+
+  // A document made by a client, judged as it: the answer is the result, a
+  // refusal included; only a failure of the server's own is an error
+  async function createFor(connection: Connection, header: Headers[typeof ToServer.CREATE]) {
+    const { call: asked, namespace, id, type, initial, ifAbsent } = header
+    if (typeof namespace !== 'string' || typeof id !== 'string' || typeof type !== 'string' ||
+      (initial !== undefined && (typeof initial !== 'object' || initial === null || Array.isArray(initial)))) {
+      connection.send(encodeFrame(ToClient.RESULT, {
+        call: asked, ok: false, code: 'invalid', reason: 'namespace, id and type are strings, initial an object'
+      }))
+      return
+    }
+    try {
+      const value = await scoped(connection.auth!).create(namespace, id, type, initial, ifAbsent ? { ifAbsent } : {})
+      connection.send(encodeFrame(ToClient.RESULT, { call: asked, ok: true, value }))
+    } catch (error) {
+      report(error, { during: 'create', namespace, id })
+      connection.send(encodeFrame(ToClient.RESULT, {
+        call: asked, ok: false, code: 'unavailable', reason: 'The document could not be created now'
+      }))
     }
   }
 

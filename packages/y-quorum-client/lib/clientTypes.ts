@@ -2,7 +2,7 @@
 import type * as Y from '@y/y'
 import type { Awareness } from '@y/protocols/awareness'
 import type {
-  ActorClaim, Capabilities, DocumentRecord, Headers, Layer, Person, PresenceEntry, Principal,
+  ActorClaim, CreateResult, Capabilities, DocumentRecord, Headers, Layer, Person, PresenceEntry, Principal,
   ReasonCode, ToClient, VersionInfo
 } from './protocol'
 import type { Comments } from './commentsHandle'
@@ -192,6 +192,20 @@ export interface Client {
   presence(namespace: string, listener: (entries: PresenceEntry[]) => void): () => void
   /** Calls a function the host gave the server; `T` is what it answers, as the host says */
   rpc<T = unknown>(name: string, args?: unknown, options?: WaitOptions): Promise<T>
+  /**
+   * Creates a document, judged as this client's person: within their
+   * namespaces, with the roles `authorize` gives them, where the type's policy
+   * lets them write it. Answers rather than throws, as `server.create` does;
+   * rejects only when the server could not be asked. With `ifAbsent`, a
+   * document of the type already there is an answer, so asking again is safe.
+   */
+  create(
+    namespace: string,
+    id: string,
+    type: string,
+    initial?: Record<string, unknown>,
+    options?: WaitOptions & { ifAbsent?: boolean }
+  ): Promise<CreateResult>
   /**
    * A fresh token for this connection, for the same principal. A function
    * replaces the one the client asks; a string is used now, and a token
