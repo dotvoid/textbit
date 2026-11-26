@@ -176,6 +176,22 @@ export const plan = defineType('example/plan', {
 
 The client has the same functions in `@dotvoid/y-quorum-client/model`.
 
+The type of a document's JSON comes from its definition, so it is not written twice:
+
+```ts
+import type { ContentOf, InitialOf } from '@dotvoid/y-quorum'
+
+// As read: a plan's status is 'draft' | 'ready' | 'published'
+type Plan = ContentOf<typeof plan>
+// As made: text fields, objects, lists and sets may be left out
+type NewPlan = InitialOf<typeof plan>
+
+const read = (await server.read('team-1', 'plan-1'))!.json as Plan
+```
+
+`optional` fields may be absent, `nullable` ones may be `null`, `oneOf` and `set({ values })`
+are their values, `json()` is any JSON, and a text field is textbit's value.
+
 - **Plain values:** `string()`, `number()`, `boolean()`, `date()`, `dateTime()`, `id()` and
   `oneOf([...])`, each `optional` or not. `date()` is a day, `2026-12-01`; `dateTime()` is a
   moment, always with its zone, `2026-12-01T09:30Z` or `2026-12-01T10:30+01:00`. `oneOf` takes
