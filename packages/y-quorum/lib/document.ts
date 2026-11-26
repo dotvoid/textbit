@@ -270,6 +270,8 @@ export class DocumentOwner {
   }
   private recordSeq: number
   private sinceCheckpoint = 0
+  /** A checkpoint is the next task already */
+  private checkpointQueued = false
   /** The log position of the last checkpoint: unloading checkpoints only past it */
   private checkpointSeq = 0
   /** The log position the host was last given, if known: unloading gives it only past it */
@@ -1351,13 +1353,18 @@ export class DocumentOwner {
     if (layer === 'content') {
       this.afterChange()
     }
-    // The write is stored: a checkpoint failing is reported and tried at the next one
-    if (++this.sinceCheckpoint >= (this.options.checkpointEvery ?? 200)) {
-      await this.checkpoint().catch((error: unknown) => {
-        if (error instanceof StaleLease) {
-          throw error
+    // The write is stored and acknowledged first: the checkpoint is the
+    // document's next task, before any later write. One failing is reported
+    // and tried at the next one; a lost lease lets the document go
+    if (++this.sinceCheckpoint >= (this.options.checkpointEvery ?? 200) && !this.checkpointQueued) {
+      this.checkpointQueued = true
+      void this.serial(async () => {
+        this.checkpointQueued = false
+        await this.checkpoint()
+      }).catch((error: unknown) => {
+        if (!(error instanceof StaleLease)) {
+          this.failed(error, 'checkpoint')
         }
-        this.failed(error, 'checkpoint')
       })
     }
     if (layer === 'content' || layer === 'comments') {

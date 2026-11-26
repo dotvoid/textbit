@@ -442,6 +442,31 @@ describe('the server', () => {
     expect((await server.read('news', 'm-1'))?.json.status).toBe('embargo')
   })
 
+  it('acknowledges a write before the checkpoint it brings on is written', async () => {
+    const store = memory()
+    let release = () => {}
+    const slow = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    await start({
+      checkpointEvery: 1,
+      storage: {
+        ...store,
+        checkpoint: async (...args: Parameters<Storage['checkpoint']>) => {
+          await slow
+          return store.checkpoint(...args)
+        }
+      }
+    })
+    const alice = await enter('alice')
+    const a = await alice.open(1, 'news', 'm-1')
+    alice.change(1, a.doc, 1, () => a.doc.get('content').setAttr('status', 'embargo'))
+    // Stored, and told so, while the checkpoint still waits
+    await alice.next(ToClient.ACK, (header) => header.seq === 1)
+    release()
+    await expect.poll(async () => (await storage.load('news', 'm-1'))?.checkpoint?.seq).toBe(1)
+  })
+
   it('reads a document again from the log after a write stored whose answer was lost', async () => {
     const store = sqlite(':memory:')
     let lose = true
