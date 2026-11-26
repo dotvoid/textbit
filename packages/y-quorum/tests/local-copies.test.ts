@@ -1,0 +1,115 @@
+// Copies kept on the device: work written offline survives the browser going
+// away, and is stored once the server is back
+import { afterEach, describe, expect, it } from 'vitest'
+import * as Y from '@y/y'
+import { IDBFactory } from 'fake-indexeddb'
+import type { AddressInfo } from 'node:net'
+import { createClient, indexedDb, type Client, type DocumentHandle } from '@dotvoid/y-quorum-client'
+import { defineType, object, text } from '@dotvoid/y-quorum-client/model'
+import type { Principal } from '@dotvoid/y-quorum-client/protocol'
+import { fieldToValue } from '@dotvoid/textbit/headless'
+import { createServer, memory, type QuorumServer, type ServerType, type Storage } from '../lib'
+
+const memo: ServerType = defineType('example/memo', { content: object({ title: text() }) })
+const people: Record<string, Principal> = { alice: { kind: 'person', id: 'alice', name: 'Alice' } }
+const paragraph = (id: string, words: string) => ({ id, type: 'base/text', class: 'text', children: [{ text: words }] })
+
+let storage: Storage
+let server: QuorumServer | undefined
+let port = 0
+const clients: Client[] = []
+
+async function start() {
+  server = createServer({
+    types: [memo],
+    storage,
+    authenticate: (token) => (people[token] ? { principal: people[token], namespaces: ['news'] } : null),
+    authorize: () => ['editor'],
+    idle: 60_000
+  })
+  port = ((await server.listen(port)).address() as AddressInfo).port
+}
+
+function client(local: ReturnType<typeof indexedDb>) {
+  const made = createClient({ url: `ws://localhost:${port}`, token: () => 'alice', grace: 20, local, person: 'person:alice' })
+  clients.push(made)
+  return made
+}
+
+const type = (handle: DocumentHandle, words: string) =>
+  ((handle.content.getAttr('title') as Y.Node).get(0) as Y.Node).insert(0, words)
+const title = (handle: DocumentHandle) => fieldToValue(handle.content.getAttr('title') as Y.Node)
+  .map((block) => block.children.map((leaf) => ('text' in leaf ? leaf.text : '')).join('')).join('\n')
+const until = async (check: () => boolean | Promise<boolean>, timeout = 3000) => {
+  const start = Date.now()
+  while (!(await check())) {
+    if (Date.now() - start > timeout) {
+      throw new Error('Timed out')
+    }
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+}
+
+afterEach(async () => {
+  await Promise.all(clients.splice(0).map((made) => made.close().catch(() => undefined)))
+  await server?.close()
+  server = undefined
+  port = 0
+})
+
+describe('a copy on the device', () => {
+  it('keeps work written offline through a browser restart, and stores it when the server is back', async () => {
+    storage = memory()
+    await start()
+    await server!.create('news', 'm-1', 'example/memo', { title: [paragraph('t', 'Harbour')] })
+    const local = indexedDb({ indexedDB: new IDBFactory() })
+    const first = client(local)
+    const handle = await first.open('news', 'm-1')
+    await server!.close()
+    await until(() => first.status !== 'connected')
+    type(handle, 'Winter ')
+    await until(() => handle.saving === 'kept-here')
+    // The browser goes away with the work unsent
+    await first.close()
+
+    // Opened again, offline: from the copy, at once
+    const second = client(local)
+    const again = await second.open('news', 'm-1')
+    expect(title(again)).toBe('Winter Harbour')
+    expect(again.saving).toBe('kept-here')
+
+    // The server back: the work is stored, and the device lets go of the rows
+    server = undefined
+    await start()
+    await until(() => again.saving === 'saved')
+    expect(((await server!.read('news', 'm-1'))!.json.title as Array<{ children: Array<{ text: string }> }>)[0]
+      .children[0].text).toBe('Winter Harbour')
+    const person = await local.open('person:alice')
+    await until(async () => (await person.read('news', 'm-1')).unsent.length === 0)
+  })
+
+  it('lets go of the copy when the document is gone', async () => {
+    storage = memory()
+    await start()
+    await server!.create('news', 'm-2', 'example/memo', { title: [paragraph('t', 'Harbour')] })
+    const local = indexedDb({ indexedDB: new IDBFactory() })
+    const first = client(local)
+    const handle = await first.open('news', 'm-2')
+    type(handle, 'Kept ')
+    await until(() => handle.saving === 'saved')
+    // The browser goes away; the copy stays on the device
+    await first.close()
+    const person = await local.open('person:alice')
+    expect((await person.read('news', 'm-2')).copy).toBeDefined()
+
+    await server!.delete('news', 'm-2')
+    // Opened from the copy at once; the server then says it is gone, and the copy goes
+    const second = client(local)
+    const again = await second.open('news', 'm-2')
+    const closed: string[] = []
+    again.on('closed', ({ code }) => closed.push(code))
+    await until(() => closed.length === 1)
+    expect(closed).toEqual(['not-found'])
+    await until(async () => (await person.read('news', 'm-2')).copy === undefined)
+  })
+})

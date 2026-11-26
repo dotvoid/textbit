@@ -3,7 +3,7 @@
 // has dealt with it. One database per person; every write to a document's copy
 // merges with what is kept, so tabs never overwrite each other's work.
 import * as Y from '@y/y'
-import type { ActorClaim, Layer } from './protocol'
+import type { ActorClaim, Capabilities, Layer } from './protocol'
 
 /** A document's copy: each layer's state as last kept here */
 export interface KeptCopy {
@@ -12,6 +12,10 @@ export interface KeptCopy {
   states: Partial<Record<Layer, Uint8Array>>
   /** The latest log position known */
   log: number
+  /** What the person could do when last opened, for opening offline */
+  capabilities?: Capabilities
+  /** The layers the type has beside the content */
+  layers?: Layer[]
 }
 
 /** Something written here and not yet stored by the server, in the order written */
@@ -42,8 +46,11 @@ export interface HandedBack {
 /** One person's copies */
 export interface PersonStore {
   read(namespace: string, id: string): Promise<{ copy?: KeptCopy, unsent: Array<Unsent & { key: number }> }>
-  /** Keeps a copy, merged with the one kept: what another tab kept stays */
-  keep(namespace: string, id: string, copy: KeptCopy): Promise<void>
+  /**
+   * Keeps a copy, merged with the one kept: what another tab kept stays. With
+   * `replace`, after the server refused what the copy held, it replaces it.
+   */
+  keep(namespace: string, id: string, copy: KeptCopy, options?: { replace?: boolean }): Promise<void>
   addUnsent(unsent: Unsent): Promise<number>
   dropUnsent(keys: number[]): Promise<void>
   /** Lets go of a document's copy and its unsent work */
@@ -109,12 +116,12 @@ export function indexedDb(options: IndexedDbOptions = {}): LocalStore {
           const unsent = await unsentOf(tx, namespace, id)
           return { ...(row ? { copy: copyOf(row) } : {}), unsent }
         }),
-        keep: (namespace, id, copy) => run(['copies'], 'readwrite', async (tx) => {
+        keep: (namespace, id, copy, { replace = false } = {}) => run(['copies'], 'readwrite', async (tx) => {
           const store = tx.objectStore('copies')
           const kept = await request<CopyRow | undefined>(store.get([namespace, id]))
           // Merged with what another tab kept, of the same incarnation
           const states: Partial<Record<Layer, Uint8Array>> = { ...copy.states }
-          if (kept && kept.incarnation === copy.incarnation) {
+          if (kept && kept.incarnation === copy.incarnation && !replace) {
             for (const [layer, state] of Object.entries(kept.states) as Array<[Layer, Uint8Array]>) {
               const mine = states[layer]
               states[layer] = mine ? Y.mergeUpdates([state, mine]) : state
@@ -173,7 +180,8 @@ export function indexedDb(options: IndexedDbOptions = {}): LocalStore {
 }
 
 function copyOf(row: CopyRow): KeptCopy {
-  return { type: row.type, incarnation: row.incarnation, states: row.states, log: row.log }
+  const { type, incarnation, states, log, capabilities, layers } = row
+  return { type, incarnation, states, log, ...(capabilities ? { capabilities } : {}), ...(layers ? { layers } : {}) }
 }
 
 function request<T>(req: IDBRequest<T> | IDBOpenDBRequest): Promise<T> {

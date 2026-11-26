@@ -42,8 +42,7 @@ Three stores in it:
   layer's state as last written here, each layer's state vector as last acknowledged by the
   server, the log position known, when last used, its size.
 - **unsent,** append-only rows: an update of a layer, or a record (with its id and `ifSeq`),
-  in the order written, by the writer that wrote it. A row is written before the update is
-  sent, so nothing is sent that is not kept.
+  in the order written. A row is written as the update is made, beside sending it.
 - **handed back,** what the server refused or what has no document to go to: why, when, what
   the person wrote in a readable form, and the updates or record. Listed by
   `client.handedBack()`, let go by the app with `client.letGo()`.
@@ -85,12 +84,16 @@ Safari after weeks without a visit. The guide says so.
 
 ### More than one tab
 
-Each document's copy has one owner at a time, by a Web Lock on the copy. The owner writes the
-layer states. Every tab writes its own unsent rows, under its own client id, which needs no
-lock, so a second tab on the same document keeps its work too. A tab that takes a copy over
-finds rows of writers no longer there (their lock is free) and sends them: the server takes
-them, as they are under client ids held by the same person. Tabs never pass each other changes
-the server has not judged.
+No tab owns a copy, and none needs a lock. Every tab writes with a client id of its own, and
+writes its own unsent rows. Every write of a copy merges, in one IndexedDB transaction, with
+the copy kept, so no tab overwrites another's work. A tab that opens a document takes in the
+copy and every unsent row, its own and those of tabs gone since, and the OPEN sends what the
+server lacks: the server takes them, as they are under client ids held by the same person. A
+tab that has had everything stored lets go of the rows it wrote or took in. Tabs never pass
+each other changes the server has not judged.
+
+A merge never takes anything away, so after the server refused what a copy held (a rebuild,
+another incarnation), the next copy kept replaces it instead.
 
 ### Told apart
 
