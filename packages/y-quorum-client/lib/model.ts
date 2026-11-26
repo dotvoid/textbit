@@ -86,34 +86,101 @@ export function isNode(field: Field): field is TextField | ObjectField | ListFie
 
 type ScalarOptions = { optional?: boolean, nullable?: boolean, schema?: StandardSchema }
 
-export const string = (options: ScalarOptions = {}): ScalarField => ({ kind: 'string', ...options })
-export const number = (options: ScalarOptions = {}): ScalarField => ({ kind: 'number', ...options })
-export const boolean = (options: ScalarOptions = {}): ScalarField => ({ kind: 'boolean', ...options })
+/**
+ * A plain field of a kind, keeping what it was given, `optional` and
+ * `nullable` among it: so the type of its value can be read from it
+ */
+export type Scalar<K extends ScalarField['kind'], O extends ScalarOptions = object> =
+  ScalarField & { kind: K } & O
+
+export const string = <const O extends ScalarOptions = object>(options?: O): Scalar<'string', O> =>
+  ({ kind: 'string', ...options }) as Scalar<'string', O>
+export const number = <const O extends ScalarOptions = object>(options?: O): Scalar<'number', O> =>
+  ({ kind: 'number', ...options }) as Scalar<'number', O>
+export const boolean = <const O extends ScalarOptions = object>(
+  options?: O
+): Scalar<'boolean', O> => ({ kind: 'boolean', ...options }) as Scalar<'boolean', O>
 /** A day, as `2026-12-01` */
-export const date = (options: ScalarOptions = {}): ScalarField => ({ kind: 'date', ...options })
+export const date = <const O extends ScalarOptions = object>(options?: O): Scalar<'date', O> =>
+  ({ kind: 'date', ...options }) as Scalar<'date', O>
 /** A moment, as `2026-12-01T09:30Z` or `2026-12-01T10:30:00+01:00`: always with its zone */
-export const dateTime = (options: ScalarOptions = {}): ScalarField =>
-  ({ kind: 'dateTime', ...options })
-export const id = (): ScalarField => ({ kind: 'id' })
+export const dateTime = <const O extends ScalarOptions = object>(
+  options?: O
+): Scalar<'dateTime', O> => ({ kind: 'dateTime', ...options }) as Scalar<'dateTime', O>
+export const id = (): Scalar<'id'> => ({ kind: 'id' })
 /** One of the values given: strings or numbers */
-export const oneOf = (
-  values: readonly (string | number)[],
-  options: ScalarOptions = {}
-): ScalarField => ({ kind: 'oneOf', values, ...options })
+export const oneOf = <
+  const V extends readonly (string | number)[],
+  const O extends ScalarOptions = object
+>(values: V, options?: O): Scalar<'oneOf', O> & { values: V } =>
+  ({ kind: 'oneOf', values, ...options }) as Scalar<'oneOf', O> & { values: V }
 /**
  * Any JSON, set whole: the last writer's value wins. For what is replaced,
  * not merged, such as a shape, settings or generated metadata.
  */
-export const json = (options: ScalarOptions = {}): ScalarField => ({ kind: 'json', ...options })
+export const json = <const O extends ScalarOptions = object>(options?: O): Scalar<'json', O> =>
+  ({ kind: 'json', ...options }) as Scalar<'json', O>
 /** Strings, each there or not, merged per value: tags, aliases, roles */
-export const set = (options: { values?: readonly string[], schema?: StandardSchema } = {}): SetField =>
-  ({ kind: 'set', ...options })
+export const set = <const O extends { values?: readonly string[], schema?: StandardSchema } = object>(
+  options?: O
+): SetField & O => ({ kind: 'set', ...options }) as SetField & O
 export const text = (options: { plugins?: string, schema?: StandardSchema } = {}): TextField =>
   ({ kind: 'text', ...options })
-export const object = (fields: Record<string, Field>, options: { schema?: StandardSchema } = {}): ObjectField =>
-  ({ kind: 'object', fields, ...options })
-export const list = (of: ObjectField, options: { key: string, schema?: StandardSchema }): ListField =>
-  ({ kind: 'list', of, ...options })
+export const object = <const F extends Record<string, Field>>(
+  fields: F,
+  options: { schema?: StandardSchema } = {}
+): ObjectField & { fields: F } => ({ kind: 'object', fields, ...options })
+export const list = <const Of extends ObjectField>(
+  of: Of,
+  options: { key: string, schema?: StandardSchema }
+): ListField & { of: Of } => ({ kind: 'list', of, ...options })
+
+/** Plain JSON */
+export type JSONValue = string | number | boolean | null | JSONValue[] | { [key: string]: JSONValue }
+
+type Flat<T> = { [K in keyof T]: T[K] } & {}
+// The fields named, without the index signature `ObjectField` brings along
+type Named<T> = { [K in keyof T as string extends K ? never : number extends K ? never : K]: T[K] }
+type Plain<F> =
+  F extends { kind: 'oneOf', values: readonly (infer V)[] } ? V
+    : F extends { kind: 'number' } ? number
+      : F extends { kind: 'boolean' } ? boolean
+        : F extends { kind: 'json' } ? JSONValue
+          : string
+type Members<F> = F extends { values: readonly (infer V)[] } ? V[] : string[]
+
+/**
+ * A field's value as JSON: what `toJSON` reads and `createContent` takes. Text
+ * is textbit's value, a set an array of its strings, a list an array of items.
+ */
+export type ValueOf<F> =
+  F extends { kind: 'text' } ? Descendant[]
+    : F extends { kind: 'object', fields: infer Fs } ? ObjectValue<Fs>
+      : F extends { kind: 'list', of: infer Of } ? Array<ValueOf<Of>>
+        : F extends { kind: 'set' } ? Members<F>
+          : F extends { nullable: true } ? Plain<F> | null : Plain<F>
+
+type ObjectValue<All, Fs = Named<All>> = Flat<
+  { -readonly [K in keyof Fs as Fs[K] extends { optional: true } ? never : K]: ValueOf<Fs[K]> } &
+  { -readonly [K in keyof Fs as Fs[K] extends { optional: true } ? K : never]?: ValueOf<Fs[K]> }
+>
+
+// What may be left out when making one: what is made empty, besides what is optional
+type Initial<F> =
+  F extends { kind: 'object', fields: infer Fs } ? InitialObject<Fs>
+    : F extends { kind: 'list', of: infer Of } ? Array<Initial<Of>>
+      : ValueOf<F>
+type Fillable<F> = F extends { optional: true } | { kind: 'text' | 'object' | 'list' | 'set' } ? true : false
+type InitialObject<All, Fs = Named<All>> = Flat<
+  { -readonly [K in keyof Fs as Fillable<Fs[K]> extends true ? never : K]: Initial<Fs[K]> } &
+  { -readonly [K in keyof Fs as Fillable<Fs[K]> extends true ? K : never]?: Initial<Fs[K]> }
+>
+
+/** A type's content as JSON, as it is read: `type Plan = ContentOf<typeof plan>` */
+export type ContentOf<T extends { content: ObjectField }> = ValueOf<T['content']>
+
+/** What making a document of a type takes: text fields, objects, lists and sets may be left out */
+export type InitialOf<T extends { content: ObjectField }> = Initial<T['content']>
 
 /** A document type: its content, and the layers beside it it uses */
 export interface TypeDefinition {
@@ -126,7 +193,10 @@ export interface TypeDefinition {
   history?: boolean
 }
 
-export function defineType(name: string, definition: Omit<TypeDefinition, 'name'>): TypeDefinition {
+export function defineType<const D extends Omit<TypeDefinition, 'name'>>(
+  name: string,
+  definition: D
+): TypeDefinition & D {
   checkNames(definition.content, [])
   return { name, ...definition }
 }

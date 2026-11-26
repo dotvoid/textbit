@@ -338,7 +338,7 @@ Everything that changes a shape has landed. What lets an adopter switch, in thei
 6. **Create judged as the caller** (K3, then K4).
 
 Later: the React package (document and field hooks handling release, rebuilds and the
-generation key), and types inferred from `defineType`.
+generation key), and types inferred from `defineType`. Types done: `ContentOf` and `InitialOf`.
 
 ## At release
 
