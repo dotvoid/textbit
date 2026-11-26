@@ -33,6 +33,17 @@ describe('a person’s copies', () => {
     expect(replaced.store.clients.size).toBe(1)
   })
 
+  it('lists each tab’s unsent writers until that tab says they are stored', async () => {
+    const local = store()
+    const alice = await local.open('person:alice')
+    await alice.keep('news', 'm-1', { ...copy({ content: state('one') }), writers: [{ client: 1, from: 0 }] })
+    await alice.keep('news', 'm-1', { ...copy({ content: state('two') }), writers: [{ client: 2, from: 5 }] })
+    expect((await alice.read('news', 'm-1')).copy?.writers).toEqual([{ client: 1, from: 0 }, { client: 2, from: 5 }])
+    // The first tab's work is stored: only its writer goes
+    await alice.keep('news', 'm-1', copy({ content: state('one') }), { stored: [1] })
+    expect((await alice.read('news', 'm-1')).copy?.writers).toEqual([{ client: 2, from: 5 }])
+  })
+
   it('keeps unsent work in order until it is let go, apart for each person', async () => {
     const local = store()
     const alice = await local.open('person:alice')

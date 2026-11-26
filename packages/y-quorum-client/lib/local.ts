@@ -16,9 +16,18 @@ export interface KeptCopy {
   capabilities?: Capabilities
   /** The layers the type has beside the content */
   layers?: Layer[]
+  /**
+   * The client ids whose writes are in the copy and not yet stored by the
+   * server, across tabs, each from the clock its unsent writes begin at: what
+   * to send, and what is the person's own
+   */
+  writers?: Array<{ client: number, from: number }>
 }
 
-/** Something written here and not yet stored by the server, in the order written */
+/**
+ * What the copy cannot carry, kept as rows in the order written: records, and
+ * an agent's updates, whose claim must go with them
+ */
 export type Unsent = { namespace: string, id: string } & (
   | { kind: 'update', layer: Layer, update: Uint8Array, claim?: ActorClaim }
   | { kind: 'record', record: { kind: string, data: unknown, id: string, ifSeq?: number, claim?: ActorClaim } }
@@ -49,8 +58,9 @@ export interface PersonStore {
   /**
    * Keeps a copy, merged with the one kept: what another tab kept stays. With
    * `replace`, after the server refused what the copy held, it replaces it.
+   * `stored` are writers whose work the server now has.
    */
-  keep(namespace: string, id: string, copy: KeptCopy, options?: { replace?: boolean }): Promise<void>
+  keep(namespace: string, id: string, copy: KeptCopy, options?: { replace?: boolean, stored?: number[] }): Promise<void>
   addUnsent(unsent: Unsent): Promise<number>
   dropUnsent(keys: number[]): Promise<void>
   /** Lets go of a document's copy and its unsent work */
@@ -117,7 +127,7 @@ export function indexedDb(options: IndexedDbOptions = {}): LocalStore {
           const unsent = await unsentOf(tx, namespace, id)
           return { ...(row ? { copy: copyOf(row) } : {}), unsent }
         }),
-        keep: (namespace, id, copy, { replace = false } = {}) => run(['copies'], 'readwrite', async (tx) => {
+        keep: (namespace, id, copy, { replace = false, stored = [] } = {}) => run(['copies'], 'readwrite', async (tx) => {
           const store = tx.objectStore('copies')
           const kept = await request<CopyRow | undefined>(store.get([namespace, id]))
           // Merged with what another tab kept, of the same incarnation
@@ -129,8 +139,16 @@ export function indexedDb(options: IndexedDbOptions = {}): LocalStore {
             }
           }
           const size = Object.values(states).reduce((sum, state) => sum + (state?.length ?? 0), 0)
-          const log = kept && kept.incarnation === copy.incarnation ? Math.max(kept.log, copy.log) : copy.log
-          store.put({ ...copy, states, log, namespace, id, usedAt: Date.now(), size } satisfies CopyRow)
+          const same = kept && kept.incarnation === copy.incarnation && !replace
+          const log = same ? Math.max(kept.log, copy.log) : copy.log
+          // Another tab's writers stay until it says they are stored
+          const mine = copy.writers ?? []
+          const writers = [
+            ...(same ? kept.writers ?? [] : []).filter(({ client }) =>
+              !stored.includes(client) && !mine.some((writer) => writer.client === client)),
+            ...mine
+          ]
+          store.put({ ...copy, states, log, writers, namespace, id, usedAt: Date.now(), size } satisfies CopyRow)
         }),
         addUnsent: (unsent) => run(['unsent'], 'readwrite', (tx) =>
           request<number>(tx.objectStore('unsent').add(unsent) as IDBRequest<number>)),
@@ -184,8 +202,11 @@ export function indexedDb(options: IndexedDbOptions = {}): LocalStore {
 }
 
 function copyOf(row: CopyRow): KeptCopy {
-  const { type, incarnation, states, log, capabilities, layers } = row
-  return { type, incarnation, states, log, ...(capabilities ? { capabilities } : {}), ...(layers ? { layers } : {}) }
+  const { type, incarnation, states, log, capabilities, layers, writers } = row
+  return {
+    type, incarnation, states, log,
+    ...(capabilities ? { capabilities } : {}), ...(layers ? { layers } : {}), ...(writers ? { writers } : {})
+  }
 }
 
 function request<T>(req: IDBRequest<T> | IDBOpenDBRequest): Promise<T> {

@@ -43,17 +43,20 @@ Three stores in it:
 - **copies,** one row per document: type, incarnation, the client ids it writes with, each
   layer's state as last written here, each layer's state vector as last acknowledged by the
   server, the log position known, when last used, its size.
-- **unsent,** append-only rows: an update of a layer, or a record (with its id and `ifSeq`),
-  in the order written. A row is written as the update is made, beside sending it.
+- **unsent,** append-only rows for what the copy cannot carry: records, and an agent's updates,
+  whose claim must go with them. Everything else a person writes is in the copy, kept a few
+  hundred milliseconds after they type, so a burst of typing is one write. The copy lists the
+  client ids with work not yet stored, each from the clock its unsent work begins at.
 - **handed back,** what the server refused or what has no document to go to: why, when, what
   the person wrote in a readable form, and the updates or record. Listed by
   `client.handedBack()`, let go by the app with `client.letGo()`.
 
 ### Keeping it small
 
-When the server acknowledges, the acknowledged unsent rows go, and the copy's layer states are
-written again, at most every few seconds and when the page hides. Nothing acknowledged is
-appended for good; nothing unacknowledged is folded away.
+The copy is the work: kept about 300 ms after the person writes, two seconds after the server's
+changes, at once on opening, closing and when the page hides. A crash loses at most the last
+fraction of a second of typing. When everything is stored, the tab's writers are taken off the
+copy's list, and the rows of records and agents' updates go.
 
 Copies not used within `unusedFor`, or the least recently used beyond `budget`, are let go,
 never one with unsent or handed-back rows. The app may ask the browser to keep the site's
