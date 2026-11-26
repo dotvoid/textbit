@@ -1,4 +1,6 @@
-# Local copies: a design for approval
+# Local copies
+
+Built in November 2026, as below.
 
 What the client keeps on the device, so that nobody's work depends on the tab staying open.
 Built in IndexedDB, behind a small interface of our own.

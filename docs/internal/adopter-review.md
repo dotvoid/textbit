@@ -317,7 +317,9 @@ Everything that changes a shape has landed. What lets an adopter switch, in thei
 2. **Local copies in IndexedDB**, first of the 3.x work. Unsent and refused work survives a
    reload and a browser restart; one owner per person across tabs; a copy is purged on another
    incarnation, `not-found`, `not-allowed` and sign-out; and `handle.saving` tells "kept on
-   this device" apart from "stored". The 3.x list above has the rest of what to get right.
+   this device" apart from "stored". The 3.x list above has the rest of what to get right. Done:
+   `local: indexedDb()`, `person`, `kept-here`, `handedBack()` with what the person wrote,
+   readable, `forget()`; tabs merge, no lock (see local-copies.md).
 3. **Reading the stream across documents,** `Storage.changes(after, limit)`, over the stored
    positions, before the outbox built on it. Done: `changes` in `sqlite`, `postgres` and `memory`, with
    `pruned` in the stream.
