@@ -1,7 +1,8 @@
 // The client alone: what it needs at run time is Y.js, never Slate or textbit.
 // The document model (`defineType`, `toJSON` and the rest) is in `./model`;
 // its types are here too, so a handle's types can be named from one place.
-export * from './client'
+export { createClient, splitUpdate } from './client'
+export * from './clientTypes'
 export type { Comments } from './commentsHandle'
 export {
   indexedDb, type HandedBack, type HandedBackWhy, type IndexedDbOptions, type KeptCopy, type LocalStore,
