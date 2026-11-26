@@ -26,7 +26,9 @@ export interface RemoteCursorPosition {
  * The other people's cursors in this editor, measured against a container,
  * kept up to date as they move, as the text changes and as the page resizes
  */
-export function useRemoteCursorPositions(containerRef: RefObject<HTMLElement | null>): RemoteCursorPosition[] {
+export const useRemoteCursorPositions = (
+  containerRef: RefObject<HTMLElement | null>
+): RemoteCursorPosition[] => {
   const editor = useSlate()
   const { awareness, cursor } = useSharedAwareness()
   const [moved, setMoved] = useState(0)

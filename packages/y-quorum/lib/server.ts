@@ -26,14 +26,18 @@ import {
   attributionsOf,
   createContent,
   hasRules,
+  itemsOf,
   ruleIssues,
   seedComments,
   type CommentAuthor,
-  type CommentThread
+  type CommentThread,
+  type ObjectField,
+  type Path
 } from '@dotvoid/y-quorum-client/model'
 import { DocumentOwner, viewOf, type Opening, type Peer } from './document'
 import type {
-  Actor, Authenticated, CreateOptions, CreateResult, ErrorContext, Lease, QuorumServer, ScopedServer,
+  Actor, Authenticated, ContentView, CreateOptions, CreateResult, ErrorContext, Lease, QuorumServer,
+  ScopedServer,
   ServerOptions, ServerType,
   TransactResult
 } from './types'
@@ -1136,15 +1140,18 @@ export function createServer(options: ServerOptions): QuorumServer {
         if (!roles) {
           return { ok: false, code: 'not-found', reason: `No document ${namespace}/${id}` }
         }
-        // As the policy would judge writing it as it would be: one place decides
+        // As the policy would judge a write that makes all of it, from nothing:
+        // one place decides
         const type = types.get(typeName)
         const may = (content: Y.Node) => {
           if (!type?.policy) {
             return roles.some((role) => role === 'editor' || role === 'owner')
           }
-          const view = viewOf(content, type.content)
-          const paths = Object.keys(type.content.fields).map((key) => [key])
-          return type.policy({ actor: by, roles, layer: 'content', content: view, next: view, paths }).write
+          const nothing: ContentView = { get: () => undefined }
+          const next = viewOf(content, type.content)
+          const paths = fieldPaths(content, type.content)
+          const context = { actor: by, roles, layer: 'content', content: nothing, next, paths }
+          return type.policy(context).write
         }
         return create(namespace, id, typeName, initial, [], { actor: by, ...(ifAbsent ? { ifAbsent } : {}) }, may)
       }
@@ -1415,4 +1422,24 @@ function authorsOf(threads: CommentThread[]): CommentAuthor[] {
     ...thread.comments.flatMap((comment) =>
       [comment.author, ...(comment.onBehalfOf ? [comment.onBehalfOf] : [])])
   ])
+}
+
+// Every field a document holds, as paths: plain values, text fields, sets, and
+// list items by key, down to what they hold
+function fieldPaths(node: Y.Node, schema: ObjectField, at: Path = []): Path[] {
+  const paths: Path[] = []
+  for (const [key, field] of Object.entries(schema.fields)) {
+    const value = node.getAttr(key)
+    const path = [...at, key]
+    if (field.kind === 'object' && value instanceof Y.Node) {
+      paths.push(...fieldPaths(value, field, path))
+    } else if (field.kind === 'list' && value instanceof Y.Node) {
+      for (const item of itemsOf(value, field)) {
+        paths.push(...fieldPaths(item, field.of, [...path, `#${String(item.getAttr(field.key))}`]))
+      }
+    } else if (value !== undefined) {
+      paths.push(path)
+    }
+  }
+  return paths
 }

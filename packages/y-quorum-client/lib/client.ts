@@ -29,10 +29,10 @@ import {
 import { Handle, Watch } from './handles'
 import {
   Emitter, waiting, runsOf, docsOf, emitAll, keyOf, REVERT, inContent, KEEP_AFTER,
-  KEEP_OWN_AFTER, layerDoc, newFork, noPresence, unref, byLayer, frozenCopy, freshDoc, toBase64,
-  newClientId, hasContent, fromBase64, toRecord, reasonOfClose, type Fn, type PendingRecord,
-  type Waiter, type Opening, type DocState, type Aside, type LayerDocs, type WatchState,
-  type DistributiveOmit
+  KEEP_OWN_AFTER, KEEP_OWN_MOST, rowsOf, layerDoc, newFork, noPresence, unref, byLayer,
+  frozenCopy, freshDoc, toBase64, newClientId, hasContent, fromBase64, toRecord, reasonOfClose,
+  type Fn, type PendingRecord, type Waiter, type Opening, type DocState, type Aside,
+  type LayerDocs, type WatchState, type DistributiveOmit
 } from './docState'
 
 export function createClient(options: ClientOptions): Client {
@@ -120,6 +120,8 @@ export class QuorumClient implements Client {
   private pinned: string | undefined
   /** Where the person's copies are kept, once known */
   private kept: Promise<PersonStore | undefined> | undefined
+  /** `forget` was called: nothing is kept on the device for this client again */
+  private signedOut = false
   /** The last token was refused */
   private refused = false
   private limits: Limits | undefined
@@ -799,7 +801,9 @@ export class QuorumClient implements Client {
       return
     }
     this.pinned = who
-    this.kept ??= this.keptFor(who)
+    if (!this.signedOut) {
+      this.kept ??= this.keptFor(who)
+    }
     this.refused = false
     this.welcomed = true
     // A server that welcomes and then drops is no better than one that does
@@ -972,7 +976,9 @@ export class QuorumClient implements Client {
       } else {
         state.pendingRecords.push({ ...row.record })
       }
-      state.unsentKeys.push({ key: row.key, ...(row.kind === 'record' ? { record: row.record.id } : {}) })
+      state.unsentKeys.push({
+        key: row.key, ...(row.kind === 'record' ? { record: row.record.id } : { layer: row.layer })
+      })
     }
     if (copy) {
       // Opened from what is kept: the handle has it now, offline too
@@ -996,7 +1002,10 @@ export class QuorumClient implements Client {
       const store = await kept
       if (store && !state.forgotten) {
         const key = await store.addUnsent({ ...unsent, namespace: state.namespace, id: state.id })
-        state.unsentKeys.push({ key, ...(unsent.kind === 'record' ? { record: unsent.record.id } : {}) })
+        state.unsentKeys.push({
+          key,
+          ...(unsent.kind === 'record' ? { record: unsent.record.id } : { layer: unsent.layer })
+        })
       }
     }).catch((error: unknown) => this.localFailed(error)).finally(() => {
       state.writing--
@@ -1025,20 +1034,28 @@ export class QuorumClient implements Client {
     this.keepSoon(state)
   }
 
-  // Kept a while after the server's changes, and at once after the person's own
+  // Kept a while after the server's changes; soon after the person's own, once
+  // they pause, and at the latest a little after the first of them
   private keepSoon(state: DocState, own = false): void {
-    if (!this.kept || state.forgotten || (state.keepTimer && !own)) {
+    if (!this.kept || state.forgotten) {
       return
     }
-    if (state.keepTimer && state.keepingSoon) {
+    state.unkept = true
+    if (!own && state.keepTimer) {
       return
+    }
+    const now = Date.now()
+    if (own) {
+      state.keepDue ??= now + KEEP_OWN_MOST
     }
     clearTimeout(state.keepTimer)
-    state.keepingSoon = own
+    const wait = own || state.keepDue !== undefined
+      ? Math.max(0, Math.min(KEEP_OWN_AFTER, (state.keepDue ?? now) - now))
+      : KEEP_AFTER
     state.keepTimer = setTimeout(() => {
       state.keepTimer = undefined
       this.keepNow(state)
-    }, own ? KEEP_OWN_AFTER : KEEP_AFTER)
+    }, wait)
     unref(state.keepTimer)
   }
 
@@ -1046,11 +1063,17 @@ export class QuorumClient implements Client {
   private keepNow(state: DocState): void {
     clearTimeout(state.keepTimer)
     state.keepTimer = undefined
+    state.keepDue = undefined
     const kept = this.kept
     // Nothing to keep before the server or a copy said what it is
     if (!kept || state.forgotten || !state.incarnation || state.aside) {
       return
     }
+    // Nothing new since the copy was last kept
+    if (!state.unkept && !state.replaceCopy && !state.storedWriters.size) {
+      return
+    }
+    state.unkept = false
     const replace = state.replaceCopy === true
     state.replaceCopy = false
     const changes = state.changes
@@ -1126,7 +1149,7 @@ export class QuorumClient implements Client {
     // Which rows, once every row written before is known: one still being
     // written when the server answered would otherwise stay, and go out again
     state.writes = state.writes.then(async () => {
-      const gone = state.unsentKeys.filter((row) => (record ? row.record === record.id : row.record === undefined))
+      const gone = rowsOf(state.unsentKeys, record ? { record: record.id ?? '' } : { layer })
       state.unsentKeys = state.unsentKeys.filter((row) => !gone.includes(row))
       const store = await kept
       await store?.handBack(work, gone.map(({ key }) => key))
@@ -1146,6 +1169,7 @@ export class QuorumClient implements Client {
   async forget(): Promise<void> {
     const kept = this.kept
     this.kept = undefined
+    this.signedOut = true
     for (const state of this.docs.values()) {
       state.forgotten = true
       clearTimeout(state.keepTimer)
@@ -1783,7 +1807,10 @@ export class QuorumClient implements Client {
       // Deleted, or no longer theirs to read: nothing of it stays on the device
       // but what they wrote themselves and never got stored, readable
       const why = refusal.code === 'gone' ? 'deleted' : refusal.code === 'not-found' ? 'not-found' : 'no-access'
-      this.handBack(state, why, 'content', byLayer(state.local).content ?? [])
+      const byLayers = Object.entries(byLayer(state.local)) as Array<[Layer, Uint8Array[]]>
+      for (const [layer, updates] of byLayers) {
+        this.handBack(state, why, layer, updates)
+      }
       for (const record of state.pendingRecords) {
         this.handBack(state, why, undefined, [], record)
       }

@@ -116,6 +116,9 @@ export function indexedDb(options: IndexedDbOptions = {}): LocalStore {
         unsent.createIndex('document', ['namespace', 'id'])
         upgraded.createObjectStore('handedBack', { keyPath: 'key', autoIncrement: true })
       })
+      // Another tab signing the person out deletes the database: let go of it
+      // at once, or the deletion waits for this tab to close
+      db.onversionchange = () => db.close()
       const run = <T>(stores: string[], mode: IDBTransactionMode, work: (tx: IDBTransaction) => Promise<T> | T) =>
         transaction(db, stores, mode, work)
       const unsentOf = (tx: IDBTransaction, namespace: string, id: string) =>
@@ -183,8 +186,8 @@ export function indexedDb(options: IndexedDbOptions = {}): LocalStore {
             if (!unused && total <= budget) {
               continue
             }
-            // A copy with work not yet stored is never let go
-            if ((await unsentOf(tx, copy.namespace, copy.id)).length) {
+            // A copy with work not yet stored is never let go: in it, or in rows beside it
+            if (copy.writers?.length || (await unsentOf(tx, copy.namespace, copy.id)).length) {
               continue
             }
             tx.objectStore('copies').delete([copy.namespace, copy.id])
@@ -242,52 +245,59 @@ function transaction<T>(
 
 /**
  * What a person wrote, readable: the text and values in the given items, by
- * field, as attribute names from the root down. Nothing around them.
+ * field, as attribute names from the root down, in the order the document
+ * has them, one line for each block. Nothing around them.
  */
 export function writtenIn(root: Y.Node, mine: Y.IdSet): HandedBack['written'] {
-  const doc = root.doc
-  if (!doc) {
-    return []
+  type Found = { path: string[], lines: string[], value?: unknown, valued: boolean }
+  const found = new Map<string, Found>()
+  const at = (path: string[]) => {
+    const key = path.join('\u0000')
+    let entry = found.get(key)
+    if (!entry) {
+      entry = { path, lines: [], valued: false }
+      found.set(key, entry)
+    }
+    return entry
   }
-  const found = new Map<string, { path: string[], text?: string, value?: unknown }>()
-  doc.transact((transaction: Y.Transaction) => {
-    Y.iterateStructsByIdSet(transaction, mine, (struct) => {
-      if (!(struct instanceof Y.Item) || struct.deleted) {
-        return
+  const walk = (node: Y.Node, path: string[]) => {
+    const { _map: attributes, _start: first } = node as unknown as NodeItems
+    for (const [key, item] of attributes) {
+      if (item.deleted) {
+        continue
       }
-      const path = pathTo(struct, root)
-      if (!path) {
-        return
+      if (item.content instanceof Y.ContentType) {
+        walk(item.content.type as Y.Node, [...path, key])
+      } else if (item.content instanceof Y.ContentAny && mine.hasId(item.id)) {
+        const entry = at([...path, key])
+        entry.value = item.content.arr[0]
+        entry.valued = true
       }
-      const key = path.join('\u0000')
-      const content = struct.content
-      if (content instanceof Y.ContentString) {
-        const known = found.get(key)
-        found.set(key, { path, text: (known?.text ?? '') + content.str })
-      } else if (struct.parentSub !== null && content instanceof Y.ContentAny) {
-        found.set(key, { path, value: content.arr[0] })
+    }
+    // The node's own text, in order; a node inside it is a block of its own
+    let line = ''
+    for (let item = first; item; item = item.right) {
+      if (item.deleted) {
+        continue
       }
-    })
-  })
-  return [...found.values()]
+      if (item.content instanceof Y.ContentString && mine.hasId(item.id)) {
+        line += item.content.str
+      } else if (item.content instanceof Y.ContentType) {
+        walk(item.content.type as Y.Node, path)
+      }
+    }
+    if (line) {
+      at(path).lines.push(line)
+    }
+  }
+  walk(root, [])
+  return [...found.values()].map(({ path, lines, value, valued }) => ({
+    path, ...(lines.length ? { text: lines.join('\n') } : {}), ...(valued ? { value } : {})
+  }))
 }
 
-// The attribute names from the root to an item, or nothing outside the root
-function pathTo(item: Y.Item, root: Y.Node): string[] | undefined {
-  const path: string[] = []
-  if (item.parentSub !== null) {
-    path.unshift(item.parentSub)
-  }
-  let node = item.parent as Y.Node | null
-  while (node && node !== root) {
-    const own = node._item
-    if (!own) {
-      return undefined
-    }
-    if (own.parentSub !== null) {
-      path.unshift(own.parentSub)
-    }
-    node = own.parent as Y.Node | null
-  }
-  return node === root ? path : undefined
+// What a Y.js node holds, in order: its attributes, and its items from the first
+interface NodeItems {
+  _map: Map<string, Y.Item>
+  _start: Y.Item | null
 }

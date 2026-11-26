@@ -95,6 +95,11 @@ export type ToolComponentProps = {
  */
 export type ToolComponent<Props = ToolComponentProps> = React.ComponentType<Props>
 
+/** A component view for whatever root element its component renders */
+export type AnyComponentView = {
+  [Tag in keyof HTMLElementTagNameMap]: ComponentView<HTMLElementTagNameMap[Tag]>
+}[keyof HTMLElementTagNameMap]
+
 /**
  * How an element renders. Discriminated on `asOwnElement`:
  *
@@ -135,9 +140,7 @@ export type ComponentView<T extends HTMLElement = HTMLElement> =
  */
 export interface PluginView {
   /** By full type: the plugin's name, or `<name>/<child>` for its children */
-  // Each component is typed for its own root element
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  components?: Record<string, ComponentView<any>>
+  components?: Record<string, AnyComponentView>
   /** By action name, as in the definition's `actions` */
   tools?: Record<string, ToolComponent | [ToolComponent, ToolComponent]>
 }

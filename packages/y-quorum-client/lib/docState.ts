@@ -148,7 +148,7 @@ export interface DocState extends Opening {
   /** Reading what is kept on the device, before the first OPEN */
   restoring?: Promise<void>
   /** The kept rows of unsent work this client wrote or took over, in order; a record's by its id */
-  unsentKeys: Array<{ key: number, record?: string }>
+  unsentKeys: Array<{ key: number, record?: string, layer?: Layer }>
   /** Writes to the device under way */
   writing: number
   /** This client's ids with work not yet stored by the server, each from the clock it begins at */
@@ -162,8 +162,10 @@ export interface DocState extends Opening {
   writes: Promise<void>
   /** Keeping the copy a while after the last change */
   keepTimer?: ReturnType<typeof setTimeout>
-  /** The timer is the short one, for the person's own change */
-  keepingSoon?: boolean
+  /** When the person's own changes are kept at the latest */
+  keepDue?: number
+  /** Changed since the copy was last kept */
+  unkept?: boolean
   /** Let go of: nothing more of it is kept */
   forgotten?: boolean
   /** The server refused what the copy holds: the next one kept replaces it */
@@ -236,6 +238,8 @@ export function inContent(content: Y.Doc, tr: Y.Transaction): boolean {
 export const KEEP_AFTER = 2000
 /** How long after the person's own change: a burst of typing is one write */
 export const KEEP_OWN_AFTER = 300
+/** At the latest, after the first of the person's changes the copy does not have */
+export const KEEP_OWN_MOST = 2000
 
 export type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never
 
@@ -328,4 +332,16 @@ export function reasonOfClose(code: number): ReasonCode {
     return 'stale-protocol'
   }
   return 'not-allowed'
+}
+
+/**
+ * The kept rows that go with work handed back: a record's own, or a layer's
+ * updates, never another layer's or a record waiting on its own
+ */
+export function rowsOf(
+  rows: DocState['unsentKeys'], of: { record: string } | { layer: Layer | undefined }
+): DocState['unsentKeys'] {
+  return rows.filter((row) => ('record' in of
+    ? row.record === of.record
+    : row.record === undefined && row.layer === of.layer))
 }

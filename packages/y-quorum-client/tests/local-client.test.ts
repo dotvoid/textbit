@@ -4,7 +4,8 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { IDBFactory } from 'fake-indexeddb'
 import { createClient, type Client } from '../lib/client'
-import { indexedDb, type LocalStore } from '../lib/local'
+import { indexedDb, type LocalStore, type PersonStore } from '../lib/local'
+import { rowsOf } from '../lib/docState'
 import { startServer, waitFor, type FakeServer } from './fakeServer'
 
 let server: FakeServer
@@ -82,5 +83,59 @@ describe('a page keeping copies', () => {
     // Never one with work not yet stored
     expect((await person.read('plans', 'busy')).copy).toBeDefined()
     person.close()
+  })
+})
+
+describe('what the review found', () => {
+  it('keeps nothing after signing out, through a reconnect and a new document', async () => {
+    const client = connect()
+    await client.open('plans', 'one')
+    await client.forget()
+    server.drop()
+    await waitFor(() => client.status === 'disconnected')
+    await waitFor(() => client.status === 'connected')
+    await client.open('plans', 'two')
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    const person = await local.open('person:p1')
+    expect((await person.read('plans', 'two')).copy).toBeUndefined()
+    person.close()
+  })
+
+  it('keeps a copy once a burst of typing pauses, not over and over during it', async () => {
+    let keeps = 0
+    const counting: LocalStore = {
+      ...local,
+      open: async (person) => {
+        const store: PersonStore = await local.open(person)
+        return { ...store, keep: (...args) => (keeps++, store.keep(...args)) }
+      }
+    }
+    const client = connect(counting)
+    const handle = await client.open('plans', 'one')
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    const before = keeps
+    for (let i = 0; i < 12; i++) {
+      handle.content.setAttr('status', `typing ${i}`)
+      await new Promise((resolve) => setTimeout(resolve, 100))
+    }
+    // 1.2 seconds of typing: kept once at most, as the burst reached its limit
+    expect(keeps - before).toBeLessThanOrEqual(1)
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    expect(keeps - before).toBeGreaterThanOrEqual(1)
+    // Nothing new since: a hidden page writes nothing
+    const settled = keeps
+    window.dispatchEvent(new Event('pagehide'))
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(keeps).toBe(settled)
+  })
+
+  it('hands back a layer’s rows, never another layer’s nor a record waiting on its own', () => {
+    const rows = [
+      { key: 1, layer: 'content' as const },
+      { key: 2, layer: 'comments' as const },
+      { key: 3, record: 'r-1' }
+    ]
+    expect(rowsOf(rows, { layer: 'content' }).map((row) => row.key)).toEqual([1])
+    expect(rowsOf(rows, { record: 'r-1' }).map((row) => row.key)).toEqual([3])
   })
 })

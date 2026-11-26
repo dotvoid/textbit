@@ -1,4 +1,4 @@
-import type { Options, ChildElementSpec, PluginView } from '../../../types/textbit'
+import type { Options, ChildElementSpec, ComponentView, PluginView } from '../../../types/textbit'
 import type { PluginRegistryComponent } from './types'
 
 /**
@@ -50,7 +50,9 @@ const registerComponent = (
     type: componentType,
     class: spec.class || 'text',
     spec,
-    view: view?.components?.[componentType],
+    // Kept for any element: the element's own type is the component's, and the
+    // registry renders it with the attributes Slate gives for whatever it is
+    view: view?.components?.[componentType] as ComponentView | undefined,
     parent: options?.parent || null,
     pluginOptions: pluginOptions || {}
   })

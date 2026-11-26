@@ -68,6 +68,8 @@ describe('JSON and null', () => {
     expect(valueIssue(schema, { shape: new Date(), deadline: null })).toMatch(/shape must be plain JSON/)
     expect(valueIssue(schema, { deadline: null, words: null })).toMatch(/words must be a number/)
     expect(valueIssue(schema, { deadline: 'tomorrow' })).toBeUndefined()
+    // JSON's own null is JSON
+    expect(valueIssue(schema, { deadline: null, shape: null })).toBeUndefined()
     const doc = made({ deadline: 'tomorrow' })
     writeField(doc.get('content'), 'deadline', schema.fields.deadline, null)
     expect(toJSON(doc.get('content'), schema).deadline).toBeNull()

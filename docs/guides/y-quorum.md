@@ -253,8 +253,9 @@ server as them, `server.as(auth).create(...)`, as an `rpc` handler or a service 
 
 - outside their namespaces, or where `authorize` (asked with the type being made) gives them
   no roles, the answer is `not-found`;
-- the type's policy decides, as it would for writing the document as it would be: `next` is
-  the new content and `paths` its fields. Without a policy, editors and owners may. A policy
+- the type's policy decides, as it would for a write that makes all of it from nothing:
+  `content` holds nothing yet, `next` is the new content, and `paths` every field it fills,
+  nested ones and list items included. Without a policy, editors and owners may. A policy
   that lets writers make drafts but only editors publish refuses a writer's published one,
   `not-allowed`;
 - they are named as who made it, in the register and the first history entry. A service

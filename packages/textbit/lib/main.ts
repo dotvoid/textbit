@@ -12,6 +12,7 @@ export type {
   Plugin as TBPlugin,
   PluginView as TBPluginView,
   ComponentView as TBComponentView,
+  AnyComponentView as TBAnyComponentView,
   ElementSpec as TBElementSpec,
   ChildElementSpec as TBChildElementSpec,
   ElementClass as TBElementClass,

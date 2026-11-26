@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import type { AddressInfo } from 'node:net'
 import { createClient, type Client } from '@dotvoid/y-quorum-client'
 import { defineType, object, oneOf, string } from '@dotvoid/y-quorum-client/model'
+import type { Path } from '@dotvoid/y-quorum-client/model'
 import type { Principal } from '@dotvoid/y-quorum-client/protocol'
 import { createServer, memory, type QuorumServer, type ServerType, type Storage } from '../lib'
 
@@ -12,6 +13,22 @@ const memo: ServerType = {
   policy: ({ roles, next }) => ({
     read: true,
     write: roles.includes('editor') || (roles.includes('writer') && next?.get('status') !== 'published')
+  })
+}
+// A writer may not set when it was published, and may not change the status:
+// a policy reading the paths and comparing before and after
+const sheet: ServerType = {
+  ...defineType('example/sheet', {
+    content: object({
+      status: oneOf(['draft', 'published']),
+      meta: object({ publishedAt: string({ optional: true }) })
+    })
+  }),
+  policy: ({ roles, content, next, paths }) => ({
+    read: true,
+    write: roles.includes('editor') || (roles.includes('writer') &&
+      !(paths ?? []).some((path: Path) => path.join('.') === 'meta.publishedAt') &&
+      (next?.get('status') === content.get('status') || next?.get('status') === 'draft'))
   })
 }
 const people: Record<string, Principal> = {
@@ -30,7 +47,7 @@ const clients: Client[] = []
 async function start() {
   storage = memory()
   server = createServer({
-    types: [memo],
+    types: [memo, sheet],
     storage,
     authenticate: (token) => (people[token] ? { principal: people[token], namespaces: ['news'] } : null),
     // Nobody may make documents in `locked`
@@ -52,6 +69,17 @@ afterEach(async () => {
 })
 
 describe('creating as the caller', () => {
+  it('as the policy judges a write from nothing: nested paths, before and after', async () => {
+    await start()
+    const wes = connect('wes')
+    const sheetOf = (id: string, initial: Record<string, unknown>) => wes.create('news', id, 'example/sheet', initial)
+    expect(await sheetOf('k-1', { status: 'draft', meta: {} })).toMatchObject({ ok: true })
+    expect(await sheetOf('k-2', { status: 'draft', meta: { publishedAt: '2026-11-26' } }))
+      .toMatchObject({ ok: false, code: 'not-allowed' })
+    expect(await wes.create('news', 'k-3', 'example/sheet', { status: 'published', meta: {} }))
+      .toMatchObject({ ok: false, code: 'not-allowed' })
+  })
+
   it('from a client: made, named as theirs, and safe to ask again', async () => {
     await start()
     const alice = connect('alice')
