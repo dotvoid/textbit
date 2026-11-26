@@ -34,9 +34,10 @@
     "tsc": "tsc --noEmit",
     "typecheck": "tsc -p tsconfig.lib.json --noEmit",
     "preview": "vite preview",
-    "preversion": "vitest run && npm run build",
+    "preversion": "vitest run && npm run test:fuzz && npm run build",
     "postversion": "node ../../scripts/commit-version.mjs v && git push && git push --tags",
     "test": "vitest run",
+    "test:fuzz": "SPIKE_SEEDS=50 SPIKE_STEPS=1000 vitest run tests/yjs/binding.test.ts -t convergence",
     "test:ui": "vitest --ui"
   },
   "repository": {
