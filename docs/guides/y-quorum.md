@@ -932,6 +932,11 @@ Following a namespace's presence names only the documents the follower may read,
 hidden from. A follower's roles are asked once per document, and again after
 `server.reauthorize` or a new token.
 
+With more than one node, a follower sees everyone in the namespace, whichever node holds their
+documents: its own node asks the others holding the namespace's documents, over the follower's
+own relays, so each filters for the follower as above, and merges what they answer. Nodes that
+take documents of the namespace later are found within a few seconds.
+
 ## More than one node
 
 One process serves many documents. For more, run several nodes on a shared store that keeps
@@ -1070,7 +1075,6 @@ node took the document; `namespaces` shows a tenant taking more than its share o
 With more than one node, `heartbeat.age` is how long ago the last heartbeat that got through
 was sent: nearing `leaseTtl`, the node is about to step down (`heartbeat.steppedDown`).
 
-> **Not yet:** presence per namespace shows only the clients on the follower's own node.
 
 ## Code in the server process
 

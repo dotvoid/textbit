@@ -4,6 +4,7 @@ import { createServer as createHttpServer, type IncomingMessage, type Server as 
 import { randomUUID } from 'node:crypto'
 import { WebSocketServer, type WebSocket } from 'ws'
 import * as Y from '@y/y'
+import * as decoding from 'lib0/decoding'
 import {
   CloseCode,
   PROTOCOL_VERSION,
@@ -90,6 +91,8 @@ const SLOW_READER = 32 * 1024 * 1024
 const GREETING_FRAME = 16 * 1024
 // Namespaces one connection may follow the presence of
 const MAX_FOLLOWING = 100
+// Milliseconds between looking up again which nodes hold a followed namespace's documents
+const PRESENCE_REFRESH = 3000
 // Documents stored at once while a node closes
 const UNLOADING_AT_ONCE = 8
 
@@ -105,6 +108,8 @@ interface Connection extends Peer {
   auth?: Authenticated
   openings: Map<number, { owner: DocumentOwner, opening: Opening }>
   following: Set<string>
+  /** Presence other nodes gave for a namespace this client follows, by node address */
+  presenceElsewhere: Map<string, Map<string, PresenceEntry[]>>
   alive: boolean
   /** Relays to other nodes, by their address, and which openings go through which */
   relays: Map<string, Promise<Relay>>
@@ -566,10 +571,16 @@ export function createServer(given: ServerOptions): QuorumServer {
   }
 
   // One relay per connection and node: everything it opens there goes through it
-  function relayTo(connection: Connection, { holder, address }: Lease): Promise<Relay> {
+  function relayTo(connection: Connection, { holder, address }: Pick<Lease, 'holder' | 'address'>): Promise<Relay> {
     let relay = connection.relays.get(address)
     if (!relay) {
-      relay = openRelay(address, options.nodeSecret ?? '', connection.auth!, (frame) => connection.send(frame), () => {
+      relay = openRelay(address, options.nodeSecret ?? '', connection.auth!, (frame) => {
+        if (frameType(frame) === ToClient.PRESENCE) {
+          presenceFrom(connection, address, frame)
+        } else {
+          connection.send(frame)
+        }
+      }, () => {
         connection.relays.delete(address)
         connection.relayHolders.delete(address)
         // The other node is gone: the client reconnects and finds its documents anew
@@ -644,6 +655,10 @@ export function createServer(given: ServerOptions): QuorumServer {
           seen.push(entry)
         }
       }
+      // What the nodes holding its other documents said, each filtered for this client there
+      for (const entries of connection.presenceElsewhere.get(namespace)?.values() ?? []) {
+        seen.push(...entries)
+      }
       if (connection.following.has(namespace)) {
         connection.send(encodeFrame(ToClient.PRESENCE, { namespace, entries: seen }))
       }
@@ -711,6 +726,7 @@ export function createServer(given: ServerOptions): QuorumServer {
       agents: false,
       openings: new Map(),
       following: new Set(),
+      presenceElsewhere: new Map(),
       rolesSeen: new Map(),
       opening: new Map(),
       pendingOpen: new Map(),
@@ -1271,6 +1287,7 @@ export function createServer(given: ServerOptions): QuorumServer {
   function follow(connection: Connection, header: Headers[typeof ToServer.PRESENCE]) {
     if (!header.follow) {
       connection.following.delete(header.namespace)
+      unfollowElsewhere(connection, header.namespace)
       return
     }
     if (!mayEnter(connection.auth!, header.namespace)) {
@@ -1282,7 +1299,95 @@ export function createServer(given: ServerOptions): QuorumServer {
     }
     connection.following.add(header.namespace)
     sendPresence(connection, header.namespace)
+    void followElsewhere([connection], header.namespace)
   }
+
+  // ---- Presence across nodes ------------------------------------------------
+  //
+  // A client's own node asks the nodes holding documents of a namespace it
+  // follows, over the client's relays to them: each answers as for any client
+  // of its own, filtered by what that client may read, and the answers merge.
+
+  function frameType(frame: Uint8Array): number | undefined {
+    try {
+      return decoding.readVarUint(decoding.createDecoder(frame))
+    } catch {
+      return undefined
+    }
+  }
+
+  function presenceFrom(connection: Connection, address: string, bytes: Uint8Array) {
+    const frame = decodeFrame(bytes)
+    if (!frame || !isFrame(frame, ToClient.PRESENCE)) {
+      return
+    }
+    const { namespace, entries } = frame.header
+    if (!connection.following.has(namespace)) {
+      return
+    }
+    let elsewhere = connection.presenceElsewhere.get(namespace)
+    if (!elsewhere) {
+      elsewhere = new Map()
+      connection.presenceElsewhere.set(namespace, elsewhere)
+    }
+    elsewhere.set(address, entries)
+    sendPresence(connection, namespace)
+  }
+
+  // Asks the nodes holding the namespace's documents, those not asked yet, for these followers
+  async function followElsewhere(followers: Connection[], namespace: string) {
+    const asking = followers.filter((connection) => !connection.fromNode)
+    if (!node || !options.storage.holdersIn || !asking.length) {
+      return
+    }
+    let holders: Array<{ holder: string, address: string }>
+    try {
+      holders = await options.storage.holdersIn(namespace)
+    } catch (error) {
+      report(error, { during: 'presence', namespace })
+      return
+    }
+    const follow = encodeFrame(ToServer.PRESENCE, { namespace, follow: true })
+    for (const connection of asking) {
+      for (const where of holders) {
+        const asked = connection.presenceElsewhere.get(namespace)
+        if (where.holder === node.id || asked?.has(where.address) || !connection.following.has(namespace)) {
+          continue
+        }
+        connection.presenceElsewhere.set(namespace, (asked ?? new Map()).set(where.address, []))
+        void relayTo(connection, where).then((relay) => relay.send(follow), () => {
+          connection.presenceElsewhere.get(namespace)?.delete(where.address)
+        })
+      }
+    }
+  }
+
+  // Stops asking other nodes for a namespace the client no longer follows
+  function unfollowElsewhere(connection: Connection, namespace: string) {
+    const asked = connection.presenceElsewhere.get(namespace)
+    connection.presenceElsewhere.delete(namespace)
+    const unfollow = encodeFrame(ToServer.PRESENCE, { namespace, follow: false })
+    for (const address of asked?.keys() ?? []) {
+      void connection.relays.get(address)?.then((relay) => relay.send(unfollow), () => undefined)
+    }
+  }
+
+  // Documents move, and nodes take new ones: the nodes holding each followed
+  // namespace are looked up again now and then
+  const presenceRefresh = node
+    ? setInterval(() => {
+      const followed = new Map<string, Connection[]>()
+      for (const connection of connections) {
+        for (const namespace of connection.following) {
+          followed.set(namespace, [...(followed.get(namespace) ?? []), connection])
+        }
+      }
+      for (const [namespace, followers] of followed) {
+        void followElsewhere(followers, namespace)
+      }
+    }, PRESENCE_REFRESH)
+    : undefined
+  presenceRefresh?.unref?.()
 
   // The roles of whoever a change is for; nothing when `authorize` turns them away
   async function rolesOf(owner: DocumentOwner, actor: Actor): Promise<string[] | null> {
@@ -1655,6 +1760,7 @@ export function createServer(given: ServerOptions): QuorumServer {
       }
       await Promise.all(Array.from({ length: Math.min(UNLOADING_AT_ONCE, pending.length) }, next))
       clearInterval(beats)
+      clearInterval(presenceRefresh)
       owners.clear()
       loaded.clear()
       await Promise.allSettled([...unloads.values()])

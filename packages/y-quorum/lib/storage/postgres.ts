@@ -717,6 +717,13 @@ export function postgres(db: PostgresClient, options: PostgresOptions = {}): Sto
       return held && leaseOf(held)
     },
 
+    holdersIn: async (namespace) => (await query(
+      `SELECT DISTINCT l.holder, l.address FROM ${t('leases')} l
+      JOIN ${t('nodes')} n ON n.id = l.holder AND n.instance = l.instance AND n.until > ${NOW_MS}
+      WHERE l.namespace = $1 AND l.holder <> ''`,
+      [namespace]
+    )).map((row) => ({ holder: str(row.holder), address: str(row.address) })),
+
     releaseLease: async (namespace, id, node) => {
       // Let go rather than removed: the epoch must keep growing, or a node that
       // held an old lease could match a new one

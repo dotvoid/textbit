@@ -132,6 +132,15 @@ export function memory(): Storage {
       }).map(({ namespace, id }) => ({ namespace, id }))
     },
     leaseOf: async (namespace, id) => shown(keyOf(namespace, id)),
+    holdersIn: async (namespace) => {
+      const found = new Map<string, string>()
+      for (const [key, lease] of leases) {
+        if (key.startsWith(`${namespace}\u0000`) && aliveUntil(lease.holder, lease.instance)) {
+          found.set(lease.holder, lease.address)
+        }
+      }
+      return [...found].map(([holder, address]) => ({ holder, address }))
+    },
     releaseLease: async (namespace, id, node) => {
       const current = leases.get(keyOf(namespace, id))
       if (current?.holder === node) {
