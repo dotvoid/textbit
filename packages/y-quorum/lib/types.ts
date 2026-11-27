@@ -5,7 +5,7 @@ import type {
 } from '@dotvoid/y-quorum-client/protocol'
 import type { CommentThread, Path, TypeDefinition, Unreviewed } from '@dotvoid/y-quorum-client/model'
 import type { TBPluginDefinition } from '@dotvoid/textbit/headless'
-import type { ActorKeys, HistoryEntry } from './history'
+import type { ActorKeys, HistoryEntry, HistoryKind } from './history'
 
 /** Who made a change: the principal, and whom it acted for */
 export interface Actor {
@@ -100,6 +100,28 @@ export interface LogEntry {
    * entries, and stores that do not keep them.
    */
   paths?: Path[]
+  /**
+   * How the write enters the history, kept so that a node sealing it later,
+   * after the one that stored it went away, seals it as it was written. Never
+   * part of a hash; absent in entries stored before it was kept.
+   */
+  context?: WriteContext
+  /** The lease's epoch it was stored under, on more than one node: a change shows a change of hands */
+  epoch?: number
+}
+
+/** How a write enters the history, and where it came from */
+export interface WriteContext {
+  /** What sort of change it is */
+  kind: HistoryKind
+  /** What it refers to, e.g. the version a restore restored */
+  refs?: Record<string, string>
+  /** The connection it came over, when there was one */
+  connection?: string
+  /** Whether it was written in the content as a suggestion was accepted from the fork */
+  echoed?: boolean
+  /** The node that passed it on from its client, when it came through another node */
+  via?: string
 }
 
 /** What storage keeps of a document besides its log */
@@ -364,6 +386,11 @@ export type ChangeOf = {
     at: number
     /** Who deleted it, by key, when known */
     by?: string
+    /**
+     * For a type with history: the last entry of its history when it was
+     * deleted, so what was destroyed can be proven against a head kept elsewhere
+     */
+    head?: { seq: number, hash: string }
   }
 )
 

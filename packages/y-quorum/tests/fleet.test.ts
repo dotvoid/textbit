@@ -57,6 +57,13 @@ describe('a fleet of nodes', () => {
         await holder.server.create(namespace, id, 'example/article', { body: [paragraph('Start.')] })
       }
 
+      // Someone on the node that will die keeps every document open there, so it holds them
+      const keeper = createClient({ url: holder.url, token: 'keeper', grace: 20 })
+      clients.push(keeper)
+      for (const { namespace, id } of documents) {
+        await keeper.open(namespace, id)
+      }
+
       // Writers on the nodes that live, each on two documents
       const written = new Map<string, string[]>()
       const handles: Array<{ handle: DocumentHandle, key: string, writer: string }> = []
@@ -90,7 +97,8 @@ describe('a fleet of nodes', () => {
       await typed
 
       // Everything typed is acknowledged in the end
-      await until(() => clients.every((client) => !client.hasUnsavedChanges), 15_000)
+      keeper.close()
+      await until(() => clients.every((client) => client === keeper || !client.hasUnsavedChanges), 15_000)
       // What the nodes that lived say they did
       const seen = others.map((node) => node.server.stats())
       expect(seen.reduce((sum, stats) => sum + stats.appends.count, 0)).toBeGreaterThan(0)

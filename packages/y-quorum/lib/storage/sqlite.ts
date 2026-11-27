@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite'
 import type { DocumentRecord, Layer, Person, VersionInfo } from '@dotvoid/y-quorum-client/protocol'
 import {
   StaleLease, changeId, type Change, type ChangeOf, type Checkpoint, type CreatedAs, type Lease, type LogEntry,
-  type Storage
+  type Storage, type WriteContext
 } from '../types'
 import type { Path } from '@dotvoid/y-quorum-client/model'
 import type { ActorKeys, HistoryEntry } from '../history'
@@ -16,7 +16,10 @@ function where(row: Record<string, string | number | null>) {
   return { namespace: String(row.namespace), document: String(row.id), incarnation: String(row.incarnation) }
 }
 
-type LogRow = { seq: number, at: number, layer: string, actor: string, update_: Uint8Array, paths: string | null }
+type LogRow = {
+  seq: number, at: number, layer: string, actor: string, update_: Uint8Array, paths: string | null,
+  context: string | null, epoch: number | null
+}
 
 function logEntry(entry: LogRow): LogEntry {
   return {
@@ -25,7 +28,9 @@ function logEntry(entry: LogRow): LogEntry {
     layer: entry.layer as Layer,
     actor: JSON.parse(entry.actor) as ActorKeys,
     update: new Uint8Array(entry.update_),
-    ...(entry.paths !== null ? { paths: JSON.parse(entry.paths) as Path[] } : {})
+    ...(entry.paths !== null ? { paths: JSON.parse(entry.paths) as Path[] } : {}),
+    ...(entry.context !== null ? { context: JSON.parse(entry.context) as WriteContext } : {}),
+    ...(entry.epoch !== null ? { epoch: entry.epoch } : {})
   }
 }
 
@@ -52,7 +57,7 @@ export function sqlite(file: string): Storage {
     CREATE TABLE IF NOT EXISTS log (
       namespace TEXT NOT NULL, id TEXT NOT NULL, seq INTEGER NOT NULL,
       at INTEGER NOT NULL, layer TEXT NOT NULL, actor TEXT NOT NULL, update_ BLOB NOT NULL,
-      paths TEXT, position INTEGER NOT NULL,
+      paths TEXT, position INTEGER NOT NULL, context TEXT, epoch INTEGER,
       PRIMARY KEY (namespace, id, seq)
     );
     CREATE TABLE IF NOT EXISTS records (
@@ -82,7 +87,7 @@ export function sqlite(file: string): Storage {
     );
     CREATE TABLE IF NOT EXISTS deleted (
       namespace TEXT NOT NULL, id TEXT NOT NULL, at INTEGER NOT NULL, by_ TEXT,
-      incarnation TEXT NOT NULL, position INTEGER NOT NULL,
+      incarnation TEXT NOT NULL, position INTEGER NOT NULL, head_seq INTEGER, head_hash TEXT,
       PRIMARY KEY (namespace, id)
     );
     -- The stream's last position, across documents: one writer at a time, so
@@ -106,7 +111,7 @@ export function sqlite(file: string): Storage {
     );
   `)
   const loadDocument = db.prepare('SELECT type, incarnation, created_at, updated_at, checkpoint, checkpoint_seq FROM documents WHERE namespace = ? AND id = ?')
-  const loadLog = db.prepare('SELECT seq, at, layer, actor, update_, paths FROM log WHERE namespace = ? AND id = ? AND seq > ? ORDER BY seq')
+  const loadLog = db.prepare('SELECT seq, at, layer, actor, update_, paths, context, epoch FROM log WHERE namespace = ? AND id = ? AND seq > ? ORDER BY seq')
   const loadRecords = db.prepare(
     'SELECT seq, kind, at, actor, on_behalf_of, data, record_id, log_seq FROM records WHERE namespace = ? AND id = ? ORDER BY seq'
   )
@@ -120,7 +125,7 @@ export function sqlite(file: string): Storage {
   // by key: another layer's state, `attributions:<layer>`, or `reviewed`
   const loadLayers = db.prepare('SELECT layer, state FROM layer_checkpoints WHERE namespace = ? AND id = ?')
   const putLayer = db.prepare('INSERT OR REPLACE INTO layer_checkpoints VALUES (?, ?, ?, ?)')
-  const insertEntry = db.prepare('INSERT INTO log VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+  const insertEntry = db.prepare('INSERT INTO log VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
   const updateCheckpoint = db.prepare('UPDATE documents SET checkpoint = ?, checkpoint_seq = ? WHERE namespace = ? AND id = ?')
   const insertRecord = db.prepare('INSERT INTO records VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
   const insertHistory = db.prepare('INSERT INTO history VALUES (?, ?, ?, ?, ?, ?)')
@@ -256,7 +261,8 @@ export function sqlite(file: string): Storage {
         for (const entry of entries) {
           insertEntry.run(
             namespace, id, entry.seq, entry.at, entry.layer, JSON.stringify(entry.actor), entry.update,
-            entry.paths ? JSON.stringify(entry.paths) : null, position()
+            entry.paths ? JSON.stringify(entry.paths) : null, position(),
+            entry.context ? JSON.stringify(entry.context) : null, entry.epoch ?? null
           )
           touchDocument.run(entry.at, namespace, id)
         }
@@ -390,7 +396,10 @@ export function sqlite(file: string): Storage {
             position: Number(row.position),
             change: {
               ...where(row), kind: 'deleted' as const, at: Number(row.at),
-              ...(row.by_ !== null ? { by: String(row.by_) } : {})
+              ...(row.by_ !== null ? { by: String(row.by_) } : {}),
+              ...(row.head_seq !== null
+                ? { head: { seq: Number(row.head_seq), hash: String(row.head_hash) } }
+                : {})
             }
           }))
         ]
@@ -442,7 +451,7 @@ export function sqlite(file: string): Storage {
       ]
       // Kept that each was deleted, so its id is not used again, each at a
       // position of its own in the stream
-      const keep = db.prepare('INSERT OR IGNORE INTO deleted VALUES (?, ?, ?, ?, ?, ?)')
+      const keep = db.prepare('INSERT OR IGNORE INTO deleted VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
       const which = id !== undefined ? 'namespace = ? AND id = ?' : 'namespace = ?'
       const named = id !== undefined ? [namespace, id] : [namespace]
       transaction(() => {
@@ -451,7 +460,10 @@ export function sqlite(file: string): Storage {
           .all(...named) as Array<{ id: string, incarnation: string }>
         const at = Date.now()
         for (const document of gone) {
-          keep.run(namespace, document.id, at, by ?? null, document.incarnation, position())
+          const head = loadHistoryHead.get(namespace, document.id) as
+            { seq: number, hash: string } | undefined
+          keep.run(namespace, document.id, at, by ?? null, document.incarnation, position(),
+            head?.seq ?? null, head?.hash ?? null)
         }
         for (const table of tables) {
           if (id !== undefined) {

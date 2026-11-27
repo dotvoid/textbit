@@ -49,7 +49,7 @@ import {
   type ObjectField,
   type Path
 } from '@dotvoid/y-quorum-client/model'
-import { StaleLease, type Actor, type ContentView, type LogEntry, type ServerOptions, type SettledDocument, type ServerType, type Storage, type StoredDocument, type TransactOptions, type TransactResult } from './types'
+import { StaleLease, type Actor, type ContentView, type LogEntry, type WriteContext, type ServerOptions, type SettledDocument, type ServerType, type Storage, type StoredDocument, type TransactOptions, type TransactResult } from './types'
 import { differsFromFork } from './suggestionActs'
 import { reportError } from './errors'
 import { judgeComments } from './judgeComments'
@@ -122,6 +122,8 @@ const UNLOAD_RETRIES = 3
 export interface Peer {
   /** The connection's id, for the history */
   id: string
+  /** The node that passed the connection on, when it came through another node */
+  via?: string
   principal: Principal
   /** Whether agents may claim to act for this principal through it */
   agents: boolean
@@ -1263,8 +1265,23 @@ export class DocumentOwner {
     update: Uint8Array,
     { from, kind = 'edit', refs, echoed = false, records = [], paths }: Commit = {}
   ): Promise<number> {
+    const context: WriteContext = {
+      kind,
+      ...(refs ? { refs } : {}),
+      ...(from?.peer.id ? { connection: from.peer.id } : {}),
+      ...(echoed ? { echoed } : {}),
+      ...(from?.peer.via ? { via: from.peer.via } : {})
+    }
     const entry: LogEntry = {
-      seq: this.seq + 1, at: Date.now(), layer, actor: keysOf(actor), update, ...(paths ? { paths } : {})
+      seq: this.seq + 1,
+      // Never before the write it follows, though this node's clock be behind the last one's
+      at: Math.max(Date.now(), this.updatedAt),
+      layer,
+      actor: keysOf(actor),
+      update,
+      ...(paths ? { paths } : {}),
+      context,
+      ...(this.epoch !== undefined ? { epoch: this.epoch } : {})
     }
     try {
       // Named in the register before the log names them by key
@@ -1874,8 +1891,8 @@ export class DocumentOwner {
 
   /**
    * Folds into the history what the log holds beyond it: the writes of a
-   * process that stopped before it sealed them. Their kind was not kept, so
-   * they enter the chain as edits, marked as recovered.
+   * process that stopped before it sealed them, as they were written. Entries
+   * stored before the log kept that enter the chain as edits, marked as recovered.
    */
   async recover(): Promise<void> {
     await this.serial(async () => {
@@ -1884,7 +1901,12 @@ export class DocumentOwner {
         return
       }
       for (const entry of await this.storage.log(this.namespace, this.id, this.chain.head.to)) {
-        await this.chain.fold(entry, undefined, 'edit', { recovered: 'true' })
+        const { context } = entry
+        if (context) {
+          await this.chain.fold(entry, context.connection, context.kind, context.refs, context.echoed)
+        } else {
+          await this.chain.fold(entry, undefined, 'edit', { recovered: 'true' })
+        }
       }
       await this.chain.flush()
     })

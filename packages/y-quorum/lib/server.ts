@@ -884,6 +884,8 @@ export function createServer(given: ServerOptions): QuorumServer {
     }
     connection.fromNode = Boolean(fromNode)
     connection.link = fromNode?.link === true
+    // A relay's writes are logged with the node that passed them on
+    connection.via = fromNode && !fromNode.link ? fromNode.from : undefined
     connection.auth = auth
     connection.principal = auth.principal
     connection.agents = auth.agents ?? auth.principal.kind === 'person'
