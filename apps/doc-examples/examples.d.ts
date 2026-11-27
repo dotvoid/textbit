@@ -100,6 +100,7 @@ declare global {
   const loadCursor: () => Promise<string | undefined>
   const saveCursor: (cursor: string) => Promise<void>
   const index: (change: Change) => Promise<void>
+  const deliver: (changes: Change[]) => Promise<void>
   const sleep: (ms: number) => Promise<void>
   const withMyPlugin: <T extends Editor>(editor: T) => T
   const myStorage: {

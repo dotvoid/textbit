@@ -158,9 +158,9 @@ process and a SQLite file run everything. See [y-quorum](./y-quorum.md) and
   than those of the person it acts for, and a document can narrow what agents may do there.
 - **Storage** in memory, SQLite, Postgres and S3, or a host's own store that keeps documents as
   JSON. Old log and history contents can be pruned; the chain and the versions stay.
-- **The log is a stream.** `storage.changes(after)` reads every write, record, creation and
-  deletion in the order stored, from a position a consumer keeps, to feed search indexes,
-  exports and other systems.
+- **The log is a stream.** `storage.changes(after)` reads every write, record, history entry,
+  creation and deletion in the order stored, for all tenants or one, to feed search indexes,
+  exports and other systems. `follow()` keeps each consumer's position in the store.
 - **More than one node.** Each document is held by one node at a time, under a lease kept by
   the node's heartbeat, one write a round however many documents it holds. The other nodes
   pass its traffic on, and take it over within seconds when its node shuts down or dies; a
@@ -229,5 +229,4 @@ What the 3.0 work has left open, to come in later releases:
   confirming edits through elicitation; OAuth helpers; revisions that survive the connection
   closing.
 - **Hosts and clients.** The client giving up documents it has not used in a while; an HTTP
-  API for writers in other processes; comment events and mentions; an outbox that keeps each
-  consumer's position in the stream.
+  API for writers in other processes; comment events and mentions.

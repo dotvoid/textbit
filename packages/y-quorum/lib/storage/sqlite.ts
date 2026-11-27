@@ -73,8 +73,11 @@ export function sqlite(file: string): Storage {
     );
     CREATE TABLE IF NOT EXISTS history (
       namespace TEXT NOT NULL, id TEXT NOT NULL, seq INTEGER NOT NULL,
-      entry TEXT NOT NULL, payload BLOB, hash TEXT NOT NULL,
+      entry TEXT NOT NULL, payload BLOB, hash TEXT NOT NULL, position INTEGER NOT NULL,
       PRIMARY KEY (namespace, id, seq)
+    );
+    CREATE TABLE IF NOT EXISTS consumers (
+      consumer TEXT PRIMARY KEY, position TEXT NOT NULL, updated_at INTEGER NOT NULL
     );
     CREATE TABLE IF NOT EXISTS people (
       namespace TEXT NOT NULL, id TEXT NOT NULL, key TEXT NOT NULL, person TEXT NOT NULL,
@@ -108,6 +111,12 @@ export function sqlite(file: string): Storage {
     CREATE INDEX IF NOT EXISTS versions_position ON versions (position);
     CREATE INDEX IF NOT EXISTS pruned_position ON pruned (position);
     CREATE INDEX IF NOT EXISTS deleted_position ON deleted (position);
+    CREATE INDEX IF NOT EXISTS history_position ON history (position);
+    CREATE INDEX IF NOT EXISTS documents_namespace ON documents (namespace, position);
+    CREATE INDEX IF NOT EXISTS log_namespace ON log (namespace, position);
+    CREATE INDEX IF NOT EXISTS records_namespace ON records (namespace, position);
+    CREATE INDEX IF NOT EXISTS versions_namespace ON versions (namespace, position);
+    CREATE INDEX IF NOT EXISTS history_namespace ON history (namespace, position);
     CREATE TABLE IF NOT EXISTS claims (
       namespace TEXT NOT NULL, id TEXT NOT NULL, client INTEGER NOT NULL, principal TEXT NOT NULL,
       PRIMARY KEY (namespace, id, client)
@@ -131,7 +140,7 @@ export function sqlite(file: string): Storage {
   const insertEntry = db.prepare('INSERT INTO log VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
   const updateCheckpoint = db.prepare('UPDATE documents SET checkpoint = ?, checkpoint_seq = ? WHERE namespace = ? AND id = ?')
   const insertRecord = db.prepare('INSERT INTO records VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-  const insertHistory = db.prepare('INSERT INTO history VALUES (?, ?, ?, ?, ?, ?)')
+  const insertHistory = db.prepare('INSERT INTO history VALUES (?, ?, ?, ?, ?, ?, ?)')
   const loadHistory = db.prepare(
     'SELECT entry, payload FROM history WHERE namespace = ? AND id = ? AND seq > ? ORDER BY seq LIMIT ?'
   )
@@ -291,12 +300,17 @@ export function sqlite(file: string): Storage {
         putParts(namespace, id, checkpoint)
       })
     },
+    position: async (consumer) => (db.prepare('SELECT position FROM consumers WHERE consumer = ?')
+      .get(consumer) as { position: string } | undefined)?.position,
+    keepPosition: async (consumer, at) => {
+      db.prepare('INSERT OR REPLACE INTO consumers VALUES (?, ?, ?)').run(consumer, at, Date.now())
+    },
     log: async (namespace, id, from = 0) => (loadLog.all(namespace, id, from) as LogRow[]).map(logEntry),
     appendHistory: async (namespace, id, entries, epoch) => {
       whileThere(namespace, id, epoch, () => {
         for (const entry of entries) {
           const { payload, ...rest } = entry
-          insertHistory.run(namespace, id, entry.seq, JSON.stringify(rest), payload ?? null, entry.hash)
+          insertHistory.run(namespace, id, entry.seq, JSON.stringify(rest), payload ?? null, entry.hash, position())
         }
       })
     },
@@ -378,13 +392,15 @@ export function sqlite(file: string): Storage {
           .run(namespace, id, before)
       })
     },
-    changes: async (after, limit) => {
+    changes: async (after, limit, options) => {
       const from = after ? Number(after) : 0
+      const namespace = options?.namespace ?? null
       // One read, so a write committing meanwhile is in all of it or none
       db.exec('BEGIN')
       try {
-        const read = (sql: string) => db.prepare(`${sql} WHERE x.position > ? ORDER BY x.position LIMIT ?`)
-          .all(from, limit) as Array<Record<string, string | number | null>>
+        const read = (sql: string) => db.prepare(
+          `${sql} WHERE x.position > ? AND (? IS NULL OR x.namespace = ?) ORDER BY x.position LIMIT ?`
+        ).all(from, namespace, namespace, limit) as Array<Record<string, string | number | null>>
         const joined = 'JOIN documents d ON d.namespace = x.namespace AND d.id = x.id'
         const rows: Array<{ position: number, change: ChangeOf }> = [
           ...read('SELECT x.* FROM documents x').map((row) => ({
@@ -420,6 +436,14 @@ export function sqlite(file: string): Storage {
             .map((row) => ({
               position: Number(row.position),
               change: { ...where(row), kind: 'version' as const, version: JSON.parse(String(row.info)) as VersionInfo }
+            })),
+          ...read(`SELECT x.entry, x.position, x.namespace, x.id, d.incarnation FROM history x ${joined}`)
+            .map((row) => ({
+              position: Number(row.position),
+              change: {
+                ...where(row), kind: 'history' as const,
+                entry: JSON.parse(String(row.entry)) as Omit<HistoryEntry, 'payload'>
+              }
             })),
           ...read('SELECT x.* FROM pruned x').map((row) => ({
             position: Number(row.position),

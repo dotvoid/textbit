@@ -40,6 +40,8 @@ export function memory(): Storage {
     nodes.set(node.id, { instance: node.instance, until: Date.now() + ttl })
   // The stream, in the order it was written; a deleted document's rows go with it
   let stream: ChangeOf[] = []
+  // Where each consumer of the stream is
+  const consumers = new Map<string, string>()
   let streamed = 0
   const positions = new WeakMap<ChangeOf, number>()
   const add = (change: ChangeOf) => {
@@ -187,6 +189,15 @@ export function memory(): Storage {
     appendHistory: async (namespace, id, entries, epoch) => {
       fence(namespace, id, epoch)
       get(namespace, id).history.push(...entries)
+      for (const entry of entries) {
+        const shown: Omit<HistoryEntry, 'payload'> & { payload?: Uint8Array } = { ...entry }
+        delete shown.payload
+        add({ ...at(namespace, id), kind: 'history', entry: shown })
+      }
+    },
+    position: async (consumer) => consumers.get(consumer),
+    keepPosition: async (consumer, position) => {
+      consumers.set(consumer, position)
     },
     history: async (namespace, id, from = 0, limit) => get(namespace, id).history
       .filter((entry) => entry.seq > from).slice(0, limit),
@@ -195,9 +206,10 @@ export function memory(): Storage {
       get(namespace, id).versions.push({ version, state })
       add({ ...at(namespace, id), kind: 'version', version })
     },
-    changes: async (after, limit) => {
+    changes: async (after, limit, options) => {
       const from = after ? Number(after) : 0
-      const taken = stream.filter((change) => positions.get(change)! > from).slice(0, limit)
+      const taken = stream.filter((change) => positions.get(change)! > from &&
+        (options?.namespace === undefined || change.namespace === options.namespace)).slice(0, limit)
       return {
         changes: taken.map((change) => ({ ...change, id: changeId(change) })),
         next: String(taken.length ? positions.get(taken.at(-1)!) : from)

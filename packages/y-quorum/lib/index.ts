@@ -45,4 +45,5 @@ export type {
   SettledDocument,
   StoredMeta
 } from './types'
+export { follow, type FollowOptions, type Following } from './follow'
 export * from '@dotvoid/y-quorum-client/model'

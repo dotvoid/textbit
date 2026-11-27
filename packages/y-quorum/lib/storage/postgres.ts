@@ -81,8 +81,11 @@ export function postgresSchema(options: Pick<PostgresOptions, 'schema'> = {}): s
       PRIMARY KEY (namespace, id, version_id))`,
     `CREATE TABLE IF NOT EXISTS ${t('history')} (
       namespace text NOT NULL, id text NOT NULL, seq bigint NOT NULL,
-      entry jsonb NOT NULL, payload bytea, hash text NOT NULL,
+      entry jsonb NOT NULL, payload bytea, hash text NOT NULL, ${stream},
       PRIMARY KEY (namespace, id, seq))`,
+    // Where each consumer of the stream is
+    `CREATE TABLE IF NOT EXISTS ${t('consumers')} (
+      consumer text PRIMARY KEY, position text NOT NULL, updated_at bigint NOT NULL)`,
     `CREATE TABLE IF NOT EXISTS ${t('people')} (
       namespace text NOT NULL, id text NOT NULL, key text NOT NULL, person jsonb NOT NULL,
       PRIMARY KEY (namespace, id, key))`,
@@ -95,8 +98,11 @@ export function postgresSchema(options: Pick<PostgresOptions, 'schema'> = {}): s
     `CREATE TABLE IF NOT EXISTS ${t('pruned')} (
       namespace text NOT NULL, id text NOT NULL, up_to bigint NOT NULL, at bigint NOT NULL,
       incarnation text NOT NULL, ${stream})`,
-    ...['documents', 'log', 'records', 'versions', 'pruned', 'deleted'].map((table) =>
+    ...['documents', 'log', 'records', 'versions', 'pruned', 'deleted', 'history'].map((table) =>
       `CREATE INDEX IF NOT EXISTS ${table}_stream ON ${t(table)} (tx, position)`),
+    // One tenant's stream, read without the others'
+    ...['documents', 'log', 'records', 'versions', 'pruned', 'deleted', 'history'].map((table) =>
+      `CREATE INDEX IF NOT EXISTS ${table}_namespace_stream ON ${t(table)} (namespace, tx, position)`),
     `CREATE TABLE IF NOT EXISTS ${t('claims')} (
       namespace text NOT NULL, id text NOT NULL, client bigint NOT NULL,
       principal text NOT NULL,
@@ -472,6 +478,19 @@ export function postgres(db: PostgresClient, options: PostgresOptions = {}): Sto
 
     log: async (namespace, id, from = 0) => (await readLog(namespace, id, from)).map(logEntry),
 
+    position: async (consumer) => {
+      const [row] = await query(`SELECT position FROM ${t('consumers')} WHERE consumer = $1`, [consumer])
+      return row ? str(row.position) : undefined
+    },
+
+    keepPosition: async (consumer, at) => {
+      await query(
+        `INSERT INTO ${t('consumers')} (consumer, position, updated_at) VALUES ($1, $2, ${NOW_MS})
+          ON CONFLICT (consumer) DO UPDATE SET position = excluded.position, updated_at = excluded.updated_at`,
+        [consumer, at]
+      )
+    },
+
     appendHistory: async (namespace, id, entries, epoch) => {
       if (!entries.length) {
         return
@@ -515,7 +534,7 @@ export function postgres(db: PostgresClient, options: PostgresOptions = {}): Sto
       )
     },
 
-    changes: async (after, limit) => {
+    changes: async (after, limit, options) => {
       // The cursor is the transaction, then within it the kind of row and its
       // position: the statements of one transaction take positions in no set
       // order, so a write's entry and its records read in the order they mean
@@ -543,12 +562,18 @@ export function postgres(db: PostgresClient, options: PostgresOptions = {}): Sto
           UNION ALL SELECT 'deleted', 5, x.namespace, x.id, x.incarnation, x.tx, x.position,
             jsonb_build_object('at', x.at, 'by', x.by_, 'headSeq', x.head_seq, 'headHash', x.head_hash)
             FROM ${t('deleted')} x
+          UNION ALL SELECT 'history', 6, x.namespace, x.id, d.incarnation, x.tx, x.position, x.entry
+            FROM ${t('history')} x ${joined}
         ) AS rows
         WHERE rows.tx < pg_snapshot_xmin(pg_current_snapshot())
           AND ($1::xid8 IS NULL OR (rows.tx, rows.rank, rows.position) > ($1::xid8, $2::int, $3::bigint))
+          AND ($5::text IS NULL OR rows.namespace = $5::text)
         ORDER BY rows.tx, rows.rank, rows.position
         LIMIT $4`,
-        [tx, rank === null ? null : Number(rank), at === null ? null : Number(at), limit]
+        [
+          tx, rank === null ? null : Number(rank), at === null ? null : Number(at), limit,
+          options?.namespace ?? null
+        ]
       )
       const changes: Change[] = rows.map((row) => {
         const where = { namespace: str(row.namespace), document: str(row.id), incarnation: str(row.incarnation) }
@@ -573,6 +598,7 @@ export function postgres(db: PostgresClient, options: PostgresOptions = {}): Sto
             }
             case 'version': return { ...where, kind: 'version', version: body as unknown as VersionInfo }
             case 'pruned': return { ...where, kind: 'pruned', upTo: Number(body.upTo), at: Number(body.at) }
+            case 'history': return { ...where, kind: 'history', entry: body as unknown as Omit<HistoryEntry, 'payload'> }
             default: return {
               ...where, kind: 'deleted', at: Number(body.at), ...(body.by !== null ? { by: String(body.by) } : {}),
               ...(body.headSeq !== null && body.headSeq !== undefined
