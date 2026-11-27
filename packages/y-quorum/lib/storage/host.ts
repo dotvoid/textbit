@@ -7,7 +7,9 @@ import type { Storage } from '../types'
  * every store keeps, where each is stored with the change it belongs to.
  */
 export interface HostDocument {
+  /** Its type */
   type: string
+  /** Its content as JSON, as the type describes it */
   content: Record<string, unknown>
   /** Its comment threads, for a type that has comments */
   comments?: CommentThread[]

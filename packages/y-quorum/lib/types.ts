@@ -9,6 +9,7 @@ import type { ActorKeys, HistoryEntry } from './history'
 
 /** Who made a change: the principal, and whom it acted for */
 export interface Actor {
+  /** Who did it: a person, an agent or a service */
   principal: Principal
   /** The person an agent or service acted for */
   onBehalfOf?: Principal
@@ -20,6 +21,7 @@ export interface Actor {
 
 /** What `authenticate` returns: who this is, and where they may go */
 export interface Authenticated {
+  /** Who the token belongs to */
   principal: Principal
   /** The namespaces the principal may enter, or all */
   namespaces: string[] | '*'
@@ -33,7 +35,6 @@ export interface Authenticated {
   expiresAt?: number
 }
 
-/** What the server asks a policy */
 /**
  * A document's content, read only: what a policy decides by. Nothing it does
  * changes the document.
@@ -49,10 +50,13 @@ export interface ContentView {
   get(path: string | Path): unknown
 }
 
+/** What the server asks a policy */
 export interface PolicyContext {
+  /** Who is asking, and whom they act for */
   actor: Actor
   /** The principal's roles on this document, from `authorize` */
   roles: string[]
+  /** The layer asked about: `content`, `comments` or `suggestions` */
   layer: string
   /** The document's content as it is now, to read */
   content: ContentView
@@ -71,16 +75,21 @@ export type Policy = (context: PolicyContext) => Capabilities
 
 /** A document type on the server: the shared definition, and the server's rules for it */
 export interface ServerType extends TypeDefinition {
+  /** What each caller may do in documents of the type. Default: editors and owners write. */
   policy?: Policy
 }
 
 /** One change in a document's log */
 export interface LogEntry {
+  /** Its position in the document's log, from 1 */
   seq: number
+  /** When it was stored, in milliseconds since the epoch */
   at: number
+  /** The layer it changed */
   layer: Layer
   /** Who made it, by key: names are in the register */
   actor: ActorKeys
+  /** The Y.js update, as stored */
   update: Uint8Array
   /**
    * What it changed, relative to its layer: in the content and the
@@ -95,8 +104,11 @@ export interface LogEntry {
 
 /** What storage keeps of a document besides its log */
 export interface StoredMeta {
+  /** The document's type */
   type: string
+  /** Made anew each time a document is created: tells one life of an id from another */
   incarnation: string
+  /** When it was created, in milliseconds since the epoch */
   createdAt: number
   /**
    * When it last changed, in milliseconds since the epoch: the time of the
@@ -118,16 +130,28 @@ export interface Checkpoint {
 
 /** A document as storage gives it back */
 export interface StoredDocument {
+  /** What is kept beside the log */
   meta: StoredMeta
   /** The latest checkpoint, and the log position it is at */
-  checkpoint?: Checkpoint & { seq: number }
+  checkpoint?: Checkpoint & {
+    /** The log position the checkpoint holds everything up to */
+    seq: number
+  }
   /** The log after the checkpoint */
   entries: LogEntry[]
+  /** Its records, oldest first */
   records: DocumentRecord[]
   /** For a type with history: its versions, oldest first, without their content */
   versions?: VersionInfo[]
   /** For a type with history: the last entry of its history, which the next one follows */
-  historyHead?: { seq: number, hash: string, /** The last log position it folds */ to: number }
+  historyHead?: {
+    /** The entry's position in the history */
+    seq: number
+    /** Its hash, which the next entry names */
+    hash: string
+    /** The last log position it folds */
+    to: number
+  }
 }
 
 /**
@@ -147,6 +171,7 @@ export interface StoredDocument {
  * `incarnation:version:id`, `incarnation:deleted`.
  */
 export interface Storage {
+  /** A document as stored: its meta, checkpoint, log after it and records; nothing when none */
   load(namespace: string, id: string): Promise<StoredDocument | undefined>
   /**
    * Creates a document from its first checkpoint: `exists` when there is one
@@ -203,13 +228,19 @@ export interface Storage {
    * what is committed for good is given: a row a slower transaction will
    * still write is never passed.
    */
-  changes?(after: string | undefined, limit: number): Promise<{ changes: Change[], next: string }>
+  changes?(after: string | undefined, limit: number): Promise<{
+    /** The changes, in order */
+    changes: Change[]
+    /** The cursor to read on from */
+    next: string
+  }>
   /**
    * The register: names for the keys a document's log, records, versions,
    * comments and history use, e.g. `person:alice`. The only place names are
    * stored, so a person can be erased.
    */
   addPeople(namespace: string, id: string, people: Record<string, Person>): Promise<void>
+  /** A document's register: the names for its keys */
   people(namespace: string, id: string): Promise<Record<string, Person>>
   /** Removes someone from every document's register */
   erasePerson(key: string): Promise<void>
@@ -250,15 +281,21 @@ export interface Storage {
   settled?(document: SettledDocument): Promise<void>
   /** Called when a document is unloaded: a chance to store what was waiting */
   unloaded?(document: SettledDocument & { state: Uint8Array }): Promise<void>
+  /** Closes connections and files, when the server closes */
   close?(): Promise<void>
 }
 
 /** A document as JSON at a log position, for a storage that keeps it so */
 export interface SettledDocument {
+  /** The namespace it is in */
   namespace: string
+  /** Its id in the namespace */
   id: string
+  /** Its type */
   type: string
+  /** Its content as JSON */
   json: Record<string, unknown>
+  /** Its comment threads, oldest first */
   comments: CommentThread[]
   /** The log position the JSON is at: within one incarnation, a later one is newer */
   seq: number
@@ -272,17 +309,62 @@ export interface SettledDocument {
  * `incarnation:version:id`, `incarnation:pruned:upTo`, `incarnation:deleted`.
  * A log entry comes without its update, which `Storage.log` has.
  */
-export type Change = ChangeOf & { id: string }
+export type Change = ChangeOf & {
+  /** The id it is known by, the same however often it is read */
+  id: string
+}
 
 /** A change, without its id: what a store reads */
-export type ChangeOf = { namespace: string, document: string, incarnation: string } & (
-  | { kind: 'created', type: string, at: number }
-  | { kind: 'log', entry: Omit<LogEntry, 'update'> }
-  | { kind: 'record', record: DocumentRecord }
-  | { kind: 'version', version: VersionInfo }
-  /** The log up to `upTo` was pruned: a reader that had not read it reads the document whole */
-  | { kind: 'pruned', upTo: number, at: number }
-  | { kind: 'deleted', at: number, by?: string }
+export type ChangeOf = {
+  /** The document's namespace */
+  namespace: string
+  /** The document's id */
+  document: string
+  /** The life of the document it belongs to */
+  incarnation: string
+} & (
+  | {
+    /** The document was created */
+    kind: 'created'
+    /** Its type */
+    type: string
+    /** When, in milliseconds since the epoch */
+    at: number
+  }
+  | {
+    /** A write was stored */
+    kind: 'log'
+    /** The log entry, without its update */
+    entry: Omit<LogEntry, 'update'>
+  }
+  | {
+    /** A record was kept */
+    kind: 'record'
+    /** The record */
+    record: DocumentRecord
+  }
+  | {
+    /** A version was made */
+    kind: 'version'
+    /** What the version is */
+    version: VersionInfo
+  }
+  | {
+    /** The log up to `upTo` was pruned: a reader that had not read it reads the document whole */
+    kind: 'pruned'
+    /** The last log position pruned */
+    upTo: number
+    /** When, in milliseconds since the epoch */
+    at: number
+  }
+  | {
+    /** The document was deleted */
+    kind: 'deleted'
+    /** When, in milliseconds since the epoch */
+    at: number
+    /** Who deleted it, by key, when known */
+    by?: string
+  }
 )
 
 /** The id a change is known by */
@@ -317,6 +399,7 @@ export type { CreateResult }
 
 /** A server node, as other nodes reach it */
 export interface Node {
+  /** Its id, unique among the nodes */
   id: string
   /** Where other nodes reach it, e.g. `ws://10.0.0.5:1234` */
   address: string
@@ -324,8 +407,11 @@ export interface Node {
 
 /** Who holds a document */
 export interface Lease {
+  /** The id of the node that holds it */
   holder: string
+  /** Where that node is reached */
   address: string
+  /** Grows each time the document changes hands: a write with an older one is refused */
   epoch: number
   /** Milliseconds since the epoch at which it runs out */
   until: number
@@ -341,9 +427,11 @@ export class StaleLease extends Error {
 
 /** A document as `read` gives it */
 export interface DocumentRead {
+  /** Its content as JSON */
   json: Record<string, unknown>
   /** The log position the JSON is at, e.g. for a published copy to name */
   seq: number
+  /** The life of the document the position belongs to */
   incarnation: string
   /** When it last changed, in milliseconds since the epoch */
   updatedAt: number
@@ -351,6 +439,7 @@ export interface DocumentRead {
 
 /** The server as one caller, see `QuorumServer.as` */
 export interface ScopedServer {
+  /** The caller */
   readonly principal: Principal
   /** As the caller; refused with `not-found` outside their namespaces or roles */
   transact(namespace: string, id: string, change: (content: Y.Node) => void, options?: TransactOptions): Promise<TransactResult>
@@ -380,7 +469,12 @@ export interface TransactOptions {
    * Records that belong with the change, e.g. the record of a status change:
    * judged by what the actor may do before it, and stored with it or not at all
    */
-  records?: Array<{ kind: string, data: unknown }>
+  records?: Array<{
+    /** The record's kind, one the type allows */
+    kind: string
+    /** Its data, checked against the kind */
+    data: unknown
+  }>
   /**
    * Only when the document is still at this log position, e.g. the one an
    * approver saw: otherwise refused with `conflict`
@@ -390,14 +484,30 @@ export interface TransactOptions {
 
 /** What `transact` did: the log position it reached, or why it was refused */
 export type TransactResult =
-  | { ok: true, seq: number, records: DocumentRecord[] }
-  | { ok: false, code: ReasonCode, reason: string }
+  | {
+    /** Taken */
+    ok: true
+    /** The log position the document is at after it */
+    seq: number
+    /** The records stored with it */
+    records: DocumentRecord[]
+  }
+  | {
+    /** Refused */
+    ok: false
+    /** Why, for code */
+    code: ReasonCode
+    /** Why, for people */
+    reason: string
+  }
 
 /** Where an error reported to `onError` happened */
 export interface ErrorContext {
   /** What the server was doing, e.g. `authenticate`, `settle`, `renew-lease` */
   during: string
+  /** The namespace of the document concerned, if any */
   namespace?: string
+  /** The id of the document concerned, if any */
   id?: string
 }
 
@@ -409,7 +519,9 @@ export interface ServerOptions {
    * Default: `console.error`.
    */
   onError?(error: unknown, context: ErrorContext): void
+  /** The document types it serves */
   types: ServerType[]
+  /** Where documents are kept, e.g. `sqlite()`, `postgres()` or `host()` */
   storage: Storage
   /** Who a token belongs to; nothing to refuse it */
   authenticate(token: string, request?: IncomingMessage): Promise<Authenticated | null> | Authenticated | null
@@ -419,7 +531,6 @@ export interface ServerOptions {
    * enter.
    */
   authorize?(context: { principal: Principal, namespace: string, id: string, type: string }): Promise<string[] | null> | string[] | null
-  /** Typed functions clients call */
   /**
    * Typed functions clients call. `server` works as the caller, within the
    * namespaces they may enter and the roles `authorize` gives them.
@@ -440,6 +551,7 @@ export interface ServerOptions {
     /** For a type with history: the version the save made */
     version?: VersionInfo
   }): void | Promise<void>
+  /** Sizes and rates a connection is held to; each defaults when not given */
   limits?: Partial<Limits>
   /**
    * What others see of someone in presence and awareness, beside their kind
@@ -457,7 +569,12 @@ export interface ServerOptions {
    * with the signature in the chain, rewriting history takes the key, not only
    * access to the store. E.g. an Ed25519 key with `crypto.sign(null, message, key)`.
    */
-  signer?: { keyId: string, sign(message: Uint8Array): Uint8Array | Promise<Uint8Array> }
+  signer?: {
+    /** Names the key, so a checker knows which public key to use */
+    keyId: string
+    /** Signs a history head */
+    sign(message: Uint8Array): Uint8Array | Promise<Uint8Array>
+  }
   /** The secret the nodes share, to speak for clients to each other */
   nodeSecret?: string
   /**
@@ -589,5 +706,6 @@ export interface QuorumServer {
    * when given. Its id is never used again.
    */
   delete(namespace: string, id?: string, actor?: Actor): Promise<void>
+  /** Closes every connection, stores what is waiting, and closes the storage */
   close(): Promise<void>
 }

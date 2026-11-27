@@ -4,7 +4,9 @@
 
 /** What a presence field needs of a Y.js awareness: its local state */
 export interface PresenceTarget {
+  /** The local state, or `null` when there is none */
   getLocalState(): Record<string, unknown> | null
+  /** Replaces the local state; `null` takes this peer out of the presence */
   setLocalState(state: Record<string, unknown> | null): void
 }
 

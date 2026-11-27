@@ -35,6 +35,10 @@ import {
   type LayerDocs, type WatchState, type DistributiveOmit
 } from './docState'
 
+/**
+ * Connects to a y-quorum server. One client per page or process is enough: it
+ * carries any number of documents, and reconnects by itself.
+ */
 export function createClient(options: ClientOptions): Client {
   return new QuorumClient(options)
 }

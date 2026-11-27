@@ -58,7 +58,15 @@ export function relativePositionToPoint(editor: Editor, position: Y.RelativePosi
 }
 
 /** A range as relative positions, for awareness and anything that should follow the text */
-export function rangeToRelativePositions(editor: Editor, range: Range) {
+export function rangeToRelativePositions(
+  editor: Editor,
+  range: Range
+): {
+  /** Where the selection begins */
+  anchor: Y.RelativePosition
+  /** Where it ends, at the caret */
+  focus: Y.RelativePosition
+} | undefined {
   const anchor = pointToRelativePosition(editor, range.anchor)
   const focus = pointToRelativePosition(editor, range.focus)
   return anchor && focus ? { anchor, focus } : undefined

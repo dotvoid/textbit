@@ -97,7 +97,14 @@ export interface TBSharedField {
   /** Brings the editor to what Y.js holds; returns whether anything differed */
   reread(): boolean
   /** What happened, for watching: own operations, others' changes, re-reads that found a difference */
-  stats: { local: number, remote: number, rereads: number }
+  stats: {
+    /** Operations made in this editor and written to the field */
+    local: number
+    /** Changes from others applied to the editor */
+    remote: number
+    /** Re-reads that found the editor different from the field */
+    rereads: number
+  }
   /** Unbinds the editor; it keeps its content and stops following the field */
   release(): void
 }
@@ -132,6 +139,10 @@ export function prepareBinding(editor: Editor): void {
   SLOTS.set(editor, slot)
 }
 
+/**
+ * Binds a Slate editor to a text field of a Y.js document: the editor's operations are written
+ * to the field, and others' changes to the field reach the editor. Call `unbind` when done.
+ */
 export function bindField(editor: Editor, field: Y.Node, options: TBBindOptions = {}): TBSharedField {
   const doc = field.doc
   if (!doc) {

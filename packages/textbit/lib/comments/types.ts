@@ -5,8 +5,11 @@
 
 /** Who wrote a comment */
 export interface CommentAuthor {
+  /** What sort of writer it is */
   kind: 'person' | 'agent' | 'service'
+  /** Their id, stable across sessions */
   id: string
+  /** The name shown beside the comment */
   name: string
 }
 
@@ -35,7 +38,9 @@ export interface CommentAnchor {
 
 /** One comment of a thread */
 export interface Comment {
+  /** Its id, unique within the thread */
   id: string
+  /** Who wrote it */
   author: CommentAuthor
   /** The person an agent wrote it for */
   onBehalfOf?: CommentAuthor
@@ -51,13 +56,24 @@ export interface Comment {
 
 /** A thread: comments on one range of text, the first one opening it */
 export interface CommentThread {
+  /** Its id, unique in the document */
   id: string
+  /** Who opened it */
   author: CommentAuthor
+  /** The person an agent opened it for */
   onBehalfOf?: CommentAuthor
+  /** When it was opened, in milliseconds */
   at: number
+  /** The text it is on */
   anchor: CommentAnchor
   /** Who resolved it, and when; absent while open */
-  resolved?: { by: CommentAuthor, at: number }
+  resolved?: {
+    /** Who resolved it */
+    by: CommentAuthor
+    /** When, in milliseconds */
+    at: number
+  }
+  /** Its comments, the opening one first */
   comments: Comment[]
 }
 

@@ -1,7 +1,13 @@
 {
   "$schema": "https://typedoc.org/schema.json",
   "entryPointStrategy": "packages",
-  "entryPoints": ["packages/textbit", "packages/plugins", "packages/agent"],
+  "entryPoints": [
+    "packages/textbit",
+    "packages/plugins",
+    "packages/agent",
+    "packages/y-quorum",
+    "packages/y-quorum-client"
+  ],
   "plugin": ["typedoc-plugin-markdown"],
   "out": "docs/reference",
   "name": "Textbit API reference",

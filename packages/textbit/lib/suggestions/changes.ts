@@ -16,6 +16,7 @@ import { BY_MARK, AT_MARK, SUGGESTED_MARK, yOffset } from '../yjs/model'
 export interface SuggestedChange {
   /** Where it starts, stable while it is there */
   id: string
+  /** Whether it adds text, removes text, or replaces some with other */
   kind: 'insert' | 'delete' | 'replace'
   /** The text it adds */
   inserted: string

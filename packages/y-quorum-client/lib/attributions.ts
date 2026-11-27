@@ -42,6 +42,7 @@ export interface Unreviewed {
   agent: string
   /** The person it wrote for */
   onBehalfOf?: string
+  /** The run it wrote it in, when the agent named one */
   run?: string
   /** How much of it there is: characters, and one for each element */
   length: number
@@ -85,6 +86,7 @@ export function unreviewed(attributions: Y.ContentMap, reviewed: Y.IdSet): Unrev
 
 /** Which changes to take back: by run, by who made them, from a moment on; all must hold */
 export interface ChangesOf {
+  /** An agent's run, as its claim named it */
   run?: string
   /** The actor's key, e.g. `agent:copy` */
   by?: string
@@ -122,6 +124,8 @@ export class LiveAttributionsRenderer extends Y.AttributionsRenderer {
   private all: Y.ContentMap
   /** Called once when destroyed, so whoever keeps it current lets it go */
   onDestroy: (() => void) | undefined
+  /** The content it shows who wrote: worked out again as changes are added */
+  declare attributed: Y.IdSet
 
   constructor(attributions: Y.ContentMap, { withDeleted = false }: { withDeleted?: boolean } = {}) {
     super(shown(attributions, withDeleted))
@@ -129,6 +133,7 @@ export class LiveAttributionsRenderer extends Y.AttributionsRenderer {
     this.all = attributions
   }
 
+  /** Stops it, and tells whoever keeps it current to let it go */
   override destroy(): void {
     super.destroy()
     const done = this.onDestroy

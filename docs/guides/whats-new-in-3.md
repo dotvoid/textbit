@@ -121,10 +121,23 @@ process and a SQLite file run everything. See [y-quorum](./y-quorum.md) and
 [The y-quorum client](./y-quorum-client.md).
 
 - **Typed documents.** A document type describes a tree of fields: strings, numbers, dates,
-  choices, objects, keyed lists, and text fields that textbit edits. Rich text is one kind of
-  field among them.
+  choices, sets of strings, JSON values, objects, keyed lists, and text fields that textbit
+  edits; any of them may be `nullable`. Rich text is one kind of field among them. TypeScript
+  infers a document's content from its type (`ContentOf`, `InitialOf`).
+- **Rules of your own.** Any field takes a Standard Schema (Zod, Valibot, ArkType and others).
+  The server checks it on every write. A person's write that breaks it is undone, and in a
+  type with suggestions offered back to them as their suggestion.
 - **Many documents and views.** One connection holds many documents open, and the same text
   field may be in several editors at once.
+- **Created as the person.** `client.create`, or `open` with `create`, makes a document in the
+  name of whoever is connected, judged by the same policy as their writes.
+- **Kept on the device.** With `local: indexedDb()`, the client keeps each document and every
+  unsent change in IndexedDB, per person. Work survives a reload, a crash or a closed browser,
+  and what the server cannot take, because the document was deleted or access was lost, is
+  handed back to the app in readable form instead of being lost.
+- **React hooks.** `@dotvoid/y-quorum-client/react` has `useDocument`, `useField`,
+  `useSaving`, `useSynced` and `useWatch`, which open and let go of documents with the
+  components that show them.
 - **Rights held by the server.** Every change has an actor, fixed when a connection
   authenticates, never taken from what a client says about itself. Roles such as reader,
   commenter, suggester, editor and owner decide who may write, comment, suggest, accept and
@@ -145,6 +158,9 @@ process and a SQLite file run everything. See [y-quorum](./y-quorum.md) and
   than those of the person it acts for, and a document can narrow what agents may do there.
 - **Storage** in memory, SQLite, Postgres and S3, or a host's own store that keeps documents as
   JSON. Old log and history contents can be pruned; the chain and the versions stay.
+- **The log is a stream.** `storage.changes(after)` reads every write, record, creation and
+  deletion in the order stored, from a position a consumer keeps, to feed search indexes,
+  exports and other systems.
 - **More than one node.** Each document is held by one node at a time, under a lease. The other
   nodes pass its traffic on, and take it over when its node shuts down or stops renewing.
 
@@ -209,8 +225,9 @@ What the 3.0 work has left open, to come in later releases:
   claim, so history groups an agent's work by run; resources, prompts and subscriptions;
   confirming edits through elicitation; OAuth helpers; revisions that survive the connection
   closing.
-- **Hosts and clients.** Local copies in IndexedDB; the client giving up documents it has not used in a while; an HTTP API
-  for writers in other processes; comment events and mentions.
+- **Hosts and clients.** The client giving up documents it has not used in a while; an HTTP
+  API for writers in other processes; comment events and mentions; an outbox that keeps each
+  consumer's position in the stream.
 - **More than one node.** Presence per namespace sees only the node a follower is on. A node
   whose storage stalls while its network lives keeps taking traffic, and its documents hang until
   it restarts. After a token is renewed, traffic passed on to other nodes keeps the

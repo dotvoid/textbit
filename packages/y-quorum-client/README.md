@@ -13,26 +13,41 @@ npm install @dotvoid/y-quorum-client @dotvoid/textbit @y/y @y/protocols lib0 sla
 ## In short
 
 ```tsx
-import { useEffect, useState } from 'react'
 import * as Y from '@y/y'
-import { createClient } from '@dotvoid/y-quorum-client'
 import { Textbit } from '@dotvoid/textbit'
+import { Text, Bold, Italic } from '@dotvoid/textbit-plugins'
+import { createClient, indexedDb } from '@dotvoid/y-quorum-client'
+import { QuorumProvider, useDocument, useField, useSaving } from '@dotvoid/y-quorum-client/react'
 
-const client = createClient({ url: 'ws://localhost:1234', token })
-const handle = await client.open('demo', 'note-1')
+const client = createClient({
+  url: 'ws://localhost:1234',
+  token,
+  local: indexedDb(),     // optional: keep documents and unsent work on the device
+  person: 'person:alice'  // whose copies they are
+})
+const plugins = [Text(), Bold(), Italic()]
 
-export const Note = () => {
-  // After a refused change the content is rebuilt as a new Y.Doc: bind to it afresh
-  const [generation, setGeneration] = useState(0)
-  useEffect(() => handle.on('rebuilt', ({ layer }) => {
-    if (layer === 'content') {
-      setGeneration((n) => n + 1)
-    }
-  }), [])
-  const body = handle.content.getAttr('body')
-  return body instanceof Y.Node && (
-    <Textbit.Root key={generation} value={body} awareness={handle.awareness}>
+export const App = () => (
+  <QuorumProvider client={client}>
+    <Note id='note-1' />
+  </QuorumProvider>
+)
+
+const Note = ({ id }: { id: string }) => {
+  // Opened while shown, let go when not; created in the person's name if it does not exist
+  const { handle, generation } = useDocument('demo', id, {
+    create: { type: 'example/note', initial: { title: 'Untitled' } }
+  })
+  const body = useField(handle, 'body')
+  const saving = useSaving(handle) // 'saved', 'sending', 'kept-here', 'offline', ...
+  if (!handle || !(body instanceof Y.Node)) {
+    return null
+  }
+  // After a refused change the content is a new Y.Doc: the generation binds the editor afresh
+  return (
+    <Textbit.Root key={generation} value={body} awareness={handle.awareness} plugins={plugins}>
       <Textbit.Editable aria-label='Note' />
+      <p role='status'>{saving}</p>
     </Textbit.Root>
   )
 }
@@ -41,14 +56,20 @@ export const Note = () => {
 - `handle.content` is the document's tree: plain fields are attributes, text fields are nodes
   an editor binds to.
 - The server decides what the person may do (`handle.capabilities`) and refuses the rest. A
-  refused change is handed back to the app, and the client starts again from the server's state.
+  refused change is undone, and offered back as the person's suggestion where they may
+  suggest; the app hears of it either way.
+- With `local`, work survives a reload, a crash or a closed browser. What the server can no
+  longer take, because the document was deleted or access was lost, is listed by
+  `client.handedBack()` in readable form, for the app to show and let go.
 - `handle.claimOrigin({ agent })` lets an agent work through the person's connection, its
   changes recorded as the agent's, for the person.
+- Without React, `client.open(namespace, id)` gives the same handle; see the guide.
 
 The document model (`defineType`, the field kinds, `toJSON` and the content helpers) is in
 `@dotvoid/y-quorum-client/model`; the package itself is the client alone, and needs neither
-Slate nor textbit at run time. `@dotvoid/y-quorum-client/protocol` is the wire format, internal
-to the server.
+Slate nor textbit at run time. `@dotvoid/y-quorum-client/react` is the React entry, and React
+is needed only there. `@dotvoid/y-quorum-client/protocol` is the wire format, internal to the
+server.
 
 ## Documentation
 

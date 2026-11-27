@@ -29,4 +29,15 @@ which `npm run docs:api` generates into `docs/reference` from the doc comments i
 - [Where comments and suggestions live](background/comments-and-suggestions.md): the
   architectures weighed, and why they sit in documents of their own beside the content
 
-`internal/` holds what is for working on textbit itself, not for the website.
+## For the website
+
+- **Package pages:** each package's `README.md` (`packages/*/README.md`): what it is, how to
+  install it, a short example, and links into the guides. Their links are absolute, as npm
+  shows them too.
+- **Guides:** `guides/`, in the order of the table above. Links between them are relative.
+  Code examples are written to be copied; one that no longer works is a bug to report.
+- **API reference:** `npm run docs:api` writes Markdown for every public entry of every package
+  into `reference/` (not committed). Each export has a doc comment.
+- **Running examples:** `apps/demo` (the editor, plugins, styles and the y-quorum client, with
+  two people in one document) and `apps/agent-lab` (a y-quorum server and an agent over MCP).
+- **Not for the website:** `internal/`, which holds what is for working on textbit itself.

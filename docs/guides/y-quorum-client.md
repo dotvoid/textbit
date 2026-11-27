@@ -785,17 +785,16 @@ keep it running. End with `await client.close({ flush: true })`.
 
 ## Limits
 
-- **Unsent changes live in memory.** A page closed before they are acknowledged loses them;
-  `client.hasUnsavedChanges` says when that would happen.
+- **Without `local`, unsent changes live in memory.** A page closed before they are
+  acknowledged loses them; `client.hasUnsavedChanges` says when that would happen. With it,
+  see [Kept on the device](#kept-on-the-device).
 - **Opening past the connection's limit is refused.** The client does not yet demote hidden or
   least recently used documents to watching to make room.
 - **One fork per document:** everyone's suggestions are in one set.
 - **Deciding a suggestion is not in the person's undo.** To go back on a decision, suggest the
   change again.
 
-> **Not yet:** local copies of documents and their unsent changes in IndexedDB, kept per
-> person so that nothing typed under one login is ever sent under another. Demoting documents
-> from open to watching within the connection's budget.
+> **Not yet:** demoting documents from open to watching within the connection's budget.
 
 ## Next
 

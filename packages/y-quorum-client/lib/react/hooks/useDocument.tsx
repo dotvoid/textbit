@@ -6,6 +6,7 @@ import { useClient } from './useClient'
 export interface DocumentState {
   /** Once open; from a copy on the device too, with `local` */
   handle: DocumentHandle | undefined
+  /** Being opened, open, or closed: `refusal` then says why */
   status: 'opening' | 'open' | 'closed'
   /** Why it closed, or could not be opened */
   refusal?: Refusal

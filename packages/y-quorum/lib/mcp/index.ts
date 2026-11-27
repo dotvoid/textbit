@@ -27,14 +27,25 @@ export interface McpCaller {
   /** The person's token for the y-quorum server: the agent works as them */
   token: string
   /** The agent, as it is recorded with every change it makes */
-  agent: { id: string, name: string, model?: string }
+  agent: {
+    /** Its id, e.g. `drafter` */
+    id: string
+    /** The name people see */
+    name: string
+    /** The model, as the agent says: never verified */
+    model?: string
+  }
 }
 
 /** A document the caller may find */
 export interface FoundDocument {
+  /** The namespace it is in */
   namespace: string
+  /** Its id in the namespace */
   id: string
+  /** Its type, when known */
   type?: string
+  /** A title to show the agent, when there is one */
   title?: string
 }
 
@@ -49,7 +60,15 @@ export interface McpModuleOptions {
   /** Who an HTTP request is from, or nothing to refuse it */
   identify(request: Request): Promise<McpCaller | null> | McpCaller | null
   /** Finds documents for the caller: the host's index */
-  documents?(caller: McpCaller, query: { namespace?: string, text?: string, cursor?: string }): Promise<{ documents: FoundDocument[], next?: string }>
+  documents?(
+    caller: McpCaller,
+    query: { namespace?: string, text?: string, cursor?: string }
+  ): Promise<{
+    /** The documents found, at most a page */
+    documents: FoundDocument[]
+    /** The cursor for the next page; nothing on the last */
+    next?: string
+  }>
   /** What agents may do in a document. Default: whatever the person may. */
   agentPolicy?(document: { namespace: string, id: string, type: string, content: Record<string, unknown> }): AgentPolicy
   /** Milliseconds an unused connection stays open. Default: 60000. */
@@ -62,6 +81,7 @@ export interface McpModuleOptions {
 export interface McpModule {
   /** Serves one MCP request over HTTP: mount it at a path, e.g. `/mcp` */
   fetch(request: Request): Promise<Response>
+  /** Closes every agent's connection to the server */
   close(): Promise<void>
 }
 
@@ -95,6 +115,10 @@ interface Session {
 /** How long a write waits for the server to store it before the tool answers anyway */
 const STORE_WAIT = 10_000
 
+/**
+ * The MCP module: tools for agents to find, read, edit, comment on and suggest in documents,
+ * each agent working through a connection of the person it acts for
+ */
 export function createMcpModule(options: McpModuleOptions): McpModule {
   const types = new Map(options.types.map((type) => [type.name, type]))
   const sessions = new Map<string, Session>()

@@ -7,8 +7,11 @@ import type { ActorClaim, Capabilities, Layer } from './protocol'
 
 /** A document's copy: each layer's state as last kept here */
 export interface KeptCopy {
+  /** The document's type, by name */
   type: string
+  /** The life of the id it was kept for: a copy of another is let go */
   incarnation: string
+  /** Each layer's state, as a Y.js update */
   states: Partial<Record<Layer, Uint8Array>>
   /** The latest log position known */
   log: number
@@ -21,63 +24,135 @@ export interface KeptCopy {
    * server, across tabs, each from the clock its unsent writes begin at: what
    * to send, and what is the person's own
    */
-  writers?: Array<{ client: number, from: number }>
+  writers?: Array<{
+    /** The Y.js client id */
+    client: number
+    /** The clock its unsent writes begin at */
+    from: number
+  }>
 }
 
 /**
  * What the copy cannot carry, kept as rows in the order written: records, and
  * an agent's updates, whose claim must go with them
  */
-export type Unsent = { namespace: string, id: string } & (
-  | { kind: 'update', layer: Layer, update: Uint8Array, claim?: ActorClaim }
-  | { kind: 'record', record: { kind: string, data: unknown, id: string, ifSeq?: number, claim?: ActorClaim } }
+export type Unsent = {
+  /** The document's namespace */
+  namespace: string
+  /** The document's id */
+  id: string
+} & (
+  | {
+    /** An agent's update */
+    kind: 'update'
+    /** The layer it changes */
+    layer: Layer
+    /** The Y.js update */
+    update: Uint8Array
+    /** The agent it is for */
+    claim?: ActorClaim
+  }
+  | {
+    /** A record */
+    kind: 'record'
+    /** The record as it will be sent */
+    record: {
+      /** The record's kind */
+      kind: string
+      /** What it says */
+      data: unknown
+      /** Its id, so it is stored once however often it is sent */
+      id: string
+      /** Only while the document is at this log position */
+      ifSeq?: number
+      /** The agent it is for, if any */
+      claim?: ActorClaim
+    }
+  }
 )
 
-/** Why work was handed back */
+/**
+ * Why work was handed back: the document was deleted, is not there, is no
+ * longer the person's to write, was replaced by another of the same id, or the
+ * server refused the change itself
+ */
 export type HandedBackWhy = 'deleted' | 'not-found' | 'no-access' | 'replaced' | 'refused'
 
 /** What a person wrote that the server could not take, kept until the app lets it go */
 export interface HandedBack {
+  /** Its key in the store, to let it go by */
   key: number
+  /** The document's namespace */
   namespace: string
+  /** The document's id */
   id: string
+  /** The document's type, by name: to start a new document from it */
   type: string
+  /** Why it was handed back */
   why: HandedBackWhy
+  /** When, in milliseconds since the epoch */
   at: number
   /** What they put in themselves, readable, by field: never anyone else's */
-  written: Array<{ path: string[], text?: string, value?: unknown }>
+  written: Array<{
+    /** The field, as path segments */
+    path: string[]
+    /** For a text field: the text they wrote, in document order */
+    text?: string
+    /** For a plain field: the value they set */
+    value?: unknown
+  }>
   /** The writes as they were made */
   updates: Uint8Array[]
   /** A record that was refused */
-  record?: { kind: string, data: unknown }
+  record?: {
+    /** The record's kind */
+    kind: string
+    /** What it said */
+    data: unknown
+  }
 }
 
 /** One person's copies */
 export interface PersonStore {
-  read(namespace: string, id: string): Promise<{ copy?: KeptCopy, unsent: Array<Unsent & { key: number }> }>
+  /** A document's copy, if kept, and its unsent rows in the order written */
+  read(namespace: string, id: string): Promise<{
+    /** The copy, when one is kept */
+    copy?: KeptCopy
+    /** The rows not yet sent */
+    unsent: Array<Unsent & {
+      /** The row's key, to drop it by */
+      key: number
+    }>
+  }>
   /**
    * Keeps a copy, merged with the one kept: what another tab kept stays. With
    * `replace`, after the server refused what the copy held, it replaces it.
    * `stored` are writers whose work the server now has.
    */
   keep(namespace: string, id: string, copy: KeptCopy, options?: { replace?: boolean, stored?: number[] }): Promise<void>
+  /** Keeps a row not yet sent; resolves with its key */
   addUnsent(unsent: Unsent): Promise<number>
+  /** Lets go of rows the server has stored */
   dropUnsent(keys: number[]): Promise<void>
   /** Lets go of a document's copy and its unsent work */
   letGoOf(namespace: string, id: string): Promise<void>
   /** Keeps work as handed back; its unsent rows go in the same step, never to be sent again */
   handBack(work: Omit<HandedBack, 'key'>, unsent?: number[]): Promise<void>
+  /** All work handed back, oldest first */
   handedBack(): Promise<HandedBack[]>
+  /** Lets go of work handed back, by its key */
   letGo(key: number): Promise<void>
   /** Lets go of copies unused or beyond the budget, never one with unsent work */
   evict(limits: { budget: number, unusedFor: number, now?: number }): Promise<void>
   /** Deletes everything of the person */
   forget(): Promise<void>
+  /** Closes the connection to the store */
   close(): void
 }
 
 /** Where copies are kept: one store per person */
 export interface LocalStore {
+  /** Opens the store of one person, by key, e.g. `person:alice` */
   open(person: string): Promise<PersonStore>
   /** Copies unused for this long are let go, in milliseconds. Default: 30 days. */
   unusedFor: number
@@ -85,8 +160,11 @@ export interface LocalStore {
   budget: number
 }
 
+/** What `indexedDb()` may be given */
 export interface IndexedDbOptions {
+  /** Copies unused for this long are let go, in milliseconds. Default: 30 days. */
   unusedFor?: number
+  /** Copies beyond this many bytes are let go, least recently used first. Default: 200 MiB. */
   budget?: number
   /** The IndexedDB to use: the browser's by default */
   indexedDB?: IDBFactory
