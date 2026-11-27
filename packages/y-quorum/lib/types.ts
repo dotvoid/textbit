@@ -645,6 +645,18 @@ export interface ServerOptions {
    * Code's `transact` and `read` are not held to it. Default: 10000.
    */
   maxDocuments?: number
+  /**
+   * What one namespace may take of a node, so that no tenant crowds out the
+   * others: the same for every namespace, or by namespace. Counted per node.
+   * Defaults: a tenth of `maxDocuments` loaded, 200 writes a second, 64 MiB a document.
+   */
+  quota?: Partial<Quota> | ((namespace: string) => Partial<Quota>)
+  /**
+   * Documents being loaded at once; past it, an opening is closed as
+   * `unavailable`, to come back later. Keeps a node that takes over many
+   * documents together from falling over. Default: 32.
+   */
+  maxLoading?: number
   /** Milliseconds a new connection has to say HELLO before it is closed. Default: 10000. */
   helloTimeout?: number
   /**
@@ -687,6 +699,16 @@ export interface ServerOptions {
 }
 
 /** The server */
+/** What one namespace may take of a node: see `ServerOptions.quota` */
+export interface Quota {
+  /** Documents loaded on the node; past it, opening another is refused as `over-limit` */
+  documents: number
+  /** Writes a second, from all its connections; past it, writes wait their turn, none refused */
+  writesPerSecond: number
+  /** Bytes a document may grow to; a write past it is refused as `over-limit`, nothing of it stored */
+  documentBytes: number
+}
+
 /** A snapshot of what one node is doing, for an operator: see `QuorumServer.stats` */
 export interface ServerStats {
   documents: {

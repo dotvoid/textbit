@@ -42,6 +42,7 @@ import type {
   TransactResult
 } from './types'
 import { Measured, busiest } from './stats'
+import { WriteBucket, quotaOf } from './quota'
 import { reportError } from './errors'
 import { presenceOf as shownOf } from './presence'
 import { toJSONLine } from './history'
@@ -142,6 +143,13 @@ export function createServer(given: ServerOptions): QuorumServer {
   const owners = new Map<string, Promise<DocumentOwner | undefined>>()
   // Documents being loaded for an opening: counted against maxDocuments
   let loading = 0
+  // Documents loaded, by key, to count without waiting: those no longer in `owners` are gone
+  const loaded = new Map<string, DocumentOwner>()
+  // A document no longer here
+  function forget(key: string) {
+    owners.delete(key)
+    loaded.delete(key)
+  }
 
   // A host's answer within authTimeout, or an error, as if it had thrown: an
   // identity provider that hangs does not hold connections for good
@@ -198,9 +206,9 @@ export function createServer(given: ServerOptions): QuorumServer {
       owners.set(key, owner)
       owner.then((loaded) => {
         if (!loaded) {
-          owners.delete(key)
+          forget(key)
         }
-      }, () => owners.delete(key))
+      }, () => forget(key))
     }
     return owner
   }
@@ -217,6 +225,7 @@ export function createServer(given: ServerOptions): QuorumServer {
       throw new Error(`y-quorum: ${namespace}/${id} is of type ${stored.meta.type}, which this server does not know`)
     }
     const owner = new DocumentOwner(namespace, id, type, stored, options.storage, options, changed)
+    loaded.set(keyOf(namespace, id), owner)
     // Let go of, here: passed to another node, or not stored as it should
     // have been. Whoever comes back loads it afresh.
     const key = keyOf(namespace, id)
@@ -224,7 +233,7 @@ export function createServer(given: ServerOptions): QuorumServer {
       held.delete(key)
       void owners.get(key)?.then((current) => {
         if (current === owner) {
-          owners.delete(key)
+          forget(key)
         }
       })
     }
@@ -344,7 +353,7 @@ export function createServer(given: ServerOptions): QuorumServer {
       unloading.set(key, setTimeout(() => {
         unloading.delete(key)
         if (owner.isIdle && owners.get(key)) {
-          owners.delete(key)
+          forget(key)
           unloadOwner(key, owner)
         }
       }, options.idle ?? 5000))
@@ -387,7 +396,7 @@ export function createServer(given: ServerOptions): QuorumServer {
       if (owner?.isIdle && owners.get(key) && unloading.has(key)) {
         clearTimeout(unloading.get(key))
         unloading.delete(key)
-        owners.delete(key)
+        forget(key)
         await unloadOwner(key, owner)
       }
     }
@@ -655,6 +664,42 @@ export function createServer(given: ServerOptions): QuorumServer {
     }, 50))
   }
 
+  // ---- Quotas ---------------------------------------------------------------
+
+  const buckets = new Map<string, WriteBucket>()
+  function writesOf(namespace: string): WriteBucket {
+    let bucket = buckets.get(namespace)
+    if (!bucket) {
+      // Full ones are forgotten now and then, so quiet namespaces cost nothing
+      if (buckets.size > 1000) {
+        for (const [name, idle] of buckets) {
+          if (idle.idle) {
+            buckets.delete(name)
+          }
+        }
+      }
+      bucket = new WriteBucket(quotaOf(options, namespace).writesPerSecond)
+      buckets.set(namespace, bucket)
+    }
+    return bucket
+  }
+
+  // A namespace's documents open here, counted only as far as `most`. Those
+  // loaded that nobody has open are let go to make room anyway: they do not count.
+  function openIn(namespace: string, most: number): number {
+    if (owners.size < most) {
+      return owners.size
+    }
+    const prefix = `${namespace}\u0000`
+    let count = 0
+    for (const [key, owner] of loaded) {
+      if (key.startsWith(prefix) && !owner.isIdle && ++count >= most) {
+        break
+      }
+    }
+    return count
+  }
+
   // ---- Connections --------------------------------------------------------
 
   function connect(socket: WebSocket, request?: IncomingMessage): Connection {
@@ -817,6 +862,14 @@ export function createServer(given: ServerOptions): QuorumServer {
     } else if (isFrame(frame, ToServer.UPDATE)) {
       const held = connection.openings.get(frame.header.ref)
       if (held?.opening.mode === 'open') {
+        // A namespace writing faster than its quota waits its turn, in order
+        const turn = writesOf(held.owner.namespace).take()
+        if (turn) {
+          await turn
+          if (connection.openings.get(frame.header.ref) !== held) {
+            return
+          }
+        }
         await held.owner.update(held.opening, frame.header, frame.payload)
       }
     } else if (isFrame(frame, ToServer.AWARENESS)) {
@@ -1151,11 +1204,20 @@ export function createServer(given: ServerOptions): QuorumServer {
     if (owners.has(keyOf(header.namespace, header.id))) {
       owner = await ownerOf(header.namespace, header.id)
     } else {
+      if (loading >= (options.maxLoading ?? 32)) {
+        closed('unavailable', 'The server is loading as many documents as it may; try again')
+        return undefined
+      }
       // A slot taken before waiting, so loads under way are counted
       loading++
       try {
         if (!(await roomForOne())) {
           closed('unavailable', 'The server holds as many documents as it may; try again in a while')
+          return undefined
+        }
+        const quota = quotaOf(options, header.namespace)
+        if (openIn(header.namespace, quota.documents) >= quota.documents) {
+          closed('over-limit', `This namespace has as many documents open here as it may (${quota.documents})`)
           return undefined
         }
         owner = await ownerOf(header.namespace, header.id)
@@ -1556,7 +1618,7 @@ export function createServer(given: ServerOptions): QuorumServer {
           owner.closeAll('gone', 'The document was deleted')
           // Nothing more of it is written: not its history, nor to the host
           owner.giveUp()
-          owners.delete(key)
+          forget(key)
           clearTimeout(unloading.get(key))
           unloading.delete(key)
         }
@@ -1594,6 +1656,7 @@ export function createServer(given: ServerOptions): QuorumServer {
       await Promise.all(Array.from({ length: Math.min(UNLOADING_AT_ONCE, pending.length) }, next))
       clearInterval(beats)
       owners.clear()
+      loaded.clear()
       await Promise.allSettled([...unloads.values()])
       await new Promise<void>((resolve) => (sockets ? sockets.close(() => resolve()) : resolve()))
       await new Promise<void>((resolve) => (http ? http.close(() => resolve()) : resolve()))
