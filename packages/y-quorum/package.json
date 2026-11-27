@@ -48,6 +48,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "eslint . --cache --max-warnings 0",
     "test": "vitest run",
+    "load": "vitest run --config vitest.load.config.ts",
     "preversion": "vitest run && npm run build",
     "postversion": "node ../../scripts/commit-version.mjs y-quorum@ && git push && git push --tags"
   },

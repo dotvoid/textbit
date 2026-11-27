@@ -634,6 +634,38 @@ export interface ServerOptions {
 }
 
 /** The server */
+/** A snapshot of what one node is doing, for an operator: see `QuorumServer.stats` */
+export interface ServerStats {
+  documents: {
+    /** Documents held in memory */
+    loaded: number
+    /** Documents being loaded for an opening */
+    loading: number
+  }
+  connections: {
+    /** Connections from clients, relays from other nodes included */
+    open: number
+    /** Of them, relays and links from other nodes */
+    fromNodes: number
+    /** Relays this node keeps to other nodes, for its clients */
+    relays: number
+  }
+  /** Appends to the log, since the server started */
+  appends: {
+    count: number
+    /** Appends the store refused or that failed */
+    failed: number
+    /** Of the failed, those refused because the lease had passed to another node */
+    stale: number
+    /** Milliseconds, over the latest appends */
+    p50: number
+    /** Milliseconds, over the latest appends */
+    p99: number
+  }
+  /** The namespaces with the most documents loaded and openings here, busiest first */
+  namespaces: Array<{ namespace: string, documents: number, openings: number }>
+}
+
 export interface QuorumServer {
   /**
    * Serves WebSockets on an HTTP server's upgrades: those to `path` only, when
@@ -718,4 +750,6 @@ export interface QuorumServer {
   delete(namespace: string, id?: string, actor?: Actor): Promise<void>
   /** Closes every connection, stores what is waiting, and closes the storage */
   close(): Promise<void>
+  /** What this node is doing now, for an operator: cheap, and asks nothing of the store */
+  stats(): ServerStats
 }
