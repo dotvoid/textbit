@@ -231,4 +231,3 @@ What the 3.0 work has left open, to come in later releases:
 - **Hosts and clients.** The client giving up documents it has not used in a while; an HTTP
   API for writers in other processes; comment events and mentions; an outbox that keeps each
   consumer's position in the stream.
-- **More than one node.** Presence per namespace sees only the node a follower is on.

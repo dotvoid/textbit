@@ -352,6 +352,11 @@ export function sqlite(file: string): Storage {
       const lease = leaseRow(namespace, id)
       return lease && shown(lease)
     },
+    holdersIn: async (namespace) => db.prepare(`
+      SELECT DISTINCT l.holder, l.address FROM leases l
+      JOIN nodes n ON n.id = l.holder AND n.instance = l.instance AND n.until > ?
+      WHERE l.namespace = ? AND l.holder <> ''`)
+      .all(Date.now(), namespace) as Array<{ holder: string, address: string }>,
     releaseLease: async (namespace, id, node) => {
       db.prepare("UPDATE leases SET holder = '', instance = '' WHERE namespace = ? AND id = ? AND holder = ?")
         .run(namespace, id, node)

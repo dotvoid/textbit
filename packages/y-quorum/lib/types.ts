@@ -299,6 +299,8 @@ export interface Storage {
   fencing?: boolean
   /** Who holds a document now, without taking it: nothing when nobody ever has */
   leaseOf?(namespace: string, id: string): Promise<Lease | undefined>
+  /** The nodes alive that hold documents of a namespace, each once: for presence across nodes */
+  holdersIn?(namespace: string): Promise<Array<{ holder: string, address: string }>>
   /** Lets a document go, for another node to take at once */
   releaseLease?(namespace: string, id: string, node: string): Promise<void>
   /**

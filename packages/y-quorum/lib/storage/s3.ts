@@ -216,6 +216,7 @@ export function s3(inner: Storage, bucket: S3Bucket, options: S3Options = {}): S
     ...passed('lease'),
     ...passed('heartbeat'),
     ...passed('leaseOf'),
+    ...passed('holdersIn'),
     ...passed('releaseLease'),
     ...(inner.fencing ? { fencing: true } : {}),
     ...passed('prune'),
