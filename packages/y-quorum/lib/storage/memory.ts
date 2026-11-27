@@ -193,12 +193,14 @@ export function memory(): Storage {
         if (document && gone(key)) {
           documents.delete(key)
           const { incarnation } = document.meta
+          const last = document.history.at(-1)
+          const head = last ? { head: { seq: last.seq, hash: last.hash } } : {}
           deleted.set(key, { at: Date.now(), incarnation, ...(by !== undefined ? { by } : {}) })
           const [where, which] = [key.slice(0, key.indexOf('\u0000')), key.slice(key.indexOf('\u0000') + 1)]
           stream = stream.filter((change) => change.namespace !== where || change.document !== which)
           add({
             namespace: where, document: which, incarnation, kind: 'deleted', at: Date.now(),
-            ...(by !== undefined ? { by } : {})
+            ...(by !== undefined ? { by } : {}), ...head
           })
         }
       }

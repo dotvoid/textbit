@@ -254,7 +254,10 @@ describe('a history that survives a crash and shows a gap', () => {
       const lines = await historyOf(second, 'news', 'r-1')
       expect(verifyHistory(lines)).toMatchObject({ ok: true })
       const entries = parsed(lines)
-      expect(entries.at(-1)).toMatchObject({ actor: { by: 'person:bob' }, refs: { recovered: 'true' } })
+      // Sealed as it was written: by Bob, over his connection, not marked recovered
+      expect(entries.at(-1)).toMatchObject({ actor: { by: 'person:bob' }, kind: 'edit' })
+      expect(entries.at(-1)?.connection).toBeDefined()
+      expect(entries.at(-1)?.refs?.recovered).toBeUndefined()
     } finally {
       rmSync(folder, { recursive: true, force: true })
     }

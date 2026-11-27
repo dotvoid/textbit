@@ -26,6 +26,7 @@ export type {
   Lease,
   Node,
   LogEntry,
+  WriteContext,
   Policy,
   PolicyContext,
   QuorumServer,

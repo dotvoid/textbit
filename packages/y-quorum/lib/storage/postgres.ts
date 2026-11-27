@@ -1,6 +1,7 @@
 import type { DocumentRecord, Layer, Person, VersionInfo } from '@dotvoid/y-quorum-client/protocol'
 import {
-  StaleLease, changeId, type Change, type ChangeOf, type Checkpoint, type Lease, type LogEntry, type Storage
+  StaleLease, changeId, type Change, type ChangeOf, type Checkpoint, type Lease, type LogEntry, type Storage,
+  type WriteContext
 } from '../types'
 import type { Path } from '@dotvoid/y-quorum-client/model'
 import type { ActorKeys, HistoryEntry } from '../history'
@@ -31,7 +32,7 @@ export interface PostgresOptions {
 }
 
 /** The version of the tables this adapter reads and writes */
-export const POSTGRES_SCHEMA_VERSION = 1
+export const POSTGRES_SCHEMA_VERSION = 2
 
 /**
  * The statements that create the adapter's schema and tables, one by one, for
@@ -66,7 +67,7 @@ export function postgresSchema(options: Pick<PostgresOptions, 'schema'> = {}): s
     `CREATE TABLE IF NOT EXISTS ${t('log')} (
       namespace text NOT NULL, id text NOT NULL, seq bigint NOT NULL,
       at bigint NOT NULL, layer text NOT NULL, actor jsonb NOT NULL, body bytea NOT NULL,
-      paths jsonb, ${stream},
+      paths jsonb, context jsonb, epoch bigint, ${stream},
       PRIMARY KEY (namespace, id, seq))`,
     `CREATE TABLE IF NOT EXISTS ${t('records')} (
       namespace text NOT NULL, id text NOT NULL, seq bigint NOT NULL,
@@ -88,7 +89,7 @@ export function postgresSchema(options: Pick<PostgresOptions, 'schema'> = {}): s
     // Ids once deleted, with when and by whom (a key): never used again
     `CREATE TABLE IF NOT EXISTS ${t('deleted')} (
       namespace text NOT NULL, id text NOT NULL, at bigint NOT NULL, by_ text,
-      incarnation text NOT NULL, ${stream},
+      incarnation text NOT NULL, head_seq bigint, head_hash text, ${stream},
       PRIMARY KEY (namespace, id))`,
     // That the log was pruned up to a position, so a reader of the stream behind it knows
     `CREATE TABLE IF NOT EXISTS ${t('pruned')} (
@@ -220,11 +221,16 @@ export function postgres(db: PostgresClient, options: PostgresOptions = {}): Sto
     layer: str(row.layer) as Layer,
     actor: json<ActorKeys>(row.actor),
     update: bytes(row.body),
-    ...(row.paths !== null && row.paths !== undefined ? { paths: json<Path[]>(row.paths) } : {})
+    ...(row.paths !== null && row.paths !== undefined ? { paths: json<Path[]>(row.paths) } : {}),
+    ...(row.context !== null && row.context !== undefined
+      ? { context: json<WriteContext>(row.context) }
+      : {}),
+    ...(row.epoch !== null && row.epoch !== undefined ? { epoch: num(row.epoch) } : {})
   })
 
   const readLog = (namespace: string, id: string, from: number) => query(
-    `SELECT seq, at, layer, actor::text AS actor, body, paths::text AS paths FROM ${t('log')}
+    `SELECT seq, at, layer, actor::text AS actor, body, paths::text AS paths,
+      context::text AS context, epoch FROM ${t('log')}
       WHERE namespace = $1 AND id = $2 AND seq > $3 ORDER BY seq`,
     [namespace, id, from]
   )
@@ -343,9 +349,10 @@ export function postgres(db: PostgresClient, options: PostgresOptions = {}): Sto
       const log = values(
         entries.map((entry) => [
           entry.seq, entry.at, entry.layer, JSON.stringify(entry.actor), entry.update,
-          entry.paths ? JSON.stringify(entry.paths) : null
+          entry.paths ? JSON.stringify(entry.paths) : null,
+          entry.context ? JSON.stringify(entry.context) : null, entry.epoch ?? null
         ]),
-        ['bigint', 'bigint', 'text', 'jsonb', 'bytea', 'jsonb'],
+        ['bigint', 'bigint', 'text', 'jsonb', 'bytea', 'jsonb', 'jsonb', 'bigint'],
         4
       )
       const kept = values(
@@ -364,9 +371,9 @@ export function postgres(db: PostgresClient, options: PostgresOptions = {}): Sto
       const statements = [`${held(3)}`]
       if (entries.length) {
         statements.push(`logged AS (
-          INSERT INTO ${t('log')} (namespace, id, seq, at, layer, actor, body, paths)
-          SELECT $1, $2, v.seq, v.at, v.layer, v.actor, v.body, v.paths
-          FROM (VALUES ${log.sql}) AS v(seq, at, layer, actor, body, paths)
+          INSERT INTO ${t('log')} (namespace, id, seq, at, layer, actor, body, paths, context, epoch)
+          SELECT $1, $2, v.seq, v.at, v.layer, v.actor, v.body, v.paths, v.context, v.epoch
+          FROM (VALUES ${log.sql}) AS v(seq, at, layer, actor, body, paths, context, epoch)
           WHERE ${holds(3)}
           RETURNING seq
         )`)
@@ -514,7 +521,7 @@ export function postgres(db: PostgresClient, options: PostgresOptions = {}): Sto
             jsonb_build_object('upTo', x.up_to, 'at', x.at)
             FROM ${t('pruned')} x
           UNION ALL SELECT 'deleted', 5, x.namespace, x.id, x.incarnation, x.tx, x.position,
-            jsonb_build_object('at', x.at, 'by', x.by_)
+            jsonb_build_object('at', x.at, 'by', x.by_, 'headSeq', x.head_seq, 'headHash', x.head_hash)
             FROM ${t('deleted')} x
         ) AS rows
         WHERE rows.tx < pg_snapshot_xmin(pg_current_snapshot())
@@ -547,7 +554,10 @@ export function postgres(db: PostgresClient, options: PostgresOptions = {}): Sto
             case 'version': return { ...where, kind: 'version', version: body as unknown as VersionInfo }
             case 'pruned': return { ...where, kind: 'pruned', upTo: Number(body.upTo), at: Number(body.at) }
             default: return {
-              ...where, kind: 'deleted', at: Number(body.at), ...(body.by !== null ? { by: String(body.by) } : {})
+              ...where, kind: 'deleted', at: Number(body.at), ...(body.by !== null ? { by: String(body.by) } : {}),
+              ...(body.headSeq !== null && body.headSeq !== undefined
+                ? { head: { seq: Number(body.headSeq), hash: String(body.headHash) } }
+                : {})
             }
           }
         })()
@@ -679,6 +689,7 @@ export function postgres(db: PostgresClient, options: PostgresOptions = {}): Sto
       // document writes nothing more to it. One statement, so nobody takes
       // the lease and writes between the two.
       const where = id !== undefined ? 'namespace = $1 AND id = $2' : 'namespace = $1'
+      const documentWhere = id !== undefined ? 'd.namespace = $1 AND d.id = $2' : 'd.namespace = $1'
       const params: Param[] = id !== undefined ? [namespace, id] : [namespace]
       const at = params.length + 1
       const deletes = tables.map((table, index) =>
@@ -689,9 +700,14 @@ export function postgres(db: PostgresClient, options: PostgresOptions = {}): Sto
           UPDATE ${t('leases')} SET holder = '', address = '', epoch = epoch + 1, until = 0
           WHERE ${where}
         ), kept AS (
-          INSERT INTO ${t('deleted')} (namespace, id, at, by_, incarnation)
-          SELECT namespace, id, $${at}::bigint, $${at + 1}::text, incarnation
-          FROM ${t('documents')} WHERE ${where}
+          INSERT INTO ${t('deleted')} (namespace, id, at, by_, incarnation, head_seq, head_hash)
+          SELECT d.namespace, d.id, $${at}::bigint, $${at + 1}::text, d.incarnation, h.seq, h.hash
+          FROM ${t('documents')} d
+          LEFT JOIN LATERAL (
+            SELECT seq, hash FROM ${t('history')} x
+            WHERE x.namespace = d.namespace AND x.id = d.id ORDER BY seq DESC LIMIT 1
+          ) h ON true
+          WHERE ${documentWhere}
           ON CONFLICT DO NOTHING
         ), ${deletes.join(', ')}
         SELECT 1`,

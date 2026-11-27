@@ -825,7 +825,7 @@ has an id that stays the same however often it is read:
 | Log entry | `incarnation:log:seq` | the layer, who, when, and `paths`: what it changed |
 | Record | `incarnation:record:seq` | the kind, who, when, the data, and `logSeq` |
 | Version | `incarnation:version:id` | the version's info, with its `seq` |
-| Deleted | `incarnation:deleted` | when, and by whom when given |
+| Deleted | `incarnation:deleted` | when, by whom when given, and the history's last `head` |
 
 A log entry's `paths` are relative to its layer: in the content and the suggestions, paths of
 the type's fields (`['title']`, `['items', '#a1']`); in the comments, a thread's id. Every write
@@ -856,7 +856,7 @@ for (;;) {
 
 Each change has its `id`, `kind`, `namespace`, `document` and `incarnation`, and what its kind
 carries: `created` its type; `log` the entry without its update (who, when, the layer and
-`paths`); `record` the record; `version` the version's info; `deleted` when and by whom;
+`paths`); `record` the record; `version` the version's info; `deleted` when, by whom and the last history `head`;
 `pruned` the log position pruned up to. A reader that meets `pruned` for a document it had not
 read that far reads the document whole, `server.read`, rather than missing what went. `next`
 is the cursor to keep, the same when nothing is new yet.
@@ -893,7 +893,9 @@ the chain and the register: retention limits the content, never the record of wh
 versions, records, history, register and claims. Those who have it open are told it is `gone`.
 `server.delete(namespace)` deletes a whole namespace. What stays is that each document was
 deleted, when, and by whom when an actor is given (`server.delete(namespace, id, actor)`), and
-nothing of its content: so its id is not used again. With more than one node, the document's
+nothing of its content: so its id is not used again. For a type with history, the last head of
+its history stays too (its `seq` and `hash`), in the stream's `deleted` change: against a head
+kept elsewhere, it proves which history was destroyed. With more than one node, the document's
 lease ends first: the node holding it writes nothing more, and closes it as `gone` when it next
 renews its lease.
 
@@ -975,6 +977,10 @@ await server.listen(1234)
   node whose lease has passed to another, so a node that lost a document, paused or cut off,
   writes nothing more of it and sends its clients away to reconnect. A lease that ran out is
   taken with a new epoch, even by the node that had it.
+- **The log shows every change of hands.** Each entry keeps the epoch it was written under,
+  and the node that passed it on when its client was on another (`context.via`). It also
+  keeps how it enters the history (`context`), so a node taking over a document seals the
+  writes the old one had not yet sealed exactly as that one would have.
 - **Only on a store that fences.** A node needs a storage with leases that says it refuses
   stale writes, `fencing: true`: `sqlite`, `postgres` and `memory` do, and `s3` and `host` pass
   it on from what they wrap. A server given `node` with any other storage will not start. An
