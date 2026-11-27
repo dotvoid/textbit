@@ -257,7 +257,7 @@ describe('a history that survives a crash and shows a gap', () => {
       // Sealed as it was written: by Bob, over his connection, not marked recovered
       expect(entries.at(-1)).toMatchObject({ actor: { by: 'person:bob' }, kind: 'edit' })
       expect(entries.at(-1)?.connection).toBeDefined()
-      expect(entries.at(-1)?.refs).not.toHaveProperty('recovered')
+      expect(entries.at(-1)).not.toHaveProperty('refs.recovered')
     } finally {
       rmSync(folder, { recursive: true, force: true })
     }
