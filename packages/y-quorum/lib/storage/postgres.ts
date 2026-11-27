@@ -11,9 +11,14 @@ import type { ActorKeys, HistoryEntry } from '../history'
  * a different connection: nothing relies on a transaction spanning calls.
  */
 export interface PostgresClient {
-  query(text: string, params?: unknown[]): Promise<{ rows: Array<Record<string, unknown>> }>
+  /** Runs one statement with `$1`-style parameters */
+  query(text: string, params?: unknown[]): Promise<{
+    /** The rows it returned, by column name */
+    rows: Array<Record<string, unknown>>
+  }>
 }
 
+/** What `postgres` takes besides the client */
 export interface PostgresOptions {
   /** The schema the tables live in, created when missing. Default: `y_quorum`. */
   schema?: string

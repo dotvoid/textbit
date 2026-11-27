@@ -2,8 +2,8 @@
 import type * as Y from '@y/y'
 import type { Awareness } from '@y/protocols/awareness'
 import type {
-  ActorClaim, CreateResult, Capabilities, DocumentRecord, Headers, Layer, Person, PresenceEntry, Principal,
-  ReasonCode, ToClient, VersionInfo
+  ActorClaim, CreateResult, Capabilities, DocumentRecord, Layer, Person, PresenceEntry, Principal,
+  ReasonCode, VersionInfo, Welcome
 } from './protocol'
 import type { Comments } from './commentsHandle'
 import type { HandedBack, LocalStore } from './local'
@@ -23,7 +23,8 @@ export type Status = 'connecting' | 'connected' | 'disconnected' | 'unauthentica
  * take it just now. Nothing written is let go in any of them.
  */
 export type Saving = 'saved' | 'sending' | 'kept-here' | 'offline' | 'signed-out' | 'retrying'
-export type Welcome = Headers[typeof ToClient.WELCOME]
+
+export type { Welcome }
 
 /** What a token function is told */
 export interface TokenContext {
@@ -34,7 +35,9 @@ export interface TokenContext {
 /** A token, or a function the client asks for one each time it connects */
 export type Token = string | ((context: TokenContext) => string | Promise<string>)
 
+/** What `createClient` is given */
 export interface ClientOptions {
+  /** The server's WebSocket address, e.g. `wss://example.com/collab` */
   url: string
   /**
    * Prefer a function: a fixed string that runs out cannot be renewed, and the
@@ -43,7 +46,7 @@ export interface ClientOptions {
   token: Token
   /** A WebSocket implementation; the global one by default */
   WebSocket?: typeof WebSocket
-  /** Milliseconds a released document stays open, in case it is opened again */
+  /** Milliseconds a released document stays open, in case it is opened again. Default: 2000. */
   grace?: number
   /**
    * Copies kept on the device, e.g. `indexedDb()`: work written here survives a
@@ -62,6 +65,7 @@ export interface ClientOptions {
 
 /** A refusal, with its reason code */
 export class QuorumError extends Error {
+  /** Why, as a code to act on; the message says it in words */
   readonly code: ReasonCode
 
   constructor(code: ReasonCode, reason: string) {
@@ -71,8 +75,11 @@ export class QuorumError extends Error {
   }
 }
 
+/** Something the server refused or closed, and why */
 export interface Refusal {
+  /** Why, as a code to act on */
   code: ReasonCode
+  /** Why, in words, for logs rather than people */
   reason: string
 }
 
@@ -94,21 +101,33 @@ export interface Rejection extends Refusal {
    */
   previous?: Partial<Record<Layer, Y.Doc>>
   /** When what was refused is a record rather than a change */
-  record?: { kind: string, data: unknown }
+  record?: {
+    /** The record's kind */
+    kind: string
+    /** What it said */
+    data: unknown
+  }
 }
 
+/** What a client tells, with `client.on` */
 export interface ClientEvents {
+  /** The connection's status changed */
   status: Status
+  /** The server refused or closed the connection */
   refused: Refusal
   /** Keeping a copy on the device failed: what is affected is no longer `kept-here` */
   'local-error': Error
 }
 
+/** What a document handle tells, with `handle.on` */
 export interface DocumentEvents {
+  /** What the person may do changed, e.g. the document was made read-only */
   capabilities: Capabilities
   /** The records just appended */
   records: DocumentRecord[]
+  /** A message the host sent to the document's clients, as it sent it */
   message: unknown
+  /** The server refused changes or a record; the layer is rebuilt from its state */
   rejected: Rejection
   /**
    * A change was stored, and then undone by the server where the policy does
@@ -119,7 +138,16 @@ export interface DocumentEvents {
    * a writer who may suggest: then there is nothing for the app to offer again.
    */
   reverted: {
-    code: ReasonCode, reason: string, paths: string[][], updates: Uint8Array[], suggested?: boolean
+    /** Why, as a code */
+    code: ReasonCode
+    /** Why, in words */
+    reason: string
+    /** The fields undone, as path segments */
+    paths: string[][]
+    /** The change as it was made */
+    updates: Uint8Array[]
+    /** What was undone is the writer's suggestion now */
+    suggested?: boolean
   }
   /**
    * A layer was replaced after a refusal: for the content, bind to `handle.doc`
@@ -129,7 +157,9 @@ export interface DocumentEvents {
    * only with the content.
    */
   rebuilt: {
+    /** The layer's new Y.Doc */
     doc: Y.Doc
+    /** Which layer was rebuilt */
     layer: Layer
     /** What was written into the old Y.Doc while it was rebuilt: never sent */
     typed: Uint8Array[]
@@ -138,7 +168,10 @@ export interface DocumentEvents {
    * Every local change and record is stored; `log` is the position of the
    * last one, when known
    */
-  saved: { log?: number }
+  saved: {
+    /** The log position of the last change or record stored, when known */
+    log?: number
+  }
   /** A change or record was made that is not stored yet, where all was before */
   unsaved: Record<string, never>
   /** `synced` changed: true when in step with the server, false when not */
@@ -146,7 +179,12 @@ export interface DocumentEvents {
   /** `saving` changed: where the document's work is now */
   saving: Saving
   /** For a type with history: who wrote what in a change just stored */
-  attributions: { layer: Layer, attributions: Y.ContentMap }
+  attributions: {
+    /** The layer changed */
+    layer: Layer
+    /** Who wrote what in the change */
+    attributions: Y.ContentMap
+  }
   /** For a type with history: versions just made */
   versions: VersionInfo[]
   /** Names for keys just added to `people`, or changed */
@@ -155,12 +193,14 @@ export interface DocumentEvents {
   closed: Refusal
 }
 
+/** What a watch handle tells, with `watch.on` */
 export interface WatchEvents {
+  /** The watched fields changed: their values now, keyed by path */
   change: Record<string, unknown>
+  /** The server stopped the watch */
   closed: Refusal
 }
 
-/** How long to wait for an answer that may never come, offline or with the server down */
 /** How a document is opened */
 export interface OpenOptions extends WaitOptions {
   /**
@@ -168,9 +208,15 @@ export interface OpenOptions extends WaitOptions {
    * makes it: one round trip to make it and start editing. A refusal closes
    * the opening with its code, `conflict` for a document of another type.
    */
-  create?: { type: string, initial?: Record<string, unknown> }
+  create?: {
+    /** The type to make it as */
+    type: string
+    /** Its first content, as JSON; the type's defaults for what is left out */
+    initial?: Record<string, unknown>
+  }
 }
 
+/** How long to wait for an answer that may never come, offline or with the server down */
 export interface WaitOptions {
   /** Gives up when aborted, rejecting with the signal's reason */
   signal?: AbortSignal
@@ -184,14 +230,22 @@ export interface WaitOptions {
   offline?: 'wait' | 'reject'
 }
 
+/** A connection to a y-quorum server, from `createClient` */
 export interface Client {
   /** Resolves at the first WELCOME, rejects when the connection is refused */
   readonly ready: Promise<Welcome>
+  /** Who the server takes the client to be, once welcomed */
   readonly principal: Principal | undefined
+  /** The connection's status now; the `status` event says when it changes */
   readonly status: Status
   /** Listens to an event; returns a function that stops listening, as `off` does */
   on<K extends keyof ClientEvents>(event: K, fn: (arg: ClientEvents[K]) => void): () => void
+  /** Stops listening to an event */
   off<K extends keyof ClientEvents>(event: K, fn: (arg: ClientEvents[K]) => void): void
+  /**
+   * Opens a document to read and edit. Opening one already open gives another
+   * handle on the same opening; each is released on its own.
+   */
   open(namespace: string, id: string, options?: OpenOptions): Promise<DocumentHandle>
   /**
    * Watches fields of a document, by dot path (`meta.slug`) or by segments
@@ -199,6 +253,10 @@ export interface Client {
    * value is keyed by the path, segments joined with dots.
    */
   watch(namespace: string, id: string, paths: Array<string | string[]>, options?: WaitOptions): Promise<WatchHandle>
+  /**
+   * Follows who has which documents open in a namespace: the listener gets the
+   * whole list each time it changes. Returns a function that stops following.
+   */
   presence(namespace: string, listener: (entries: PresenceEntry[]) => void): () => void
   /** Calls a function the host gave the server; `T` is what it answers, as the host says */
   rpc<T = unknown>(name: string, args?: unknown, options?: WaitOptions): Promise<T>
@@ -225,7 +283,12 @@ export interface Client {
   /** Whether any document, a released one still storing included, has changes not stored yet */
   readonly hasUnsavedChanges: boolean
   /** The documents with changes not stored yet, released ones still storing included */
-  unsaved(): Array<{ namespace: string, id: string }>
+  unsaved(): Array<{
+    /** The document's namespace */
+    namespace: string
+    /** The document's id */
+    id: string
+  }>
   /**
    * Closes the client for good. With `flush`, first waits until every
    * document's changes are stored, refused or closed, at most `timeout`
@@ -248,13 +311,25 @@ export interface Client {
   letGo(work: HandedBack): Promise<void>
 }
 
+/**
+ * An open document, from `client.open`. Release it when done: the document
+ * closes once every handle on it is released and the grace period is over.
+ */
 export interface DocumentHandle {
+  /** The document's namespace */
   readonly namespace: string
+  /** The document's id */
   readonly id: string
+  /** The document's type, by name */
   readonly type: string
+  /** Which life of the id this is: changes when the document is replaced */
   readonly incarnation: string
   /** The content's Y.Doc */
   readonly doc: Y.Doc
+  /**
+   * The document's tree: plain fields are attributes, text fields are nodes an
+   * editor binds to. Replaced with `doc` after `rebuilt`.
+   */
   readonly content: Y.Node
   /** The comments' Y.Doc, beside the content; `comments` reads and writes it */
   readonly commentsDoc: Y.Doc
@@ -275,8 +350,11 @@ export interface DocumentHandle {
    * it: make a new one after `rebuilt`.
    */
   suggestionsRenderer(options?: { suggesting?: boolean, origins?: object[] }): Y.DiffRenderer
+  /** Presence in the document, cursors included: give it to `Textbit.Root` */
   readonly awareness: Awareness
+  /** What the person may do; the `capabilities` event says when it changes */
   readonly capabilities: Capabilities
+  /** The document's records so far, oldest first */
   readonly records: DocumentRecord[]
   /** For a type with history: who wrote what in a layer, as Y.js 14 keeps it */
   attributions(layer?: Layer): Y.ContentMap
@@ -307,7 +385,14 @@ export interface DocumentHandle {
    * only. Who changed what comes from the attributions. Both sides are copies,
    * so it holds still.
    */
-  compare(from: string | number, to?: string | number): Promise<{ doc: Y.Doc, content: Y.Node, renderer: Y.DiffRenderer }>
+  compare(from: string | number, to?: string | number): Promise<{
+    /** The later side, a copy */
+    doc: Y.Doc
+    /** The later side's tree, to bind a read-only editor to */
+    content: Y.Node
+    /** Shows the difference from the earlier side */
+    renderer: Y.DiffRenderer
+  }>
   /** Restores a version as a new change, after a version of the content as it was; resolves with its log position */
   restore(id: string): Promise<number>
   /**
@@ -337,8 +422,8 @@ export interface DocumentHandle {
   readonly synced: boolean
   /**
    * Where the work written here is, for telling the person: `saved`,
-   * `sending`, `offline`, `signed-out` or `retrying`. The `saving` event says
-   * when it changes.
+   * `sending`, `kept-here`, `offline`, `signed-out` or `retrying`. The `saving`
+   * event says when it changes.
    */
   readonly saving: Saving
   /**
@@ -370,6 +455,10 @@ export interface DocumentHandle {
    * `conflict`, as `rejected`. With `claim`, as an agent.
    */
   appendRecord(kind: string, data: unknown, options?: RecordOptions): void
+  /**
+   * Tells others what the person is doing in the document, for presence:
+   * reading or editing, and whether the page is visible (default true)
+   */
   setMode(mode: 'reading' | 'editing', visible?: boolean): void
   /**
    * Makes a version holding everything this client has; resolves with its
@@ -378,15 +467,24 @@ export interface DocumentHandle {
   save(label?: string): Promise<number>
   /** Listens to an event; returns a function that stops listening, as `off` does */
   on<K extends keyof DocumentEvents>(event: K, fn: (arg: DocumentEvents[K]) => void): () => void
+  /** Stops listening to an event */
   off<K extends keyof DocumentEvents>(event: K, fn: (arg: DocumentEvents[K]) => void): void
+  /**
+   * Lets go of this handle. Changes not yet stored are still sent; the
+   * document closes once no handle holds it and the grace period is over.
+   */
   release(): void
 }
 
+/** Some fields of a document, kept current, from `client.watch` */
 export interface WatchHandle {
+  /** The watched fields' values, keyed by path */
   readonly value: Record<string, unknown>
   /** Listens to an event; returns a function that stops listening, as `off` does */
   on<K extends keyof WatchEvents>(event: K, fn: (arg: WatchEvents[K]) => void): () => void
+  /** Stops listening to an event */
   off<K extends keyof WatchEvents>(event: K, fn: (arg: WatchEvents[K]) => void): void
+  /** Stops watching */
   release(): void
 }
 

@@ -4,6 +4,7 @@ import type { CommentRights, CommentThread } from '../comments/types'
 
 /** A thread as this editor shows it */
 export interface ShownThread {
+  /** The thread as the store has it */
   thread: CommentThread
   /** Where its text is now; absent when that text is gone and the thread is detached */
   range?: Range

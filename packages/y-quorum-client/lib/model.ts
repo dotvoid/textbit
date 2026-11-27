@@ -17,6 +17,7 @@ import type { Descendant } from 'slate'
 export * from './comments'
 export * from './attributions'
 
+/** The kinds of plain value a field may hold */
 export type ScalarKind = 'string' | 'number' | 'boolean' | 'date' | 'dateTime' | 'id' | 'json'
 
 /**
@@ -24,44 +25,72 @@ export type ScalarKind = 'string' | 'number' | 'boolean' | 'date' | 'dateTime' |
  * them: rules on a field's value the server applies to every write
  */
 export interface StandardSchema {
+  /** The part of the validator the server uses */
   readonly '~standard': {
+    /** The version of the Standard Schema form */
     readonly version: 1
+    /** The library that made it, e.g. `zod` */
     readonly vendor: string
+    /** Checks a value: no issues when it fits */
     readonly validate: (value: unknown) => StandardResult | Promise<StandardResult>
   }
 }
 
+/** What a Standard Schema validator answers: the value, or what is wrong with it */
 export type StandardResult =
-  | { readonly value: unknown, readonly issues?: undefined }
-  | { readonly issues: ReadonlyArray<{ readonly message: string }> }
+  | {
+    /** The value, as the validator read it */
+    readonly value: unknown
+    /** None: it fits */
+    readonly issues?: undefined
+  }
+  | {
+    /** What is wrong with it */
+    readonly issues: ReadonlyArray<{
+      /** What is wrong, in words */
+      readonly message: string
+    }>
+  }
 
 /** Rules on a field's value beyond its kind, any field: see `StandardSchema` */
 interface Ruled {
+  /** Rules on the value, checked by the server on every write */
   schema?: StandardSchema
 }
 
+/** A field holding one plain value: made with `string()`, `number()`, `oneOf()` and the rest */
 export interface ScalarField extends Ruled {
+  /** What it holds */
   kind: ScalarKind | 'oneOf'
   /** For `oneOf`: the values allowed */
   values?: readonly (string | number)[]
+  /** It may be left without a value */
   optional?: boolean
   /** `null` is a value it may hold */
   nullable?: boolean
 }
 
+/** A rich text field, edited together in textbit: made with `text()` */
 export interface TextField extends Ruled {
+  /** Always `text` */
   kind: 'text'
   /** The name of the plugin configuration editors use for it, e.g. `'singleLine'` */
   plugins?: string
 }
 
+/** Named fields grouped together; a type's content is one: made with `object()` */
 export interface ObjectField extends Ruled {
+  /** Always `object` */
   kind: 'object'
+  /** Its fields, by name: no dots, and not starting with `#` */
   fields: Record<string, Field>
 }
 
+/** Items of one shape, each with a key, in an order people can change: made with `list()` */
 export interface ListField extends Ruled {
+  /** Always `list` */
   kind: 'list'
+  /** The shape of each item */
   of: ObjectField
   /** The field of each item that is its id, unique in the list */
   key: string
@@ -72,11 +101,13 @@ export interface ListField extends Ruled {
  * once both keep their change. As JSON, an array in order.
  */
 export interface SetField extends Ruled {
+  /** Always `set` */
   kind: 'set'
   /** The strings allowed, when only some are */
   values?: readonly string[]
 }
 
+/** Any field of a document type */
 export type Field = ScalarField | TextField | ObjectField | ListField | SetField
 
 /** Whether a field is a node of its own in the document, rather than a value */
@@ -84,7 +115,15 @@ export function isNode(field: Field): field is TextField | ObjectField | ListFie
   return field.kind === 'text' || field.kind === 'object' || field.kind === 'list' || field.kind === 'set'
 }
 
-type ScalarOptions = { optional?: boolean, nullable?: boolean, schema?: StandardSchema }
+/** What a plain field may be given */
+export type ScalarOptions = {
+  /** It may be left without a value */
+  optional?: boolean
+  /** `null` is a value it may hold */
+  nullable?: boolean
+  /** Rules on the value, checked by the server on every write */
+  schema?: StandardSchema
+}
 
 /**
  * A plain field of a kind, keeping what it was given, `optional` and
@@ -93,10 +132,13 @@ type ScalarOptions = { optional?: boolean, nullable?: boolean, schema?: Standard
 export type Scalar<K extends ScalarField['kind'], O extends ScalarOptions = object> =
   ScalarField & { kind: K } & O
 
+/** A string */
 export const string = <const O extends ScalarOptions = object>(options?: O): Scalar<'string', O> =>
   ({ kind: 'string', ...options }) as Scalar<'string', O>
+/** A number */
 export const number = <const O extends ScalarOptions = object>(options?: O): Scalar<'number', O> =>
   ({ kind: 'number', ...options }) as Scalar<'number', O>
+/** True or false */
 export const boolean = <const O extends ScalarOptions = object>(
   options?: O
 ): Scalar<'boolean', O> => ({ kind: 'boolean', ...options }) as Scalar<'boolean', O>
@@ -107,6 +149,7 @@ export const date = <const O extends ScalarOptions = object>(options?: O): Scala
 export const dateTime = <const O extends ScalarOptions = object>(
   options?: O
 ): Scalar<'dateTime', O> => ({ kind: 'dateTime', ...options }) as Scalar<'dateTime', O>
+/** An id, such as a list item's key: a string that is never empty */
 export const id = (): Scalar<'id'> => ({ kind: 'id' })
 /** One of the values given: strings or numbers */
 export const oneOf = <
@@ -124,12 +167,15 @@ export const json = <const O extends ScalarOptions = object>(options?: O): Scala
 export const set = <const O extends { values?: readonly string[], schema?: StandardSchema } = object>(
   options?: O
 ): SetField & O => ({ kind: 'set', ...options }) as SetField & O
+/** Rich text, edited together; `plugins` names the editor configuration for it */
 export const text = (options: { plugins?: string, schema?: StandardSchema } = {}): TextField =>
   ({ kind: 'text', ...options })
+/** Named fields grouped together */
 export const object = <const F extends Record<string, Field>>(
   fields: F,
   options: { schema?: StandardSchema } = {}
 ): ObjectField & { fields: F } => ({ kind: 'object', fields, ...options })
+/** Items of one shape, each with its key, the field named by `key` */
 export const list = <const Of extends ObjectField>(
   of: Of,
   options: { key: string, schema?: StandardSchema }
@@ -141,13 +187,15 @@ export type JSONValue = string | number | boolean | null | JSONValue[] | { [key:
 type Flat<T> = { [K in keyof T]: T[K] } & {}
 // The fields named, without the index signature `ObjectField` brings along
 type Named<T> = { [K in keyof T as string extends K ? never : number extends K ? never : K]: T[K] }
-type Plain<F> =
+/** The value of a plain field, by its kind */
+export type Plain<F> =
   F extends { kind: 'oneOf', values: readonly (infer V)[] } ? V
     : F extends { kind: 'number' } ? number
       : F extends { kind: 'boolean' } ? boolean
         : F extends { kind: 'json' } ? JSONValue
           : string
-type Members<F> = F extends { values: readonly (infer V)[] } ? V[] : string[]
+/** The value of a set: its strings, of the kinds allowed */
+export type Members<F> = F extends { values: readonly (infer V)[] } ? V[] : string[]
 
 /**
  * A field's value as JSON: what `toJSON` reads and `createContent` takes. Text
@@ -160,13 +208,17 @@ export type ValueOf<F> =
         : F extends { kind: 'set' } ? Members<F>
           : F extends { nullable: true } ? Plain<F> | null : Plain<F>
 
-type ObjectValue<All, Fs = Named<All>> = Flat<
+/** The value of an object field: its fields' values, the optional ones optional */
+export type ObjectValue<All, Fs = Named<All>> = Flat<
   { -readonly [K in keyof Fs as Fs[K] extends { optional: true } ? never : K]: ValueOf<Fs[K]> } &
   { -readonly [K in keyof Fs as Fs[K] extends { optional: true } ? K : never]?: ValueOf<Fs[K]> }
 >
 
-// What may be left out when making one: what is made empty, besides what is optional
-type Initial<F> =
+/**
+ * What a field takes when a document is made: like its value, but text fields,
+ * objects, lists and sets may be left out, made empty
+ */
+export type Initial<F> =
   F extends { kind: 'object', fields: infer Fs } ? InitialObject<Fs>
     : F extends { kind: 'list', of: infer Of } ? Array<Initial<Of>>
       : ValueOf<F>
@@ -184,15 +236,27 @@ export type InitialOf<T extends { content: ObjectField }> = Initial<T['content']
 
 /** A document type: its content, and the layers beside it it uses */
 export interface TypeDefinition {
+  /** Its name, e.g. `example/article`: documents name their type by it */
   name: string
+  /** The fields of its content */
   content: ObjectField
   /** Record kinds this type keeps, by name */
-  records?: Record<string, { description?: string }>
+  records?: Record<string, {
+    /** What such a record is for, for people and agents reading it */
+    description?: string
+  }>
+  /** Documents of the type have comment threads beside their content */
   comments?: boolean
+  /** Documents of the type take suggestions, accepted or rejected by people */
   suggestions?: boolean
+  /** The server keeps who wrote what, versions, and a history that can be checked */
   history?: boolean
 }
 
+/**
+ * Defines a document type, for client and server alike. Throws for a field
+ * name holding a dot or starting with `#`.
+ */
 export function defineType<const D extends Omit<TypeDefinition, 'name'>>(
   name: string,
   definition: D
@@ -398,7 +462,12 @@ export function membersOf(node: Y.Node): string[] {
 }
 
 /** The node or value at a path, and the schema of what is there */
-export function resolvePath(root: Y.Node, schema: ObjectField, path: Path): { value: unknown, field: Field } | undefined {
+export function resolvePath(root: Y.Node, schema: ObjectField, path: Path): {
+  /** What is there: a node for text, objects, lists and sets, else the value */
+  value: unknown
+  /** The field's schema */
+  field: Field
+} | undefined {
   let value: unknown = root
   let field: Field = schema
   for (const segment of path) {
@@ -485,6 +554,7 @@ export function pathOf(node: Y.Node, root: Y.Node, schema: ObjectField): Path | 
 
 /** What a document holds that its type does not allow, outside its text */
 export interface FieldIssue {
+  /** Where it is */
   path: Path
   /**
    * `value`: a plain value of the wrong kind, or none where one is required;
@@ -493,6 +563,7 @@ export interface FieldIssue {
    * `unknown`: an attribute that is not a field of the type
    */
   code: 'value' | 'slot' | 'key' | 'unknown'
+  /** What is wrong, in words */
   message: string
   /** For `key`: the item */
   item?: Y.Node
@@ -724,6 +795,14 @@ export function hasRules(field: Field): boolean {
   return field.kind === 'list' && hasRules(field.of)
 }
 
+/** A field whose value breaks its rules */
+export interface RuleIssue {
+  /** The field */
+  path: Path
+  /** What the rule said, in words */
+  message: string
+}
+
 /**
  * Where a document breaks the rules its type's fields carry (`schema`), by
  * field: those on the paths given, inside them and above them, or all of
@@ -731,8 +810,8 @@ export function hasRules(field: Field): boolean {
  */
 export async function ruleIssues(
   root: Y.Node, schema: ObjectField, paths?: readonly Path[]
-): Promise<Array<{ path: Path, message: string }>> {
-  const issues: Array<{ path: Path, message: string }> = []
+): Promise<RuleIssue[]> {
+  const issues: RuleIssue[] = []
   const within = (inner: Path, outer: Path) => outer.every((segment, index) => inner[index] === segment)
   const touched = (at: Path) => !paths || paths.some((path) => within(path, at) || within(at, path))
   const visit = async (value: unknown, field: Field, at: Path): Promise<void> => {
@@ -819,6 +898,7 @@ function keyInParent(node: Y.Node): string | null {
   return null
 }
 
+/** Whether a value is a plain object, not an array or null */
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }

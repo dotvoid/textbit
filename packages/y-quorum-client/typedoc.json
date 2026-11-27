@@ -1,0 +1,29 @@
+{
+  "$schema": "https://typedoc.org/schema.json",
+  "extends": ["../../typedoc.base.json"],
+  "entryPoints": ["lib/index.ts", "lib/model.ts", "lib/react/index.tsx"],
+  "tsconfig": "tsconfig.lib.json",
+  "intentionallyNotExported": ["Flat", "Named", "InitialObject"],
+  "intentionallyNotDocumented": [
+    "model.Scalar.__type.kind",
+    "model.oneOf.__type.kind",
+    "model.oneOf.__type.values",
+    "model.set.O.__type.values",
+    "model.set.O.__type.schema",
+    "model.object.__type.fields",
+    "model.list.__type.of",
+    "model.Plain.__type.kind",
+    "model.Plain.__type.values",
+    "model.Members.__type.values",
+    "model.ValueOf.__type.kind",
+    "model.ValueOf.__type.fields",
+    "model.ValueOf.__type.of",
+    "model.ValueOf.__type.nullable",
+    "model.ObjectValue.__type.optional",
+    "model.Initial.__type.kind",
+    "model.Initial.__type.fields",
+    "model.Initial.__type.of",
+    "model.ContentOf.T.__type.content",
+    "model.InitialOf.T.__type.content"
+  ]
+}

@@ -39,9 +39,12 @@ export interface CommentAnchor extends TBCommentAnchor {
   path: string[]
 }
 
+/** One comment in a thread, with its author's name to show */
 export type Comment = TBComment
 
+/** A thread as read: its comments, oldest first, and where it is anchored */
 export interface CommentThread extends Omit<TBCommentThread, 'anchor'> {
+  /** Where it is: the text field's path, and the text in it */
   anchor: CommentAnchor
 }
 
@@ -117,13 +120,23 @@ function readComment(node: Y.Node, nameOf: NameOf): Comment | undefined {
 
 /** What opening a thread takes; authors by key, e.g. `person:alice` */
 export interface NewThread {
+  /** The thread's id, unique in the document */
   id: string
+  /** Who opens it, by key */
   author: string
+  /** For an agent: the person it acts for, by key */
   onBehalfOf?: string
+  /** When, in milliseconds since the epoch */
   at: number
+  /** Where it is */
   anchor: CommentAnchor
   /** The first comment */
-  comment: { id: string, body: string }
+  comment: {
+    /** The comment's id, unique in the thread */
+    id: string
+    /** Its text */
+    body: string
+  }
 }
 
 /** Opens a thread, with its first comment, in one change */

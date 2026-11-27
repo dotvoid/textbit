@@ -119,6 +119,10 @@ interface Connection extends Peer {
   presenceSent: Promise<void>
 }
 
+/**
+ * Makes a y-quorum server. Start it with `listen`, or `attach` it to an HTTP server of your
+ * own; `close` it when done.
+ */
 export function createServer(options: ServerOptions): QuorumServer {
   const types = new Map<string, ServerType>(options.types.map((type) => [type.name, type]))
   const limits: Limits = { ...DEFAULT_LIMITS, ...options.limits }

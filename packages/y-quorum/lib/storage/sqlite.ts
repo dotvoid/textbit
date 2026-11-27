@@ -29,6 +29,11 @@ function logEntry(entry: LogRow): LogEntry {
   }
 }
 
+/**
+ * Storage in a SQLite file, with node:sqlite. Keeps the stream, so `changes` reads across
+ * documents, and leases, for nodes on one machine sharing the file. `:memory:` keeps nothing
+ * after the process.
+ */
 export function sqlite(file: string): Storage {
   const db = new DatabaseSync(file)
   db.exec(`

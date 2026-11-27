@@ -17,8 +17,11 @@ export type HistoryKind =
  * who they are, and a person can be erased from the register.
  */
 export interface ActorKeys {
+  /** Who acted, e.g. `agent:drafter` */
   by: string
+  /** The person an agent or service acted for */
   onBehalfOf?: string
+  /** The agent's run, when it named one */
   run?: string
   /** As the agent claimed it */
   model?: string
@@ -32,14 +35,19 @@ export interface HistoryEntry {
   seq: number
   /** The log positions of the writes it folds */
   from: number
+  /** The last log position it folds */
   to: number
+  /** The layer the writes changed */
   layer: Layer
   /** When its first and last writes were stored */
   at: number
+  /** When its last write was stored */
   until: number
+  /** Who wrote them, by key */
   actor: ActorKeys
   /** The connection the writes came over, when there was one */
   connection?: string
+  /** What sort of change it is */
   kind: HistoryKind
   /** What it refers to, e.g. the version a restore restored */
   refs?: Record<string, string>
@@ -99,9 +107,26 @@ export function toJSONLine(entry: HistoryEntry): string {
 
 /** What checking an export found */
 export type Verification =
-  /** `signedThrough`: the last entry a checked signature vouches for, 0 for none */
-  | { ok: true, entries: number, head: string, signedThrough: number }
-  | { ok: false, entries: number, seq: number, reason: string }
+  | {
+    /** The chain holds together */
+    ok: true
+    /** How many entries were checked */
+    entries: number
+    /** The hash of the last entry */
+    head: string
+    /** The last entry a checked signature vouches for, 0 for none */
+    signedThrough: number
+  }
+  | {
+    /** The chain is broken */
+    ok: false
+    /** How many entries were checked */
+    entries: number
+    /** The entry where it breaks */
+    seq: number
+    /** What is wrong there */
+    reason: string
+  }
 
 /**
  * Checks an exported history: every payload against its hash, every entry

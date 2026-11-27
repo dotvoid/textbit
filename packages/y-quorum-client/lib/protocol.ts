@@ -125,8 +125,11 @@ export type ReasonCode =
 
 /** What a person or program is, as the server decided at authentication */
 export interface Principal {
+  /** A person, an agent acting for one, or a service of the host's */
   kind: 'person' | 'agent' | 'service'
+  /** Unique among principals of its kind */
   id: string
+  /** The name shown to others */
   name: string
   /** e.g. a colour, for presence */
   [extra: string]: unknown
@@ -134,12 +137,14 @@ export interface Principal {
 
 /** Someone in a document's attributions */
 export interface Person {
+  /** A person, an agent or a service */
   kind: 'person' | 'agent' | 'service'
+  /** Their id, the part of the key after the colon */
   id: string
+  /** The name to show for them */
   name: string
 }
 
-/** A version of a document's content: its state at a position in the log */
 /**
  * What creating a document did: made, at log position 0, or found with
  * `ifAbsent`; or why not. `exists` also for an id that was deleted, as ids are
@@ -150,10 +155,28 @@ export interface Person {
  * namespaces, or where `authorize` gives them nothing.
  */
 export type CreateResult =
-  | { ok: true, seq: number, incarnation: string, existed?: true }
-  | { ok: false, code: 'exists' | 'invalid' | 'not-allowed' | 'not-found', reason: string }
+  | {
+    /** Made, or found with `ifAbsent` */
+    ok: true
+    /** The log position it is at: 0 when just made */
+    seq: number
+    /** Which life of the id this is: changes when a document is replaced */
+    incarnation: string
+    /** It was there already, and `ifAbsent` was given */
+    existed?: true
+  }
+  | {
+    /** Not made */
+    ok: false
+    /** Why not, as above */
+    code: 'exists' | 'invalid' | 'not-allowed' | 'not-found'
+    /** Why not, in words, for logs rather than people */
+    reason: string
+  }
 
+/** A version of a document's content: its state at a position in the log */
 export interface VersionInfo {
+  /** Its id, to ask for it with `version`, `compare` or `restore` */
   id: string
   /** The log position it is at */
   seq: number
@@ -161,6 +184,7 @@ export interface VersionInfo {
   at: number
   /** Who made it, by key, e.g. `person:alice`: the name is in the document's people */
   by: string
+  /** The label it was saved with, if any */
   label?: string
   /** Made with the document, saved by someone, or made by the server before a restore */
   kind: 'created' | 'saved' | 'before-restore'
@@ -168,9 +192,13 @@ export interface VersionInfo {
 
 /** What an agent working through a person's connection says about itself */
 export interface ActorClaim {
+  /** The agent's id, unique within the person's agents */
   agent: string
+  /** The name to show for it */
   name?: string
+  /** One piece of work, so its changes can be reviewed or taken back together */
   run?: string
+  /** The model it runs on, kept in the history */
   model?: string
 }
 
@@ -183,7 +211,9 @@ export type CommentRights = 'none' | 'own' | 'all'
 
 /** What may be done in a document, as the server's policy decided */
 export interface Capabilities {
+  /** May read the document */
   read: boolean
+  /** May change the content */
   write: boolean
   /** Record kinds this connection may append */
   records?: string[]
@@ -199,24 +229,32 @@ export interface Capabilities {
 }
 
 /**
- * Presence in a namespace: who has which document open, doing what. Watching a
- * document is not presence: a list of documents is not having them open.
- */
-/**
  * Someone as others see them in presence and awareness: their kind and id,
  * and the fields the server's `presence` option gives, by default their name
  */
 export interface Presence {
+  /** A person, an agent or a service */
   kind: 'person' | 'agent' | 'service'
+  /** Their id */
   id: string
+  /** Their name, unless the server's `presence` option leaves it out */
   name?: string
+  /** What else the server's `presence` option gives, e.g. a colour */
   [field: string]: unknown
 }
 
+/**
+ * Presence in a namespace: who has which document open, doing what. Watching a
+ * document is not presence: a list of documents is not having them open.
+ */
 export interface PresenceEntry {
+  /** Who has it open */
   principal: Presence
+  /** The document's namespace */
   namespace: string
+  /** The document's id */
   id: string
+  /** What they are doing in it, as their client said with `setMode` */
   mode: 'reading' | 'editing'
   /** Whether the page showing it is visible */
   visible: boolean
@@ -231,11 +269,15 @@ export interface DocumentRecord {
    * record on its own, the position the log was at
    */
   logSeq: number
+  /** What sort of record it is, one the type declares */
   kind: string
+  /** When it was stored, in milliseconds since the epoch */
   at: number
   /** Who made it, by key, e.g. `person:alice`: the name is in the document's people */
   actor: string
+  /** For an agent's record: the person it acted for, by key */
   onBehalfOf?: string
+  /** What the record says, as JSON */
   data: unknown
   /**
    * The id the client sent it with, kept so a record sent again after a lost
@@ -244,6 +286,7 @@ export interface DocumentRecord {
   id?: string
 }
 
+/** What one connection may do, as the server set it */
 export interface Limits {
   /** Documents one connection may have open */
   open: number
@@ -251,6 +294,18 @@ export interface Limits {
   watch: number
   /** Largest frame, in bytes */
   frame: number
+}
+
+/** The server's answer to HELLO, and what `client.ready` resolves with */
+export interface Welcome {
+  /** The protocol version the server speaks */
+  protocol: number
+  /** Who the server takes the client to be */
+  principal: Principal
+  /** The namespaces the client may open documents in, or `'*'` for all */
+  namespaces: string[] | '*'
+  /** What one connection may do */
+  limits: Limits
 }
 
 /** The headers of each frame */
@@ -297,7 +352,7 @@ export interface Headers {
   [ToServer.UNREVIEWED]: { ref: number, call: number }
   [ToServer.NODE_MESSAGE]: { namespace: string, id: string, message: unknown }
 
-  [ToClient.WELCOME]: { protocol: number, principal: Principal, namespaces: string[] | '*', limits: Limits }
+  [ToClient.WELCOME]: Welcome
   [ToClient.REFUSED]: { code: ReasonCode, reason: string }
   [ToClient.OPENED]: {
     ref: number
@@ -327,7 +382,6 @@ export interface Headers {
     ref: number
     seq: number
     log: number
-    /** Stored, then undone where the policy does not allow it: by the server's repair, which follows */
     /**
      * Stored, then undone where the policy does not allow it; `suggested` when
      * what was undone is the writer's suggestion now

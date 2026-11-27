@@ -47,6 +47,7 @@ import type { Checkpoint, CreatedAs, Storage } from '../types'
  * ```
  */
 export interface S3Bucket {
+  /** Stores an object, replacing one with the same key */
   put(key: string, body: Uint8Array): Promise<void>
   /** The object, or nothing when there is none */
   get(key: string): Promise<Uint8Array | undefined>
@@ -54,6 +55,7 @@ export interface S3Bucket {
   delete(prefix: string): Promise<void>
 }
 
+/** What `s3` takes besides the storage and the bucket */
 export interface S3Options {
   /** What every key starts with. Default: `y-quorum`. */
   prefix?: string

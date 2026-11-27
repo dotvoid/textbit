@@ -45,6 +45,22 @@ await server.create('demo', 'note-1', 'example/note', {}, { ifAbsent: true })
 await server.listen(1234)
 ```
 
+## What is in it
+
+- **Document types:** text fields, strings, numbers, dates, choices, sets, JSON values, objects
+  and keyed lists, any of them `nullable`, with rules of your own as a Standard Schema (Zod,
+  Valibot, ArkType). TypeScript infers the content from the type (`ContentOf`, `InitialOf`).
+- **Rights:** roles and a policy of yours decide who may read, write, comment, suggest and
+  create, field by field. Agents never get more than the person they act for.
+- **Every write judged and kept:** a person's write the policy refuses is stored, undone, and
+  offered back as their suggestion where they may suggest, so nothing they wrote is lost.
+- **History:** who changed what, versions, restoring, review of agents' work, and a SHA-256
+  chain that can be exported, checked and signed.
+- **Storage:** memory, SQLite (`@dotvoid/y-quorum/sqlite`), Postgres, S3, or your own JSON
+  store. The log can be read as one stream of changes (`storage.changes`) to feed search,
+  exports and other systems.
+- **More than one node,** each document held by one at a time under a lease.
+
 Pages and services connect with
 [`@dotvoid/y-quorum-client`](https://github.com/dotvoid/textbit/tree/main/packages/y-quorum-client),
 and textbit editors bind to the document's text fields. `@dotvoid/y-quorum/mcp` lets agents
