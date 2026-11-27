@@ -110,6 +110,8 @@ macOS and Ctrl+B elsewhere.
 The toolbar appears beside the selection. `Toolbar.Item` takes an action from the registry:
 
 ```tsx
+import { Toolbar, usePluginRegistry } from '@dotvoid/textbit'
+
 function SelectionToolbar() {
   const { actions } = usePluginRegistry()
   return (
@@ -142,6 +144,8 @@ async function checkSpelling(texts: { lang: string, text: string }[]) {
 }
 
 <Textbit.Root value={value} onChange={setValue} onSpellcheck={checkSpelling}>
+  <Textbit.Editable aria-label='Article' />
+</Textbit.Root>
 ```
 
 The whole document is checked when the editor opens, after that only the texts that change.
@@ -151,6 +155,8 @@ When a word is right after all, a name for example, let people accept it. Where 
 is stored is yours; textbit asks:
 
 ```tsx
+import type { TBSpellingError } from '@dotvoid/textbit'
+
 const [accepted, setAccepted] = useState<Set<string>>(new Set())
 
 // Memoized: it takes part in how the text is decorated
@@ -256,6 +262,8 @@ at, and `data-tb-comment` lists the threads' ids.
 Mark ranges of text without changing the document: review findings, search hits, sources.
 
 ```tsx
+import type { TBDecoration } from '@dotvoid/textbit'
+
 const decorations = useMemo<TBDecoration[]>(
   () => findings.map((finding) => ({ id: finding.id, range: finding.range })),
   [findings]
@@ -357,6 +365,8 @@ the document, such as markers and hints, is left out of the copied text and HTML
 
 ```tsx
 <Textbit.Root value={value} readOnly>
+  <Textbit.Editable aria-label='Article' />
+</Textbit.Root>
 ```
 
 Read-only means the document does not change, from any direction: no key, paste, drop, menu
@@ -402,7 +412,9 @@ translate) and `characters` are options.
 Text the editor itself shows or announces is English unless you replace it:
 
 ```tsx
-<Textbit.Root labels={{ unknownToText: 'Gör till text', unknownRemove: 'Ta bort' }}>
+<Textbit.Root value={value} labels={{ unknownToText: 'Gör till text', unknownRemove: 'Ta bort' }}>
+  <Textbit.Editable aria-label='Article' />
+</Textbit.Root>
 ```
 
 The labels cover objects whose plugin is missing, what agents do and change, and suggestions;

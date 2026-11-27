@@ -59,6 +59,7 @@ element, `name/child` for a child, `name/child/grandchild` below that.
 
 Before:
 
+<!-- not checked: 2.x code -->
 ```tsx
 const Figure: TBPluginInitFunction = () => ({
   class: 'block',
@@ -118,6 +119,7 @@ repairs, and actions or a consumer for input.
 
 Before:
 
+<!-- not checked: 2.x code -->
 ```ts
 events: {
   onNormalizeNode: (editor, entry) => fixFigure(editor, entry)
@@ -126,6 +128,7 @@ events: {
 
 After:
 
+<!-- not checked: one property of a plugin definition -->
 ```ts
 element: {
   class: 'block',
@@ -141,6 +144,7 @@ menus, the toolbar and shortcuts alike.
 
 Before:
 
+<!-- not checked: 2.x code -->
 ```ts
 handler: ({ editor, api }) => {
   const input = document.createElement('input')
@@ -152,6 +156,7 @@ handler: ({ editor, api }) => {
 
 After:
 
+<!-- not checked: one property of a plugin action -->
 ```ts
 handler: ({ consumeFiles }) => {
   const input = document.createElement('input')
@@ -223,6 +228,7 @@ and its `view`, in place of `componentEntry`.
 
 Before:
 
+<!-- not checked: 2.x code -->
 ```ts
 const { components } = usePluginRegistry()
 const allowBreak = components.get('acme/figure/caption')?.componentEntry.constraints?.allowBreak
@@ -231,6 +237,8 @@ const allowBreak = components.get('acme/figure/caption')?.componentEntry.constra
 After:
 
 ```ts
+import { usePluginRegistry } from '@dotvoid/textbit'
+
 const { components } = usePluginRegistry()
 const allowBreak = components.get('acme/figure/caption')?.spec.constraints?.allowBreak
 ```
@@ -257,6 +265,7 @@ a text field in a Y.js 14 document, bound by textbit itself.
 
 Before:
 
+<!-- not checked: 2.x code -->
 ```tsx
 import * as Y from 'yjs'
 import { WebsocketProvider } from 'y-websocket'
@@ -291,7 +300,10 @@ export function SharedEditor({ documentId, user }: { documentId: string, user: U
 After, with the y-quorum client and a document type whose text field is `body`:
 
 ```tsx
+import { useEffect, useMemo, useState } from 'react'
 import * as Y from '@y/y'
+import { Textbit } from '@dotvoid/textbit'
+import { Text, Bold, Italic } from '@dotvoid/textbit-plugins'
 import { createClient, type DocumentHandle } from '@dotvoid/y-quorum-client'
 
 type User = { name: string, color: string, token: string }
@@ -341,6 +353,7 @@ Y.js 14 renderer, such as the suggestions of a fork.
 
 Before:
 
+<!-- not checked: 2.x code -->
 ```ts
 import * as Y from 'yjs'
 import { slateNodesToInsertDelta } from '@slate-yjs/core'

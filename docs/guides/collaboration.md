@@ -218,6 +218,10 @@ plugin changed them. To bind later, as in a React effect, call `prepareBinding(e
 before the plugins; `bindField` then binds at that place.
 
 ```ts
+import { createEditor } from 'slate'
+import { withReact } from 'slate-react'
+import { bindField, prepareBinding } from '@dotvoid/textbit'
+
 const editor = createEditor()
 prepareBinding(editor)
 const wrapped = withReact(withMyPlugin(editor))

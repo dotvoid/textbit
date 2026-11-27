@@ -144,6 +144,8 @@ Reference plugins: complete, and meant to be read when you build your own. Give
 yours a namespace of your own, such as `acme/image` (see [Plugins](#plugins)).
 
 ```tsx
+import { Image } from '@dotvoid/textbit-plugins'
+
 Image({
   upload: async (file) => {
     const { url, width, height } = await myStorage.put(file)
@@ -188,6 +190,8 @@ The plugins ship English defaults for every visible and announced text: action
 titles, placeholders, labels. Each plugin's options replace them.
 
 ```tsx
+import { Text, Link } from '@dotvoid/textbit-plugins'
+
 Text({ titles: { 'heading-1': 'Rubrik 1' }, placeholders: { 'heading-1': 'Rubrik' } })
 Link({ labels: { title: 'Länk', address: 'Länkadress' } })
 ```

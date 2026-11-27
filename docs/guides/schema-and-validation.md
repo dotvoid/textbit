@@ -88,7 +88,7 @@ issues:
 import { validate } from '@dotvoid/textbit/headless'
 import { Text, Bold, Image } from '@dotvoid/textbit-plugins/definitions'
 
-const issues = validate(document, [Text(), Bold(), Image()])
+const issues = validate(value, [Text(), Bold(), Image()])
 const errors = issues.filter((issue) => issue.severity === 'error')
 
 if (errors.length) {

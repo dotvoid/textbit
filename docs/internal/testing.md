@@ -23,6 +23,13 @@ npm run build     # every package, with its build checks
   in one Y.js document, with peers simulated by separate `Y.Doc`s synced by hand.
 - **Styles** (`packages/styles/tests`) check that the CSS parses, styles nothing outside
   textbit, defines every token it uses, and styles every `data-tb` hook core renders.
+- **Doc examples** (`apps/doc-examples`) type-check every `ts` and `tsx` example in the guides
+  and the package READMEs against the packages' sources, and point each error at its line in
+  the Markdown. What an example takes as given, such as `handle` or the app's own `tell`, is
+  declared in `examples.d.ts`. An example that names its file (`// factbox/index.tsx`) is
+  written there, so the next one can import it. An example may end in the JSX it renders. A
+  block that cannot stand alone, 2.x code or one property of an object, has
+  `<!-- not checked: why -->` on the line before it.
 
 The builds check more: the plugins' build bundles each plugin alone and fails if it pulls in
 another, or if a definition loads React; the agent's build fails if it loads React. Every

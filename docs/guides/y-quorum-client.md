@@ -411,6 +411,8 @@ what. Bind the editor to the fork's field through it:
 
 ```tsx
 import * as Y from '@y/y'
+import { Text, Bold, Italic } from '@dotvoid/textbit-plugins'
+import type { DocumentHandle } from '@dotvoid/y-quorum-client'
 
 type Props = { handle: DocumentHandle, suggesting: boolean }
 
@@ -708,7 +710,9 @@ connection. Its changes are then recorded as the agent's, for the person, with t
 it gives:
 
 ```ts
+import * as Y from '@y/y'
 import { createTextbitEditor } from '@dotvoid/textbit/headless'
+import { Text, Bold, Italic } from '@dotvoid/textbit-plugins/definitions'
 import { createDocumentAgent, createAgentTools } from '@dotvoid/textbit-agent'
 
 // The plugins of the person's editors, without their views
