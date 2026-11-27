@@ -93,7 +93,7 @@ describe('more than one node', () => {
 
     const alice = await client(a.url, 'alice').open('news', 'c-1')
     const bob = await client(b.url, 'bob').open('news', 'c-1')
-    expect((await storage.lease!('news', 'c-1', { id: 'b', address: b.url }, 300)).holder).toBe('a')
+    expect((await storage.lease!('news', 'c-1', { id: 'b', address: b.url, instance: 'b-test' }, 300)).holder).toBe('a')
 
     paragraphOf(bob).insert(0, 'Bob. ')
     await until(() => textOf(alice) === 'Bob. Calm.')
@@ -115,7 +115,7 @@ describe('more than one node', () => {
     // Written while the document moves
     paragraphOf(bob).insert(0, 'Moved. ')
     await until(async () => String(JSON.stringify(await b.server.read('news', 'c-2').catch(() => undefined))).includes('Moved. Calm.'))
-    expect((await storage.lease!('news', 'c-2', { id: 'x', address: '' }, 300)).holder).toBe('b')
+    expect((await storage.lease!('news', 'c-2', { id: 'x', address: '', instance: 'x-test' }, 300)).holder).toBe('b')
   })
 
   it('takes over a document from a node that crashed, once its lease runs out', async () => {
@@ -157,7 +157,7 @@ describe('more than one node', () => {
     sockets.forEach((socket) => socket.destroy())
     paragraphOf(bob).insert(0, 'Taken over. ')
     await until(async () => String(JSON.stringify(await b.server.read('news', 'c-3').catch(() => undefined))).includes('Taken over. Calm.'), 6000)
-    const lease = await storage.lease!('news', 'c-3', { id: 'x', address: '' }, 300)
+    const lease = await storage.lease!('news', 'c-3', { id: 'x', address: '', instance: 'x-test' }, 300)
     expect(lease).toMatchObject({ holder: 'b' })
     expect(lease.epoch).toBeGreaterThan(1)
   }, 10000)
@@ -165,9 +165,9 @@ describe('more than one node', () => {
   it('refuses a write from a node whose lease passed to another', async () => {
     const storage = memory()
     await storage.create('news', 'c-4', { type: 'example/article', incarnation: 'i', createdAt: 0 }, { states: {} })
-    const first = await storage.lease!('news', 'c-4', { id: 'a', address: 'a' }, 1)
+    const first = await storage.lease!('news', 'c-4', { id: 'a', address: 'a', instance: 'a-test' }, 1)
     await new Promise((resolve) => setTimeout(resolve, 5))
-    await storage.lease!('news', 'c-4', { id: 'b', address: 'b' }, 1000)
+    await storage.lease!('news', 'c-4', { id: 'b', address: 'b', instance: 'b-test' }, 1000)
     const entry = { seq: 1, at: 0, layer: 'content' as const, actor: { by: 'person:alice' }, update: new Uint8Array() }
     await expect(storage.append('news', 'c-4', [entry], first.epoch)).rejects.toBeInstanceOf(StaleLease)
   })
@@ -187,7 +187,7 @@ describe('more than one node', () => {
     // Taken over while the entry for Alice's write is still open; she leaves,
     // and unloading would seal it and checkpoint
     await storage.releaseLease!('news', 'c-8', 'a')
-    await storage.lease!('news', 'c-8', { id: 'b', address: 'b' }, 60_000)
+    await storage.lease!('news', 'c-8', { id: 'b', address: 'b', instance: 'b-test' }, 60_000)
     connection.close()
     await new Promise((resolve) => setTimeout(resolve, 200))
     expect(await storage.history('news', 'c-8')).toEqual([])

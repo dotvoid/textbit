@@ -67,17 +67,17 @@ describe('errors are reported, not swallowed', () => {
     await expect.poll(() => handle.hasUnsavedChanges).toBe(false)
   })
 
-  it('a lease that cannot be renewed', async () => {
+  it('a heartbeat that does not get through', async () => {
     const errors: ErrorContext[] = []
     const storage = memory()
     let fail = false
     const node: Node = { id: 'n-1', address: '' }
     await start({
       ...storage,
-      lease: (...args) => (fail ? Promise.reject(new Error('The database is away')) : storage.lease!(...args))
+      heartbeat: (...args) => (fail ? Promise.reject(new Error('The database is away')) : storage.heartbeat!(...args))
     }, errors, { node, nodeSecret: 'secret', leaseTtl: 150 })
     fail = true
-    await expect.poll(() => errors).toContainEqual({ during: 'renew-lease', namespace: 'news', id: 'd-1' })
+    await expect.poll(() => errors).toContainEqual({ during: 'heartbeat' })
   })
 })
 

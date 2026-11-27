@@ -25,6 +25,7 @@ export type {
   CreateResult,
   Lease,
   Node,
+  LiveNode,
   LogEntry,
   WriteContext,
   Policy,

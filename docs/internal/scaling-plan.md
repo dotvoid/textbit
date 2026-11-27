@@ -63,6 +63,11 @@ Before the changes below, on 27 November 2026, PGlite, 3 nodes, 200 documents in
 at p50 0.5 ms and p99 about 2 ms, about 150 to 270 KiB of heap per open document, test
 clients in the same process included.
 
+After liveness per node (item 4), the same run: 4.5 statements per write, appends at p50
+0.3 ms and p99 0.9 ms. Keeping leases went from about 54 statements a second (one per document
+every 3.3 s) to one heartbeat per node every 1.7 s. What is left per write is the write itself:
+the append, the register and the client id's claim.
+
 ## Left out, and why
 
 - **Guessing a node dead from a refused connection:** a restarting process refuses too, and a

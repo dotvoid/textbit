@@ -28,7 +28,7 @@ const historyEntry = (seq: number, to: number, payload?: Uint8Array): HistoryEnt
 })
 const version = (id: string, seq: number): VersionInfo =>
   ({ id, seq, at: seq, by: 'person:alice', kind: 'saved' })
-const node = (id: string) => ({ id, address: `ws://${id}:1234` })
+const node = (id: string) => ({ id, address: `ws://${id}:1234`, instance: `${id}-1` })
 const lease = (holder: string) => storage.lease!('news', 'a', node(holder), 60_000)
 
 let pg: PGlite
@@ -158,10 +158,10 @@ describe('postgres storage', () => {
     expect(await lease('n1')).toMatchObject({ holder: 'n2', epoch: 2 })
   })
 
-  it('gives the node that held a lease a new epoch when it takes it again once run out', async () => {
+  it('keeps the epoch of a node that asks again once run out, when nobody took it meanwhile', async () => {
     await storage.lease!('news', 'a', node('n1'), 20)
     await new Promise((resolve) => setTimeout(resolve, 40))
-    expect(await lease('n1')).toMatchObject({ holder: 'n1', epoch: 2 })
+    expect(await lease('n1')).toMatchObject({ holder: 'n1', epoch: 1 })
   })
 
   it('keeps nothing written beside a document once it is deleted', async () => {

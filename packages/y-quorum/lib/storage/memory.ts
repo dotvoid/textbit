@@ -1,6 +1,6 @@
 import type { DocumentRecord, Person, VersionInfo } from '@dotvoid/y-quorum-client/protocol'
 import {
-  StaleLease, changeId, type ChangeOf, type Checkpoint, type CreatedAs, type Lease, type LogEntry, type Storage,
+  StaleLease, changeId, type ChangeOf, type Checkpoint, type CreatedAs, type Lease, type LiveNode, type LogEntry, type Storage,
   type StoredMeta
 } from '../types'
 import type { HistoryEntry } from '../history'
@@ -21,8 +21,23 @@ export function memory(): Storage {
   const documents = new Map<string, Kept>()
   // Ids once deleted, with when and by whom: never used again
   const deleted = new Map<string, { at: number, by?: string, incarnation: string }>()
-  // Leases outlive what they lease
-  const leases = new Map<string, Lease>()
+  // Leases outlive what they lease. A lease is held while its holder, as the
+  // instance that took it, is alive in `nodes`
+  const leases = new Map<string, { holder: string, instance: string, address: string, epoch: number }>()
+  const nodes = new Map<string, { instance: string, until: number }>()
+  const aliveUntil = (holder: string, instance: string) => {
+    const alive = nodes.get(holder)
+    return holder && alive?.instance === instance && alive.until > Date.now() ? alive.until : 0
+  }
+  const shown = (key: string): Lease | undefined => {
+    const lease = leases.get(key)
+    return lease && {
+      holder: lease.holder, address: lease.address, epoch: lease.epoch,
+      until: aliveUntil(lease.holder, lease.instance)
+    }
+  }
+  const beat = (node: LiveNode, ttl: number) =>
+    nodes.set(node.id, { instance: node.instance, until: Date.now() + ttl })
   // The stream, in the order it was written; a deleted document's rows go with it
   let stream: ChangeOf[] = []
   let streamed = 0
@@ -93,23 +108,35 @@ export function memory(): Storage {
     fencing: true,
     lease: async (namespace, id, node, ttl) => {
       const key = keyOf(namespace, id)
-      const now = Date.now()
       const current = leases.get(key)
-      if (!current || current.until <= now) {
-        leases.set(key, { holder: node.id, address: node.address, epoch: (current?.epoch ?? 0) + 1, until: now + ttl })
-      } else if (current.holder === node.id) {
-        leases.set(key, { ...current, address: node.address, until: now + ttl })
+      const mine = current?.holder === node.id && current.instance === node.instance
+      // A node restarted under the same id takes its own at once
+      const restarted = current?.holder === node.id && !mine
+      if (!current || (!mine && (restarted || !aliveUntil(current.holder, current.instance)))) {
+        leases.set(key, {
+          holder: node.id, instance: node.instance, address: node.address,
+          epoch: (current?.epoch ?? 0) + 1
+        })
+      } else if (mine) {
+        current.address = node.address
       }
-      return { ...leases.get(key)! }
+      beat(node, ttl)
+      return shown(key)!
     },
-    leaseOf: async (namespace, id) => {
-      const lease = leases.get(keyOf(namespace, id))
-      return lease && { ...lease }
+    heartbeat: async (node, ttl, held) => {
+      beat(node, ttl)
+      return held.filter(({ namespace, id, epoch }) => {
+        const lease = leases.get(keyOf(namespace, id))
+        return !lease || lease.holder !== node.id || lease.instance !== node.instance ||
+          lease.epoch !== epoch
+      }).map(({ namespace, id }) => ({ namespace, id }))
     },
+    leaseOf: async (namespace, id) => shown(keyOf(namespace, id)),
     releaseLease: async (namespace, id, node) => {
       const current = leases.get(keyOf(namespace, id))
       if (current?.holder === node) {
-        current.until = 0
+        current.holder = ''
+        current.instance = ''
       }
     },
     prune: async (namespace, id, { before, upTo }) => {
@@ -185,7 +212,7 @@ export function memory(): Storage {
         (id !== undefined ? key === keyOf(namespace, id) : key.startsWith(`${namespace}\u0000`))
       for (const [key, lease] of leases) {
         if (gone(key)) {
-          leases.set(key, { holder: '', address: '', epoch: lease.epoch + 1, until: 0 })
+          leases.set(key, { holder: '', instance: '', address: '', epoch: lease.epoch + 1 })
         }
       }
       for (const key of [...documents.keys()]) {

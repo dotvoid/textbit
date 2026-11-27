@@ -272,12 +272,25 @@ export interface Storage {
    */
   clientHolder?(namespace: string, id: string, client: number): Promise<string | undefined>
   /**
-   * For more than one node: holds a document for a node, for `ttl` milliseconds,
-   * unless another node holds it already. Answers who holds it now, where it is
-   * reached, and the lease's epoch, which grows whenever it changes hands. A node
-   * keeps a document by asking again before its lease runs out.
+   * For more than one node: holds a document for a node, unless another holds
+   * it already. A lease is held while its holder is alive: while the node, as
+   * the instance that took it, keeps its heartbeat (see `heartbeat`), which this
+   * call also renews for `ttl` milliseconds. Taken, with the next epoch, when
+   * nobody holds it, it was let go, or its holder is no longer alive or has
+   * restarted; kept, epoch and all, by its holder asking again. Answers who holds
+   * it now, where it is reached, and the epoch, which grows whenever it changes hands.
    */
-  lease?(namespace: string, id: string, node: Node, ttl: number): Promise<Lease>
+  lease?(namespace: string, id: string, node: LiveNode, ttl: number): Promise<Lease>
+  /**
+   * Keeps a node alive for `ttl` milliseconds, and with it every lease it
+   * holds: one call a round, however many documents it has. Answers which of
+   * `held` it no longer holds, at that epoch: taken by another, let go, or deleted.
+   */
+  heartbeat?(
+    node: LiveNode,
+    ttl: number,
+    held: Array<{ namespace: string, id: string, epoch: number }>
+  ): Promise<Array<{ namespace: string, id: string }>>
   /**
    * That every write refuses an older `epoch` with a `StaleLease`. Required,
    * with `lease`, for more than one node: without it two nodes could both
@@ -432,6 +445,12 @@ export interface Node {
   address: string
 }
 
+/** A node as the store sees it: one start of it, so a restarted node is told apart */
+export interface LiveNode extends Node {
+  /** Made anew each time the server starts */
+  instance: string
+}
+
 /** Who holds a document */
 export interface Lease {
   /** The id of the node that holds it */
@@ -440,7 +459,10 @@ export interface Lease {
   address: string
   /** Grows each time the document changes hands: a write with an older one is refused */
   epoch: number
-  /** Milliseconds since the epoch at which it runs out */
+  /**
+   * Milliseconds since the epoch until which its holder is alive, by its
+   * heartbeat; 0 when nobody holds it, or its holder is no longer alive
+   */
   until: number
 }
 
@@ -610,7 +632,11 @@ export interface ServerOptions {
    * nodes ask for one
    */
   nodeTls?: import('./cluster').NodeTls
-  /** Milliseconds a lease lasts unless renewed; a dead node's documents move after it. Default: 10000. */
+  /**
+   * Milliseconds a node stays alive, and holds its documents, without a
+   * heartbeat; it beats every third of it. A dead node's documents move after
+   * it. Default: 5000.
+   */
   leaseTtl?: number
   /**
    * How many documents this server holds loaded at most. Past it, documents

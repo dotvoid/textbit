@@ -951,13 +951,17 @@ const server = createServer({
   // This node, as the others reach it
   node: { id: process.env.HOSTNAME ?? 'node-1', address: `ws://${process.env.POD_IP}:1234` },
   nodeSecret,
-  leaseTtl: 10_000
+  leaseTtl: 5_000
 })
 await server.listen(1234)
 ```
 
-- **One node holds each document,** by a lease in the store, renewed while it is loaded. The
-  node that is asked for a document no one holds takes it.
+- **One node holds each document,** by a lease in the store. A lease is held while its node
+  is alive: each node writes one heartbeat a round (every third of `leaseTtl`), however many
+  documents it holds, and that keeps all its leases. The node that is asked for a document
+  nobody alive holds takes it. A node that pauses and comes back before another took its
+  documents keeps them, and its clients notice nothing. A node restarted under the same `id`
+  is another instance of it, and takes its documents back at once.
 - **Clients connect to any node.** A node asked for a document another holds passes its frames
   on to that node, over a connection that speaks for the client, signed with `nodeSecret`. No
   routing by document is needed at the load balancer, though it saves a hop. A signed token
@@ -985,7 +989,8 @@ await server.listen(1234)
   stale writes, `fencing: true`: `sqlite`, `postgres` and `memory` do, and `s3` and `host` pass
   it on from what they wrap. A server given `node` with any other storage will not start. An
   adapter of your own takes `epoch` on every write (`undefined` on a single node), refuses an
-  older one with a `StaleLease`, and then says `fencing: true`.
+  older one with a `StaleLease`, and then says `fencing: true`. It also keeps the nodes'
+  heartbeats (`heartbeat`): see the `Storage` interface for what `lease` and `heartbeat` answer.
 - **An acknowledgement is as durable as the database's commit.** With Postgres replicated
   asynchronously, a failover can lose writes clients saw saved, and move a lease's epoch back.
   Use synchronous replication, or a database that does not fail over to a replica behind.
@@ -996,9 +1001,9 @@ When a node goes away:
 
 - **Shut down with `server.close()`,** it lets its documents go at once, and the next node
   asked takes them.
-- **Crashed or unreachable,** its documents move when their leases run out, after `leaseTtl`
-  (10 seconds by default). Openings forwarded to it wait for that and are then served by the
-  node that takes the document.
+- **Crashed or unreachable,** its documents move once its heartbeat is `leaseTtl` old (5
+  seconds by default). Openings forwarded to it wait for that and are then served by the
+  node that takes the document. Restarted under the same `id`, it takes them back at once.
 - **Its clients reconnect,** to whichever node the load balancer gives them, and open their
   documents again. Changes not yet acknowledged are sent again; nothing a client typed is lost.
 

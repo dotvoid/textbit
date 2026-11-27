@@ -187,7 +187,7 @@ describe('s3 storage', () => {
     expect(s3(withoutLease, bucket).lease).toBeUndefined()
     const lease = async () => ({ holder: 'n', address: '', epoch: 1, until: 0 })
     const withLease = s3({ ...memory(), lease }, bucket)
-    expect(await withLease.lease?.('news', 'a', { id: 'n', address: '' }, 1))
+    expect(await withLease.lease?.('news', 'a', { id: 'n', address: '', instance: 'n-1' }, 1))
       .toMatchObject({ epoch: 1 })
   })
 })
