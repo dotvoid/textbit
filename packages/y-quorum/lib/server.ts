@@ -38,9 +38,10 @@ import { DocumentOwner, viewOf, type Opening, type Peer } from './document'
 import type {
   Actor, Authenticated, ContentView, CreateOptions, CreateResult, ErrorContext, Lease, QuorumServer,
   ScopedServer,
-  ServerOptions, ServerType,
+  ServerOptions, ServerStats, ServerType,
   TransactResult
 } from './types'
+import { Measured, busiest } from './stats'
 import { reportError } from './errors'
 import { presenceOf as shownOf } from './presence'
 import { toJSONLine } from './history'
@@ -129,7 +130,10 @@ interface Connection extends Peer {
  * Makes a y-quorum server. Start it with `listen`, or `attach` it to an HTTP server of your
  * own; `close` it when done.
  */
-export function createServer(options: ServerOptions): QuorumServer {
+export function createServer(given: ServerOptions): QuorumServer {
+  // The store's appends are timed and counted, for stats()
+  const measured = new Measured()
+  const options: ServerOptions = { ...given, storage: measured.wrap(given.storage) }
   const types = new Map<string, ServerType>(options.types.map((type) => [type.name, type]))
   const limits: Limits = { ...DEFAULT_LIMITS, ...options.limits }
   const tlsForNodes = options.nodeTls ? { tls: options.nodeTls } : {}
@@ -1307,7 +1311,38 @@ export function createServer(options: ServerOptions): QuorumServer {
     })
   }
 
+  function stats(): ServerStats {
+    const namespaces = new Map<string, { documents: number, openings: number }>()
+    const count = (namespace: string) => {
+      let counted = namespaces.get(namespace)
+      if (!counted) {
+        counted = { documents: 0, openings: 0 }
+        namespaces.set(namespace, counted)
+      }
+      return counted
+    }
+    for (const key of owners.keys()) {
+      count(key.slice(0, key.indexOf('\u0000'))).documents++
+    }
+    let fromNodes = 0
+    let relays = 0
+    for (const connection of connections) {
+      fromNodes += connection.fromNode ? 1 : 0
+      relays += connection.relays.size
+      for (const { owner } of connection.openings.values()) {
+        count(owner.namespace).openings++
+      }
+    }
+    return {
+      documents: { loaded: owners.size, loading },
+      connections: { open: connections.size, fromNodes, relays },
+      appends: measured.appendStats(),
+      namespaces: busiest(namespaces)
+    }
+  }
+
   const server: QuorumServer = {
+    stats,
     attach,
     listen: (port) => new Promise((resolve, reject) => {
       http = createHttpServer((_request, response) => response.writeHead(404).end())

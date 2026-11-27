@@ -51,6 +51,18 @@ tenant's changes.
 11. **S3:** deleting reaches everything a document left in the bucket, retried until it does.
     Moving old log entries to S3 waits until database size is a measured cost.
 
+## Measured
+
+`npm run load` in `packages/y-quorum` runs a fleet in one process and prints what it saw; the
+sizes come from `LOAD_*` variables (see `load/fleet.ts`). `tests/fleet.test.ts` is the small
+version that runs with the tests: a node crashes and the store fails while people type, and
+every document is checked afterwards.
+
+Before the changes below, on 27 November 2026, PGlite, 3 nodes, 200 documents in 50 tenants,
+60 writers at 2 writes a second: 5.1 statements per write (lease renewals among them), appends
+at p50 0.5 ms and p99 about 2 ms, about 150 to 270 KiB of heap per open document, test
+clients in the same process included.
+
 ## Left out, and why
 
 - **Guessing a node dead from a refused connection:** a restarting process refuses too, and a

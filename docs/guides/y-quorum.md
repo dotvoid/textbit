@@ -1000,6 +1000,22 @@ Code in the server process (below) works on the node that holds the document. On
 `transact`, `read` and the rest throw, naming the node that holds it; `send` passes the message
 on to the node holding the document.
 
+### Watching a node
+
+`server.stats()` tells what one node is doing, asking nothing of the store, so it is cheap to
+call as often as a metrics scraper likes:
+
+```ts
+const { documents, connections, appends, namespaces } = server.stats()
+// documents:   { loaded: 812, loading: 0 }
+// connections: { open: 2310, fromNodes: 40, relays: 35 }
+// appends:     { count: 91234, failed: 2, stale: 0, p50: 0.6, p99: 3.1 }  (milliseconds)
+// namespaces:  [{ namespace: 'team-7', documents: 44, openings: 130 }, ...]  busiest first
+```
+
+Rising `appends.p99` is the store slowing down; `stale` counts writes refused because another
+node took the document; `namespaces` shows a tenant taking more than its share of the node.
+
 > **Not yet:** presence per namespace shows only the clients on the follower's own node. A
 > node whose store stalls while its network lives keeps taking relays, and the documents it
 > holds hang until it is restarted.
