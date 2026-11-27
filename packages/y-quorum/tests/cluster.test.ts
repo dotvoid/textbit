@@ -273,7 +273,8 @@ describe('more than one node', () => {
     const raw = await RawClient.connect(Number(new URL(a.url).port))
     const realNow = Date.now
     Date.now = () => realNow() - 10 * 60_000
-    const old = nodeToken('shared between the nodes', { principal: people.alice, namespaces: '*' })
+    const old = nodeToken('shared between the nodes', { principal: people.alice, namespaces: '*' },
+      { from: 'b', to: 'a' })
     Date.now = realNow
     raw.send(ToServer.HELLO, { protocol: PROTOCOL_VERSION, token: old })
     expect((await raw.next(ToClient.REFUSED)).header.code).toBe('unauthenticated')

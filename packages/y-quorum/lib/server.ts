@@ -84,6 +84,10 @@ function openIssue(header: Headers[typeof ToServer.OPEN]): string | undefined {
 
 /** Bytes waiting to reach one client before it is let go of, as too slow */
 const SLOW_READER = 32 * 1024 * 1024
+// The largest frame before HELLO: a HELLO with any sensible token fits
+const GREETING_FRAME = 16 * 1024
+// Namespaces one connection may follow the presence of
+const MAX_FOLLOWING = 100
 
 /** History entries read from storage at a time, for an export */
 const HISTORY_PAGE = 500
@@ -100,6 +104,8 @@ interface Connection extends Peer {
   alive: boolean
   /** Relays to other nodes, by their address, and which openings go through which */
   relays: Map<string, Promise<Relay>>
+  /** The node each relay goes to, by address */
+  relayHolders: Map<string, string>
   remote: Map<number, Relay>
   /** Another node, by the secret the nodes share: a relay for a client, or a link */
   fromNode?: boolean
@@ -149,6 +155,8 @@ export function createServer(options: ServerOptions): QuorumServer {
   const keyOf = (namespace: string, id: string) => `${namespace}\u0000${id}`
   const report = (error: unknown, context: ErrorContext) => reportError(options, error, context)
   let sockets: WebSocketServer | undefined
+  // HELLOs whose token is being checked
+  let greetings = 0
   let http: HttpServer | undefined
   // More than one node: documents held by lease, renewed while they are here
   // More than one node only on a store that keeps leases and refuses stale writes:
@@ -456,7 +464,7 @@ export function createServer(options: ServerOptions): QuorumServer {
   async function forward(connection: Connection, header: Headers[typeof ToServer.OPEN], vector: Uint8Array, lease: Lease) {
     let current: 'here' | Lease = lease
     while (current !== 'here') {
-      const relay = await relayTo(connection, current.address).catch(() => undefined)
+      const relay = await relayTo(connection, current).catch(() => undefined)
       if (!connections.has(connection)) {
         return // the client left meanwhile; its relays are closed as they come
       }
@@ -484,15 +492,17 @@ export function createServer(options: ServerOptions): QuorumServer {
   }
 
   // One relay per connection and node: everything it opens there goes through it
-  function relayTo(connection: Connection, address: string): Promise<Relay> {
+  function relayTo(connection: Connection, { holder, address }: Lease): Promise<Relay> {
     let relay = connection.relays.get(address)
     if (!relay) {
       relay = openRelay(address, options.nodeSecret ?? '', connection.auth!, (frame) => connection.send(frame), () => {
         connection.relays.delete(address)
+        connection.relayHolders.delete(address)
         // The other node is gone: the client reconnects and finds its documents anew
         connection.drop?.()
-      }, tlsForNodes)
+      }, { from: node!.id, to: holder, ...tlsForNodes })
       connection.relays.set(address, relay)
+      connection.relayHolders.set(address, holder)
       relay.then((open) => {
         // Made after the client left: nothing else would close it
         if (!connections.has(connection)) {
@@ -597,6 +607,7 @@ export function createServer(options: ServerOptions): QuorumServer {
       presenceSent: Promise.resolve(),
       alive: true,
       relays: new Map(),
+      relayHolders: new Map(),
       remote: new Map(),
       // 1012: the service restarts; the client comes back
       drop: () => socket.close(1012, 'Come back: the document moved'),
@@ -624,6 +635,11 @@ export function createServer(options: ServerOptions): QuorumServer {
         ? new Uint8Array(data as ArrayBuffer)
         : new Uint8Array((data as Buffer).buffer, (data as Buffer).byteOffset, data.byteLength)
       connection.alive = true
+      // Until it says who it is, a socket gets no further than a HELLO needs
+      if (!connection.auth && bytes.length > GREETING_FRAME) {
+        refuse(connection, 'over-limit', 'Frame too large before HELLO', CloseCode.UNAUTHENTICATED)
+        return
+      }
       if (bytes.length > limits.frame) {
         refuse(connection, 'over-limit', 'Frame too large')
         return
@@ -684,6 +700,12 @@ export function createServer(options: ServerOptions): QuorumServer {
       if (!connection.greeting) {
         refuse(connection, 'unauthenticated', 'Say HELLO first', CloseCode.UNAUTHENTICATED)
       }
+      return
+    }
+    // A link is the other node speaking for itself: it passes on host messages
+    // and nothing more. Its token speaks for every namespace; a relay's, for one client.
+    if (connection.link && frame.type !== ToServer.NODE_MESSAGE && frame.type !== ToServer.PING) {
+      refuse(connection, 'not-allowed', 'A link between nodes sends node messages only')
       return
     }
     // A frame about a document whose OPEN is still being handled waits for it,
@@ -780,13 +802,14 @@ export function createServer(options: ServerOptions): QuorumServer {
   // Links to other nodes for what the server itself sends them, by address
   const nodeLinks = new Map<string, Promise<Relay>>()
 
-  function linkTo(address: string): Promise<Relay> {
+  function linkTo({ holder, address }: Lease): Promise<Relay> {
     let link = nodeLinks.get(address)
     if (!link) {
       const self: Principal = { kind: 'service', id: `node:${node!.id}`, name: `Node ${node!.id}` }
       const auth = { principal: self, namespaces: '*' as const, agents: false }
       link = openRelay(address, options.nodeSecret!, auth,
-        () => undefined, () => nodeLinks.delete(address), { link: true, ...tlsForNodes })
+        () => undefined, () => nodeLinks.delete(address),
+        { from: node!.id, to: holder, link: true, ...tlsForNodes })
       nodeLinks.set(address, link)
       link.catch(() => nodeLinks.delete(address))
     }
@@ -808,7 +831,7 @@ export function createServer(options: ServerOptions): QuorumServer {
       return
     }
     const frame = encodeFrame(ToServer.NODE_MESSAGE, { namespace, id, message })
-    ;(await linkTo(lease.address)).send(frame)
+    ;(await linkTo(lease)).send(frame)
   }
 
   async function hello(connection: Connection, header: Headers[typeof ToServer.HELLO]) {
@@ -822,10 +845,17 @@ export function createServer(options: ServerOptions): QuorumServer {
         CloseCode.PRINCIPAL_CHANGED)
       return
     }
+    // Tokens being checked at once are limited: past it, come back later
+    if (greetings >= (options.maxGreetings ?? 200)) {
+      refuse(connection, 'unavailable', 'Too many connections saying hello; try again',
+        CloseCode.TRY_AGAIN)
+      return
+    }
     // Another node speaking for a client is who it says, by the secret they share
-    const fromNode = readNodeToken(options.nodeSecret, header.token)
+    const fromNode = readNodeToken(options.nodeSecret, header.token, node?.id)
     let auth: Authenticated | null
     connection.greeting = true
+    greetings++
     try {
       auth = fromNode?.auth ?? await inTime(options.authenticate(header.token, connection.request), 'authenticate')
     } catch (error) {
@@ -835,6 +865,7 @@ export function createServer(options: ServerOptions): QuorumServer {
       return
     } finally {
       connection.greeting = false
+      greetings--
     }
     if (!auth || expired(auth)) {
       refuse(connection, 'unauthenticated', 'The token was refused', CloseCode.UNAUTHENTICATED)
@@ -859,15 +890,15 @@ export function createServer(options: ServerOptions): QuorumServer {
   // A fresh token: the same principal, maybe other rights
   async function renew(connection: Connection, token: string) {
     // A relay renews with a node's token, as it began with one
-    const node = readNodeToken(options.nodeSecret, token)
+    const claim = readNodeToken(options.nodeSecret, token, node?.id)
     // A node's token renews a node's connection only, and a client's a client's
-    if (Boolean(node) !== Boolean(connection.fromNode) || (node && node.link !== connection.link)) {
+    if (Boolean(claim) !== Boolean(connection.fromNode) || (claim && claim.link !== connection.link)) {
       refuse(connection, 'unauthenticated', 'The token was refused', CloseCode.UNAUTHENTICATED)
       return
     }
     let auth: Authenticated | null
     try {
-      auth = node?.auth ?? await inTime(options.authenticate(token, connection.request), 'authenticate')
+      auth = claim?.auth ?? await inTime(options.authenticate(token, connection.request), 'authenticate')
     } catch (error) {
       // Not checked: the connection goes on as it was, and the client may renew again
       report(error, { during: 'authenticate' })
@@ -898,8 +929,11 @@ export function createServer(options: ServerOptions): QuorumServer {
     }
     // Relays to other nodes speak with the new authentication from now on
     if (options.nodeSecret) {
-      const renewed = encodeFrame(ToServer.TOKEN, { token: nodeToken(options.nodeSecret, auth) })
-      for (const relay of connection.relays.values()) {
+      for (const [address, relay] of connection.relays) {
+        const to = connection.relayHolders.get(address) ?? ''
+        const renewed = encodeFrame(ToServer.TOKEN, {
+          token: nodeToken(options.nodeSecret, auth, { from: node?.id ?? '', to })
+        })
         void relay.then((open) => open.send(renewed), () => undefined)
       }
     }
@@ -939,7 +973,7 @@ export function createServer(options: ServerOptions): QuorumServer {
   function expireAt(connection: Connection, auth: Authenticated) {
     clearTimeout(connection.expiry)
     connection.expiry = undefined
-    if (auth.expiresAt === undefined || connection.fromNode) {
+    if (auth.expiresAt === undefined || connection.link) {
       return
     }
     // Timers take at most about 24.8 days; a later expiry is looked at again then
@@ -1109,6 +1143,10 @@ export function createServer(options: ServerOptions): QuorumServer {
     if (!mayEnter(connection.auth!, header.namespace)) {
       return
     }
+    if (!connection.following.has(header.namespace) && connection.following.size >= MAX_FOLLOWING) {
+      refuse(connection, 'over-limit', `A connection follows at most ${MAX_FOLLOWING} namespaces`)
+      return
+    }
     connection.following.add(header.namespace)
     sendPresence(connection, header.namespace)
   }
@@ -1254,6 +1292,11 @@ export function createServer(options: ServerOptions): QuorumServer {
         // Closing began while the handshake went on
         if (closing) {
           ws.close(1012, 'The server is shutting down')
+          return
+        }
+        // Past maxConnections: come back later, before any work is done for it
+        if (connections.size >= (options.maxConnections ?? 20_000)) {
+          ws.close(CloseCode.TRY_AGAIN, 'Too many connections; try again')
           return
         }
         const connection = connect(ws, request)

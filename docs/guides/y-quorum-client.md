@@ -206,6 +206,9 @@ const stop = client.presence('team-1', (entries) => showWhoIsHere(entries))
 // [{ principal, namespace: 'team-1', id: 'plan-1', mode: 'editing', visible: true }]
 ```
 
+One connection follows at most 100 namespaces at once; past that, following another is
+refused with `over-limit`.
+
 A person with a document open is `reading` it until the app says otherwise:
 `handle.setMode('editing')`, or `handle.setMode('reading', false)` when the page is hidden.
 Watching does not count as presence.

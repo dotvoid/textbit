@@ -42,17 +42,20 @@ afterEach(async () => {
 
 describe('nodes over wss', () => {
   it.skipIf(!tls)('trust a certificate authority of their own, given as nodeTls', async () => {
-    server = createServer({ types: [note], storage: memory(), authenticate: () => null, nodeSecret: secret })
+    server = createServer({
+      types: [note], storage: memory(), authenticate: () => null, nodeSecret: secret,
+      node: { id: 'b', address: '' }
+    })
     https = createHttpsServer({ key: tls!.key, cert: tls!.cert })
     server.attach(https as unknown as HttpServer)
     await new Promise<void>((resolve) => https!.listen(0, resolve))
     const address = `wss://localhost:${(https.address() as AddressInfo).port}`
 
     // Without the authority, a self-signed node is not trusted
-    await expect(openRelay(address, secret, node, () => undefined, () => undefined, { link: true }))
+    await expect(openRelay(address, secret, node, () => undefined, () => undefined, { from: 'a', to: 'b', link: true }))
       .rejects.toBeDefined()
     const relay = await openRelay(address, secret, node, () => undefined, () => undefined,
-      { link: true, tls: { ca: tls!.cert } })
+      { from: 'a', to: 'b', link: true, tls: { ca: tls!.cert } })
     relay.close()
   })
 })
