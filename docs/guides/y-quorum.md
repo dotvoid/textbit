@@ -1006,6 +1006,18 @@ When a node goes away:
   node that takes the document. Restarted under the same `id`, it takes them back at once.
 - **Its clients reconnect,** to whichever node the load balancer gives them, and open their
   documents again. Changes not yet acknowledged are sent again; nothing a client typed is lost.
+- **Cut off from its store** while its network lives, a node notices its heartbeat has not got
+  through for `leaseTtl`: before another node takes its documents, it lets them go, so its
+  clients reconnect elsewhere, refuses openings as `unavailable`, and is not ready. Once the
+  store answers again, it is ready again. Give the database a statement timeout
+  (`statement_timeout`, or the pool's `query_timeout`) below `leaseTtl`, so a stuck query
+  fails rather than hangs.
+
+`listen` answers two paths for load balancers and orchestrators, with a status and nothing
+else: `/livez`, 200 while the process answers at all, never asking the store, so a database
+that is away does not get every node restarted; and `/readyz`, 200 while the node takes
+documents, 503 while it is closing or cut off from its store. With `attach`, serve
+`server.health()`, `{ live, ready }`, on paths of your own.
 
 Code in the server process (below) works on the node that holds the document. On another node,
 `transact`, `read` and the rest throw, naming the node that holds it; `send` passes the message
@@ -1026,10 +1038,10 @@ const { documents, connections, appends, namespaces } = server.stats()
 
 Rising `appends.p99` is the store slowing down; `stale` counts writes refused because another
 node took the document; `namespaces` shows a tenant taking more than its share of the node.
+With more than one node, `heartbeat.age` is how long ago the last heartbeat that got through
+was sent: nearing `leaseTtl`, the node is about to step down (`heartbeat.steppedDown`).
 
-> **Not yet:** presence per namespace shows only the clients on the follower's own node. A
-> node whose store stalls while its network lives keeps taking relays, and the documents it
-> holds hang until it is restarted.
+> **Not yet:** presence per namespace shows only the clients on the follower's own node.
 
 ## Code in the server process
 

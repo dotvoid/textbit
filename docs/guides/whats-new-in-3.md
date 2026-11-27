@@ -161,8 +161,11 @@ process and a SQLite file run everything. See [y-quorum](./y-quorum.md) and
 - **The log is a stream.** `storage.changes(after)` reads every write, record, creation and
   deletion in the order stored, from a position a consumer keeps, to feed search indexes,
   exports and other systems.
-- **More than one node.** Each document is held by one node at a time, under a lease. The other
-  nodes pass its traffic on, and take it over when its node shuts down or stops renewing.
+- **More than one node.** Each document is held by one node at a time, under a lease kept by
+  the node's heartbeat, one write a round however many documents it holds. The other nodes
+  pass its traffic on, and take it over within seconds when its node shuts down or dies; a
+  node cut off from its store steps down by itself. `/livez` and `/readyz` tell load balancers,
+  and `server.stats()` tells operators, what a node is doing.
 
 ## Accessibility
 
@@ -228,7 +231,4 @@ What the 3.0 work has left open, to come in later releases:
 - **Hosts and clients.** The client giving up documents it has not used in a while; an HTTP
   API for writers in other processes; comment events and mentions; an outbox that keeps each
   consumer's position in the stream.
-- **More than one node.** Presence per namespace sees only the node a follower is on. A node
-  whose storage stalls while its network lives keeps taking traffic, and its documents hang until
-  it restarts. After a token is renewed, traffic passed on to other nodes keeps the
-  authentication it began with.
+- **More than one node.** Presence per namespace sees only the node a follower is on.

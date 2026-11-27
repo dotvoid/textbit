@@ -717,6 +717,13 @@ export interface ServerStats {
   }
   /** The namespaces with the most documents loaded and openings here, busiest first */
   namespaces: Array<{ namespace: string, documents: number, openings: number }>
+  /** With more than one node: its heartbeat */
+  heartbeat?: {
+    /** Milliseconds since the last heartbeat that got through was sent: past `leaseTtl`, it steps down */
+    age: number
+    /** Whether it has stepped down, cut off from its store */
+    steppedDown: boolean
+  }
 }
 
 export interface QuorumServer {
@@ -805,4 +812,10 @@ export interface QuorumServer {
   close(): Promise<void>
   /** What this node is doing now, for an operator: cheap, and asks nothing of the store */
   stats(): ServerStats
+  /**
+   * Whether the node answers (`live`, always while it runs) and takes documents
+   * (`ready`): not closing, and with more than one node, in touch with its store.
+   * `listen` serves them as `/livez` and `/readyz`, 200 or 503; with `attach`, serve them yourself.
+   */
+  health(): { live: boolean, ready: boolean }
 }
