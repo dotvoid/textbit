@@ -9,6 +9,16 @@ The goals: a node that dies costs seconds of waiting, never work; no tenant can 
 others; the history stays whole through every change of hands; other systems can follow each
 tenant's changes.
 
+Built on 27 November 2026, each with a test that fails without it: items 1 to 7, 9 and 10 as
+below; item 8 as measured; item 11's deleting, with moving old log entries to S3 still waiting.
+
+Still open from the reviews: a periodic check of every document's chain, reported when broken;
+`prune` taking the epoch itself rather than relying on the checkpoint before it; node and
+namespace in every `onError` context; a runbook (finding a document's holder, forcing a move,
+what 1012 and 1013 mean to clients); guidance on pool size per node; relays between nodes per
+client, to measure under load; and, from the first release on, stores that accept the tables
+of the version before, so a format change needs no downtime.
+
 ## In order
 
 1. **Close the holes in node trust and before authentication.** A link between nodes may send
