@@ -32,11 +32,19 @@ it('carries the load', async () => {
   let storage: Storage = memory()
   // Database statements of every kind, counted where the store is asked
   let statements = 0
+  // By what they do: the first words and the tables they name
+  const kinds = new Map<string, number>()
+  let counting = false
   if (store === 'pglite') {
     const pg = new PGlite()
     storage = postgres({
       query: (text: string, params?: unknown[]) => {
-        statements++
+        if (counting) {
+          statements++
+          const tables = [...new Set(text.match(/y_quorum"?\.(\w+)/g) ?? [])].join(' ')
+          const kind = `${text.trim().split(/\s+/)[0]} ${tables}`
+          kinds.set(kind, (kinds.get(kind) ?? 0) + 1)
+        }
         return pg.query(text, params)
       }
     } as Parameters<typeof postgres>[0])
@@ -74,6 +82,7 @@ it('carries the load', async () => {
   }
 
   const start = Date.now()
+  counting = true
   let writes = 0
   const ticks = setInterval(() => {
     for (let i = 0; i < Math.round(writers * rate / 10); i++) {
@@ -100,6 +109,7 @@ it('carries the load', async () => {
     settledInMs: Date.now() - settle,
     heapPerDocumentKiB: Math.round((heapAfter - heapBefore) / documents / 1024),
     statementsPerWrite: store === 'pglite' ? Math.round(statements / Math.max(1, writes) * 10) / 10 : undefined,
+    statementKinds: Object.fromEntries([...kinds].sort((a, b) => b[1] - a[1]).slice(0, 12)),
     perNode: fleet.nodes.map((node) => ({ id: node.id, ...node.server.stats() }))
   }, null, 2) + "\n")
 

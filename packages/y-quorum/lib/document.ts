@@ -288,6 +288,8 @@ export class DocumentOwner {
   private settleFailures = 0
   private saves: Save[] = []
 
+  // Whose each client id is, as far as known: claims never change while the document lives
+  private readonly holders = new Map<number, string>()
   // About how many bytes the document takes, and the most its namespace allows
   private bytes = 0
   private readonly maxBytes: number
@@ -495,7 +497,7 @@ export class DocumentOwner {
         const caps = opening.capabilities
         const writes = caps.write || (caps.comments ?? 'none') !== 'none' || (caps.suggestions ?? 'none') !== 'none'
         const holder = writes
-          ? (await this.storage.claimClient(this.namespace, this.id, header.clientId, actorKey(opening.peer.principal)) ? 'mine' : 'other')
+          ? (await this.claim(header.clientId, actorKey(opening.peer.principal)) ? 'mine' : 'other')
           : await this.holderOf(header.clientId, actorKey(opening.peer.principal))
         const own = holder !== 'other'
         // Its id held for it, now or from before: someone who has written here,
@@ -611,7 +613,7 @@ export class DocumentOwner {
     try {
       // Taken: now its new client ids are its writer's
       for (const client of judgement.claims ?? []) {
-        if (!(await this.storage.claimClient(this.namespace, this.id, client, actorKey(opening.peer.principal)))) {
+        if (!(await this.claim(client, actorKey(opening.peer.principal)))) {
           this.shadows.set(judgement.layer, this.copy(judgement.layer))
           this.sendTo(opening, ToClient.REJECTED, { ref: opening.ref, seq: header.seq, code: 'not-allowed', reason: 'The update writes under a client id held by someone else' }, update)
           return 'refused'
@@ -1191,14 +1193,33 @@ export class DocumentOwner {
     return this.lost
   }
 
-  // Whose a client id is: the principal's, nobody's yet, or someone else's
+  // Whose a client id is: the principal's, nobody's yet, or someone else's. A
+  // claim never changes while the document lives: once known, it is not asked again.
   private async holderOf(client: number, principal: string): Promise<'mine' | 'free' | 'other'> {
-    if (this.storage.clientHolder) {
-      const holder = await this.storage.clientHolder(this.namespace, this.id, client)
-      return holder === undefined ? 'free' : holder === principal ? 'mine' : 'other'
+    let holder = this.holders.get(client)
+    if (holder === undefined && this.storage.clientHolder) {
+      holder = await this.storage.clientHolder(this.namespace, this.id, client)
+      if (holder !== undefined) {
+        this.holders.set(client, holder)
+      }
+    } else if (holder === undefined) {
+      // A store that cannot only look claims as it checks
+      return (await this.claim(client, principal)) ? 'mine' : 'other'
     }
-    // A store that cannot only look claims as it checks
-    return (await this.storage.claimClient(this.namespace, this.id, client, principal)) ? 'mine' : 'other'
+    return holder === undefined ? 'free' : holder === principal ? 'mine' : 'other'
+  }
+
+  // Claims a client id for a principal: true when it is theirs, now or from before
+  private async claim(client: number, principal: string): Promise<boolean> {
+    const known = this.holders.get(client)
+    if (known !== undefined) {
+      return known === principal
+    }
+    const mine = await this.storage.claimClient(this.namespace, this.id, client, principal)
+    if (mine) {
+      this.holders.set(client, principal)
+    }
+    return mine
   }
 
   // Who suggested what an accept or a rejection takes: both stay on record,
