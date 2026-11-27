@@ -999,8 +999,12 @@ await server.listen(1234)
 
 When a node goes away:
 
-- **Shut down with `server.close()`,** it lets its documents go at once, and the next node
-  asked takes them.
+- **Shut down with `server.close()`,** it is not ready from that moment, sends its clients
+  away to reconnect elsewhere, and stores its documents several at a time, letting each go as
+  soon as it is stored, for the next node asked to take at once. Its heartbeat goes on
+  meanwhile, so no other node takes a document half stored. For a rolling deploy, let the load
+  balancer see `/readyz` fail before the process is told to stop (in Kubernetes, a `preStop`
+  sleep of a few seconds), and give it a grace period long enough to store what it holds.
 - **Crashed or unreachable,** its documents move once its heartbeat is `leaseTtl` old (5
   seconds by default). Openings forwarded to it wait for that and are then served by the
   node that takes the document. Restarted under the same `id`, it takes them back at once.

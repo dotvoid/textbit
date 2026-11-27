@@ -89,6 +89,8 @@ const SLOW_READER = 32 * 1024 * 1024
 const GREETING_FRAME = 16 * 1024
 // Namespaces one connection may follow the presence of
 const MAX_FOLLOWING = 100
+// Documents stored at once while a node closes
+const UNLOADING_AT_ONCE = 8
 
 /** History entries read from storage at a time, for an export */
 const HISTORY_PAGE = 500
@@ -1571,20 +1573,26 @@ export function createServer(given: ServerOptions): QuorumServer {
       for (const link of nodeLinks.values()) {
         void link.then((open) => open.close(), () => undefined)
       }
-      // No more heartbeats: a node shutting down lets its documents go
-      clearInterval(beats)
       for (const connection of connections) {
         connection.socket.close()
       }
-      // Each document stored as best it can be: one failing stops none of the others
-      for (const pending of owners.values()) {
-        const owner = await pending.catch(() => undefined)
+      // Each document stored as best it can be, several at a time, and let go as
+      // soon as it is, for another node to take at once. The heartbeat goes on
+      // meanwhile, so those still being stored are not taken half done.
+      const pending = [...owners.values()]
+      const next = async (): Promise<void> => {
+        const owner = await pending.shift()?.catch(() => undefined)
         if (owner) {
           await owner.unload().catch((error: unknown) =>
             report(error, { during: 'unload', namespace: owner.namespace, id: owner.id }))
           letGo(owner)
         }
+        if (pending.length) {
+          await next()
+        }
       }
+      await Promise.all(Array.from({ length: Math.min(UNLOADING_AT_ONCE, pending.length) }, next))
+      clearInterval(beats)
       owners.clear()
       await Promise.allSettled([...unloads.values()])
       await new Promise<void>((resolve) => (sockets ? sockets.close(() => resolve()) : resolve()))
