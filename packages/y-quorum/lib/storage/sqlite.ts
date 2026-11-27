@@ -82,8 +82,11 @@ export function sqlite(file: string): Storage {
     );
     CREATE TABLE IF NOT EXISTS leases (
       namespace TEXT NOT NULL, id TEXT NOT NULL,
-      holder TEXT NOT NULL, address TEXT NOT NULL, epoch INTEGER NOT NULL, until INTEGER NOT NULL,
+      holder TEXT NOT NULL, instance TEXT NOT NULL, address TEXT NOT NULL, epoch INTEGER NOT NULL,
       PRIMARY KEY (namespace, id)
+    );
+    CREATE TABLE IF NOT EXISTS nodes (
+      id TEXT PRIMARY KEY, instance TEXT NOT NULL, until INTEGER NOT NULL
     );
     CREATE TABLE IF NOT EXISTS deleted (
       namespace TEXT NOT NULL, id TEXT NOT NULL, at INTEGER NOT NULL, by_ TEXT,
@@ -137,8 +140,19 @@ export function sqlite(file: string): Storage {
   const loadVersions = db.prepare('SELECT info FROM versions WHERE namespace = ? AND id = ? ORDER BY seq, rowid')
   const loadVersionState = db.prepare('SELECT state FROM versions WHERE namespace = ? AND id = ? AND version_id = ?')
   const findClaim = db.prepare('SELECT principal FROM claims WHERE namespace = ? AND id = ? AND client = ?')
-  const findLease = db.prepare('SELECT holder, address, epoch, until FROM leases WHERE namespace = ? AND id = ?')
+  // A lease is held while its holder, as the instance that took it, is alive in `nodes`
+  const findLease = db.prepare(`
+    SELECT l.holder, l.instance, l.address, l.epoch,
+      CASE WHEN n.instance = l.instance AND n.until > ? THEN n.until ELSE 0 END AS until
+    FROM leases l LEFT JOIN nodes n ON n.id = l.holder
+    WHERE l.namespace = ? AND l.id = ?`)
   const putLease = db.prepare('INSERT OR REPLACE INTO leases VALUES (?, ?, ?, ?, ?, ?)')
+  const beat = db.prepare('INSERT OR REPLACE INTO nodes VALUES (?, ?, ?)')
+  type LeaseRow = Lease & { instance: string }
+  const leaseRow = (namespace: string, id: string) =>
+    findLease.get(Date.now(), namespace, id) as LeaseRow | undefined
+  const shown = ({ holder, address, epoch, until }: LeaseRow): Lease =>
+    ({ holder, address, epoch, until: holder ? until : 0 })
   const insertClaim = db.prepare('INSERT INTO claims VALUES (?, ?, ?, ?)')
 
   function transaction(work: () => void) {
@@ -156,7 +170,7 @@ export function sqlite(file: string): Storage {
   // noticed it was deleted writes is not kept
   // Fenced: a node whose lease passed to another writes nothing
   function fence(namespace: string, id: string, epoch: number | undefined) {
-    if (epoch !== undefined && (findLease.get(namespace, id) as Lease | undefined)?.epoch !== epoch) {
+    if (epoch !== undefined && leaseRow(namespace, id)?.epoch !== epoch) {
       throw new StaleLease(namespace, id)
     }
   }
@@ -307,26 +321,40 @@ export function sqlite(file: string): Storage {
     lease: async (namespace, id, node, ttl) => {
       let lease: Lease | undefined
       transaction(() => {
-        const now = Date.now()
-        const current = findLease.get(namespace, id) as Lease | undefined
-        if (!current || current.until <= now) {
-          lease = { holder: node.id, address: node.address, epoch: (current?.epoch ?? 0) + 1, until: now + ttl }
-        } else if (current.holder === node.id) {
-          lease = { ...current, address: node.address, until: now + ttl }
-        } else {
-          lease = { ...current }
-          return
+        const current = leaseRow(namespace, id)
+        const mine = current?.holder === node.id && current.instance === node.instance
+        // A node restarted under the same id takes its own at once
+        const restarted = current?.holder === node.id && !mine
+        if (!current || (!mine && (restarted || !current.holder || !current.until))) {
+          putLease.run(namespace, id, node.id, node.instance, node.address, (current?.epoch ?? 0) + 1)
+        } else if (mine) {
+          putLease.run(namespace, id, node.id, node.instance, node.address, current.epoch)
         }
-        putLease.run(namespace, id, lease.holder, lease.address, lease.epoch, lease.until)
+        beat.run(node.id, node.instance, Date.now() + ttl)
+        lease = shown(leaseRow(namespace, id)!)
       })
       return lease!
     },
+    heartbeat: async (node, ttl, held) => {
+      const lost: Array<{ namespace: string, id: string }> = []
+      transaction(() => {
+        beat.run(node.id, node.instance, Date.now() + ttl)
+        for (const { namespace, id, epoch } of held) {
+          const lease = leaseRow(namespace, id)
+          if (!lease || lease.holder !== node.id || lease.instance !== node.instance || lease.epoch !== epoch) {
+            lost.push({ namespace, id })
+          }
+        }
+      })
+      return lost
+    },
     leaseOf: async (namespace, id) => {
-      const lease = findLease.get(namespace, id) as Lease | undefined
-      return lease && { ...lease }
+      const lease = leaseRow(namespace, id)
+      return lease && shown(lease)
     },
     releaseLease: async (namespace, id, node) => {
-      db.prepare('UPDATE leases SET until = 0 WHERE namespace = ? AND id = ? AND holder = ?').run(namespace, id, node)
+      db.prepare("UPDATE leases SET holder = '', instance = '' WHERE namespace = ? AND id = ? AND holder = ?")
+        .run(namespace, id, node)
     },
     prune: async (namespace, id, { before, upTo }) => {
       transaction(() => {
@@ -444,7 +472,7 @@ export function sqlite(file: string): Storage {
       // The lease ended first, with the next epoch: a node still holding the
       // document writes nothing more to it
       // All at once: nobody takes the lease and writes between the two
-      const fence = "UPDATE leases SET holder = '', address = '', epoch = epoch + 1, until = 0"
+      const fence = "UPDATE leases SET holder = '', instance = '', address = '', epoch = epoch + 1"
       const tables = [
         'documents', 'layer_checkpoints', 'log', 'records', 'versions', 'history', 'claims', 'people',
         'pruned'

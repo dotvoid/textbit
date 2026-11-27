@@ -214,6 +214,7 @@ export function s3(inner: Storage, bucket: S3Bucket, options: S3Options = {}): S
     // What the inner store keeps that has no blobs passes straight through
     ...passed('clientHolder'),
     ...passed('lease'),
+    ...passed('heartbeat'),
     ...passed('leaseOf'),
     ...passed('releaseLease'),
     ...(inner.fencing ? { fencing: true } : {}),

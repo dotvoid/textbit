@@ -10,7 +10,7 @@ describe('deleting a held document', () => {
   const entry = {
     seq: 1, at: 0, layer: 'content' as const, actor: { by: 'person:alice' }, update: new Uint8Array()
   }
-  const node = { id: 'n1', address: 'ws://n1' }
+  const node = { id: 'n1', address: 'ws://n1', instance: 'n1-1' }
 
   it.each([['memory', () => memory()], ['SQLite', () => sqlite(':memory:')]] as const)(
     'ends the lease with the next epoch in %s, so its holder writes nothing more',
@@ -36,9 +36,9 @@ describe('a lease passed on', () => {
     async (_name, make) => {
       const store = make()
       await store.create('news', 'd-1', meta, { states: {} })
-      const old = await store.lease!('news', 'd-1', { id: 'n1', address: 'ws://n1' }, 60_000)
+      const old = await store.lease!('news', 'd-1', { id: 'n1', address: 'ws://n1', instance: 'n1-1' }, 60_000)
       await store.releaseLease!('news', 'd-1', 'n1')
-      const taken = await store.lease!('news', 'd-1', { id: 'n2', address: 'ws://n2' }, 60_000)
+      const taken = await store.lease!('news', 'd-1', { id: 'n2', address: 'ws://n2', instance: 'n2-1' }, 60_000)
       const history = {
         doc: 'news/d-1', seq: 1, from: 0, to: 0, layer: 'content' as const, at: 0, until: 0,
         actor: { by: 'person:alice' }, kind: 'edit' as const, payloadHash: 'p', prevHash: 'g', hash: 'h'
@@ -70,16 +70,16 @@ describe('a lease passed on', () => {
 
 describe('a lease run out', () => {
   const meta = { type: 'example/plan', incarnation: 'i', createdAt: 0 }
-  const node = { id: 'n1', address: 'ws://n1' }
+  const node = { id: 'n1', address: 'ws://n1', instance: 'n1-1' }
 
   it.each([['memory', () => memory()], ['SQLite', () => sqlite(':memory:')]] as const)(
-    'is taken again with the next epoch in %s, even by the node that had it',
+    'is kept, epoch and all, in %s by the node that had it when nobody took it meanwhile',
     async (_name, make) => {
       const store = make()
       await store.create('news', 'd-1', meta, { states: {} })
       const held = await store.lease!('news', 'd-1', node, 20)
       await new Promise((resolve) => setTimeout(resolve, 40))
-      expect((await store.lease!('news', 'd-1', node, 60_000)).epoch).toBe(held.epoch + 1)
+      expect((await store.lease!('news', 'd-1', node, 60_000)).epoch).toBe(held.epoch)
       await store.close?.()
     }
   )

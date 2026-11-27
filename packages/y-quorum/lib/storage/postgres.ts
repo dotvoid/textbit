@@ -101,11 +101,15 @@ export function postgresSchema(options: Pick<PostgresOptions, 'schema'> = {}): s
       namespace text NOT NULL, id text NOT NULL, client bigint NOT NULL,
       principal text NOT NULL,
       PRIMARY KEY (namespace, id, client))`,
-    // `until` is in milliseconds by the database's clock, which every node shares
+    // A lease is held while its holder, as the instance that took it, is alive in `nodes`
     `CREATE TABLE IF NOT EXISTS ${t('leases')} (
       namespace text NOT NULL, id text NOT NULL,
-      holder text NOT NULL, address text NOT NULL, epoch bigint NOT NULL, until bigint NOT NULL,
-      PRIMARY KEY (namespace, id))`
+      holder text NOT NULL, instance text NOT NULL, address text NOT NULL, epoch bigint NOT NULL,
+      PRIMARY KEY (namespace, id))`,
+    // A node's heartbeat: `until` in milliseconds by the database's clock, which every node shares.
+    // Written in place every round, so its pages keep room for that.
+    `CREATE TABLE IF NOT EXISTS ${t('nodes')} (
+      id text PRIMARY KEY, instance text NOT NULL, until bigint NOT NULL) WITH (fillfactor = 50)`
   ]
 }
 
@@ -114,7 +118,10 @@ function quoted(schema = 'y_quorum') {
 }
 
 type Row = Record<string, unknown>
-type Param = string | number | Uint8Array | null
+type Param = string | number | Uint8Array | null | string[] | number[]
+
+// Now, in milliseconds by the database's clock, which every node shares
+const NOW_MS = '(extract(epoch FROM clock_timestamp()) * 1000)::bigint'
 
 /**
  * Storage in Postgres. The caller passes the client and owns it: the adapter
@@ -234,6 +241,19 @@ export function postgres(db: PostgresClient, options: PostgresOptions = {}): Sto
       WHERE namespace = $1 AND id = $2 AND seq > $3 ORDER BY seq`,
     [namespace, id, from]
   )
+
+  // A lease, and until when its holder is alive: 0 when nobody holds it or its holder is not
+  const leaseRow = async (namespace: string, id: string): Promise<Row | undefined> => {
+    const [row] = await query(
+      `SELECT l.holder, l.address, l.epoch,
+        CASE WHEN l.holder <> '' AND n.instance = l.instance AND n.until > ${NOW_MS}
+          THEN n.until ELSE 0 END AS until
+      FROM ${t('leases')} l LEFT JOIN ${t('nodes')} n ON n.id = l.holder
+      WHERE l.namespace = $1 AND l.id = $2`,
+      [namespace, id]
+    )
+    return row
+  }
 
   return {
     load: async (namespace, id) => {
@@ -641,44 +661,68 @@ export function postgres(db: PostgresClient, options: PostgresOptions = {}): Sto
 
     fencing: true,
     lease: async (namespace, id, node, ttl) => {
-      // Taken when free or run out, with the next epoch, even by the node that
-      // had it; kept, with its epoch, by the node holding it.
-      // `excluded.until - ttl` is now by the database.
+      // The node's heartbeat renewed, and the lease taken when nobody holds it,
+      // it was let go, or its holder is not alive: with the next epoch. Kept,
+      // epoch and all, by its holder; taken from it, with the next, by the same
+      // node restarted (another instance). One statement, by the database's clock.
       const [taken] = await query(
-        `INSERT INTO ${t('leases')} AS l (namespace, id, holder, address, epoch, until)
-          VALUES ($1, $2, $3, $4, 1,
-            (extract(epoch FROM clock_timestamp()) * 1000)::bigint + $5::bigint)
+        `WITH now_ AS (SELECT ${NOW_MS} AS ms),
+        beat AS (
+          INSERT INTO ${t('nodes')} (id, instance, until) SELECT $3, $6, ms + $5::bigint FROM now_
+          ON CONFLICT (id) DO UPDATE SET instance = excluded.instance, until = excluded.until
+        ), taken AS (
+          INSERT INTO ${t('leases')} AS l (namespace, id, holder, instance, address, epoch)
+          VALUES ($1, $2, $3, $6, $4, 1)
           ON CONFLICT (namespace, id) DO UPDATE SET
-            epoch = CASE WHEN l.holder = excluded.holder AND l.until > excluded.until - $5::bigint
+            epoch = CASE WHEN l.holder = excluded.holder AND l.instance = excluded.instance
               THEN l.epoch ELSE l.epoch + 1 END,
-            holder = excluded.holder, address = excluded.address, until = excluded.until
-          WHERE l.holder = excluded.holder OR l.until <= excluded.until - $5::bigint
-          RETURNING holder, address, epoch, until`,
-        [namespace, id, node.id, node.address, ttl]
+            holder = excluded.holder, instance = excluded.instance, address = excluded.address
+          WHERE l.holder = excluded.holder OR l.holder = '' OR NOT EXISTS (
+            SELECT 1 FROM ${t('nodes')} n, now_
+            WHERE n.id = l.holder AND n.instance = l.instance AND n.until > now_.ms)
+          RETURNING holder, address, epoch
+        )
+        SELECT holder, address, epoch, (SELECT ms FROM now_) + $5::bigint AS until FROM taken`,
+        [namespace, id, node.id, node.address, ttl, node.instance]
       )
-      const [held] = taken ? [taken] : await query(
-        `SELECT holder, address, epoch, until FROM ${t('leases')} WHERE namespace = $1 AND id = $2`,
-        [namespace, id]
-      )
+      const held = taken ?? await leaseRow(namespace, id)
       if (!held) {
         throw new Error(`y-quorum: no lease on ${namespace}/${id}`)
       }
       return leaseOf(held)
     },
 
-    leaseOf: async (namespace, id) => {
-      const [held] = await query(
-        `SELECT holder, address, epoch, until FROM ${t('leases')} WHERE namespace = $1 AND id = $2`,
-        [namespace, id]
+    heartbeat: async (node, ttl, held) => {
+      // One write, the node's own row, and a read of what it holds
+      const lost = await query(
+        `WITH beat AS (
+          INSERT INTO ${t('nodes')} (id, instance, until) VALUES ($1, $2, ${NOW_MS} + $3::bigint)
+          ON CONFLICT (id) DO UPDATE SET instance = excluded.instance, until = excluded.until
+        )
+        SELECT h.namespace, h.id
+        FROM unnest($4::text[], $5::text[], $6::bigint[]) AS h(namespace, id, epoch)
+        LEFT JOIN ${t('leases')} l ON l.namespace = h.namespace AND l.id = h.id
+        WHERE l.id IS NULL OR l.holder <> $1 OR l.instance <> $2 OR l.epoch <> h.epoch`,
+        [
+          node.id, node.instance, ttl,
+          held.map((lease) => lease.namespace), held.map((lease) => lease.id),
+          held.map((lease) => lease.epoch)
+        ]
       )
+      return lost.map((row) => ({ namespace: str(row.namespace), id: str(row.id) }))
+    },
+
+    leaseOf: async (namespace, id) => {
+      const held = await leaseRow(namespace, id)
       return held && leaseOf(held)
     },
 
     releaseLease: async (namespace, id, node) => {
-      // Run out rather than removed: the epoch must keep growing, or a node that
+      // Let go rather than removed: the epoch must keep growing, or a node that
       // held an old lease could match a new one
       await query(
-        `UPDATE ${t('leases')} SET until = 0 WHERE namespace = $1 AND id = $2 AND holder = $3`,
+        `UPDATE ${t('leases')} SET holder = '', instance = ''
+          WHERE namespace = $1 AND id = $2 AND holder = $3`,
         [namespace, id, node]
       )
     },
@@ -697,7 +741,7 @@ export function postgres(db: PostgresClient, options: PostgresOptions = {}): Sto
       // Kept that each was deleted, so its id is not used again
       await query(
         `WITH fence AS (
-          UPDATE ${t('leases')} SET holder = '', address = '', epoch = epoch + 1, until = 0
+          UPDATE ${t('leases')} SET holder = '', instance = '', address = '', epoch = epoch + 1
           WHERE ${where}
         ), kept AS (
           INSERT INTO ${t('deleted')} (namespace, id, at, by_, incarnation, head_seq, head_hash)

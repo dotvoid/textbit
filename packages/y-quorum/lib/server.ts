@@ -36,7 +36,7 @@ import {
 } from '@dotvoid/y-quorum-client/model'
 import { DocumentOwner, viewOf, type Opening, type Peer } from './document'
 import type {
-  Actor, Authenticated, ContentView, CreateOptions, CreateResult, ErrorContext, Lease, QuorumServer,
+  Actor, Authenticated, ContentView, CreateOptions, CreateResult, ErrorContext, Lease, LiveNode, QuorumServer,
   ScopedServer,
   ServerOptions, ServerStats, ServerType,
   TransactResult
@@ -165,16 +165,21 @@ export function createServer(given: ServerOptions): QuorumServer {
   // More than one node: documents held by lease, renewed while they are here
   // More than one node only on a store that keeps leases and refuses stale writes:
   // otherwise two nodes could write one document, and nothing would say so
-  if (options.node && (!options.storage.lease || options.storage.fencing !== true)) {
+  if (options.node && (!options.storage.lease || !options.storage.heartbeat ||
+    options.storage.fencing !== true)) {
     throw new Error('y-quorum: a node needs a storage with leases that refuses stale writes ' +
-      '(lease and fencing: true), such as sqlite or postgres')
+      '(lease, heartbeat and fencing: true), such as sqlite or postgres')
   }
   const node = options.node
   if (node && !options.nodeSecret) {
     throw new Error('y-quorum: a node needs `nodeSecret`, the secret the nodes share')
   }
-  const ttl = options.leaseTtl ?? 10000
-  const renewals = new Map<string, ReturnType<typeof setInterval>>()
+  const ttl = options.leaseTtl ?? 5000
+  // This start of the node: a restarted node is another instance, and takes its documents back
+  const instance = randomUUID()
+  const self = (): LiveNode => ({ id: node!.id, address: node!.address, instance })
+  // Documents held here, kept alive by the node's heartbeat
+  const held = new Map<string, DocumentOwner>()
   // The epoch of a lease just taken here, for the owner loaded under it
   const taken = new Map<string, number>()
 
@@ -214,8 +219,7 @@ export function createServer(given: ServerOptions): QuorumServer {
     // have been. Whoever comes back loads it afresh.
     const key = keyOf(namespace, id)
     owner.onLost = () => {
-      clearInterval(renewals.get(key))
-      renewals.delete(key)
+      held.delete(key)
       void owners.get(key)?.then((current) => {
         if (current === owner) {
           owners.delete(key)
@@ -408,7 +412,7 @@ export function createServer(given: ServerOptions): QuorumServer {
 
   /** Where a document is held: here, or by the lease of another node */
   async function place(namespace: string, id: string): Promise<'here' | Lease> {
-    const lease = await options.storage.lease!(namespace, id, node!, ttl)
+    const lease = await options.storage.lease!(namespace, id, self(), ttl)
     if (lease.holder !== node!.id) {
       return lease
     }
@@ -416,35 +420,62 @@ export function createServer(given: ServerOptions): QuorumServer {
     return 'here'
   }
 
-  // A document loaded here: held by its lease, renewed while it is here
+  // A document loaded here: held by its lease, kept alive by the node's heartbeat
   function hold(owner: DocumentOwner) {
     const key = keyOf(owner.namespace, owner.id)
-    const renew = async () => {
-      const lease = await options.storage.lease!(owner.namespace, owner.id, node!, ttl)
-      if (lease.holder !== node!.id || (owner.epoch !== undefined && lease.epoch !== owner.epoch)) {
-        // Taken again here with a new epoch: the lease ran out, or the document
-        // was deleted on another node, which ends its lease
-        if (lease.holder === node!.id && !(await options.storage.load(owner.namespace, owner.id))) {
-          owner.closeAll('gone', 'The document was deleted')
-          void options.storage.releaseLease?.(owner.namespace, owner.id, node!.id)
-            ?.catch((error: unknown) => leaseFailed(owner, error, 'release-lease'))
-        }
-        owner.giveUp()
-        return
-      }
-      owner.epoch = lease.epoch
+    held.set(key, owner)
+    if (owner.epoch !== undefined) {
+      return
     }
-    void renew().catch((error: unknown) => {
+    // Loaded without the epoch of the lease it was placed under: take it now
+    void options.storage.lease!(owner.namespace, owner.id, self(), ttl).then((lease) => {
+      if (lease.holder === node!.id) {
+        owner.epoch = lease.epoch
+      } else {
+        owner.giveUp()
+      }
+    }, (error: unknown) => {
       leaseFailed(owner, error, 'take-lease')
       owner.giveUp()
     })
-    clearInterval(renewals.get(key))
-    // One renewal failing is not yet the lease lost: the next may get through
-    const timer = setInterval(() => void renew().catch((error: unknown) =>
-      leaseFailed(owner, error, 'renew-lease')), Math.max(50, ttl / 3))
-    timer.unref?.()
-    renewals.set(key, timer)
   }
+
+  // One heartbeat a round keeps the node alive, and with it every lease it
+  // holds; it says which documents the node lost meanwhile
+  let beating = false
+  async function heartbeat() {
+    if (beating || !node) {
+      return
+    }
+    beating = true
+    try {
+      const owners = [...held.values()].filter((owner) => owner.epoch !== undefined)
+      const lost = await options.storage.heartbeat!(self(), ttl, owners.map((owner) =>
+        ({ namespace: owner.namespace, id: owner.id, epoch: owner.epoch! })))
+      for (const { namespace, id } of lost) {
+        const owner = held.get(keyOf(namespace, id))
+        if (owner) {
+          await lost1(owner)
+        }
+      }
+    } catch (error) {
+      // One heartbeat failing is not yet the leases lost: the next may get through
+      report(error, { during: 'heartbeat' })
+    } finally {
+      beating = false
+    }
+  }
+
+  // A document this node no longer holds: taken by another, or deleted, which ends its lease
+  async function lost1(owner: DocumentOwner) {
+    if (!(await options.storage.load(owner.namespace, owner.id))) {
+      owner.closeAll('gone', 'The document was deleted')
+    }
+    owner.giveUp()
+  }
+
+  const beats = node ? setInterval(() => void heartbeat(), Math.max(50, ttl / 3)) : undefined
+  beats?.unref?.()
 
   function leaseFailed(owner: DocumentOwner, error: unknown, during: string) {
     report(error, { during, namespace: owner.namespace, id: owner.id })
@@ -452,8 +483,7 @@ export function createServer(given: ServerOptions): QuorumServer {
 
   function letGo(owner: DocumentOwner) {
     const key = keyOf(owner.namespace, owner.id)
-    clearInterval(renewals.get(key))
-    renewals.delete(key)
+    held.delete(key)
     if (node && !owner.isLost) {
       void options.storage.releaseLease?.(owner.namespace, owner.id, node.id)
         ?.catch((error: unknown) => leaseFailed(owner, error, 'release-lease'))
@@ -1488,10 +1518,8 @@ export function createServer(given: ServerOptions): QuorumServer {
       for (const link of nodeLinks.values()) {
         void link.then((open) => open.close(), () => undefined)
       }
-      // Leases are no longer renewed: a node shutting down lets its documents go
-      for (const timer of renewals.values()) {
-        clearInterval(timer)
-      }
+      // No more heartbeats: a node shutting down lets its documents go
+      clearInterval(beats)
       for (const connection of connections) {
         connection.socket.close()
       }
