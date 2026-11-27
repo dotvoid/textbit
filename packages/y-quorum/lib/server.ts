@@ -442,16 +442,24 @@ export function createServer(given: ServerOptions): QuorumServer {
 
   // One heartbeat a round keeps the node alive, and with it every lease it
   // holds; it says which documents the node lost meanwhile
-  let beating = false
+  // When the heartbeat under way was sent; one hanging longer than a lease does not hold up the next
+  let beating: number | undefined
+  // When the last heartbeat that got through was sent, by the monotonic clock
+  let lastBeat = performance.now()
+  // Cut off from the store: documents let go, openings refused, not ready
+  let steppedDown = false
   async function heartbeat() {
-    if (beating || !node) {
+    const sent = performance.now()
+    if (!node || (beating !== undefined && sent - beating < ttl)) {
       return
     }
-    beating = true
+    beating = sent
     try {
       const owners = [...held.values()].filter((owner) => owner.epoch !== undefined)
       const lost = await options.storage.heartbeat!(self(), ttl, owners.map((owner) =>
         ({ namespace: owner.namespace, id: owner.id, epoch: owner.epoch! })))
+      lastBeat = Math.max(lastBeat, sent)
+      steppedDown = false
       for (const { namespace, id } of lost) {
         const owner = held.get(keyOf(namespace, id))
         if (owner) {
@@ -462,7 +470,9 @@ export function createServer(given: ServerOptions): QuorumServer {
       // One heartbeat failing is not yet the leases lost: the next may get through
       report(error, { during: 'heartbeat' })
     } finally {
-      beating = false
+      if (beating === sent) {
+        beating = undefined
+      }
     }
   }
 
@@ -474,7 +484,26 @@ export function createServer(given: ServerOptions): QuorumServer {
     owner.giveUp()
   }
 
-  const beats = node ? setInterval(() => void heartbeat(), Math.max(50, ttl / 3)) : undefined
+  // No heartbeat through for a whole lease: other nodes may take this one's
+  // documents any moment. It lets them go first, so its clients go elsewhere,
+  // and takes no more until the store answers again.
+  function stepDown() {
+    steppedDown = true
+    report(new Error(`y-quorum: node ${node!.id} has not reached its store for ${ttl} ms; ` +
+      'its documents are let go until it does'), { during: 'step-down' })
+    for (const owner of [...held.values()]) {
+      owner.giveUp()
+    }
+  }
+
+  function beat() {
+    if (!steppedDown && performance.now() - lastBeat > ttl) {
+      stepDown()
+    }
+    void heartbeat()
+  }
+
+  const beats = node ? setInterval(beat, Math.max(50, ttl / 3)) : undefined
   beats?.unref?.()
 
   function leaseFailed(owner: DocumentOwner, error: unknown, during: string) {
@@ -1105,6 +1134,10 @@ export function createServer(given: ServerOptions): QuorumServer {
     vector: Uint8Array,
     closed: (code: ReasonCode, reason: string) => void
   ): Promise<DocumentOwner | undefined> {
+    if (steppedDown) {
+      closed('unavailable', 'This node cannot reach its store now; try again')
+      return undefined
+    }
     if (node) {
       const where = await place(header.namespace, header.id)
       if (where !== 'here') {
@@ -1369,15 +1402,35 @@ export function createServer(given: ServerOptions): QuorumServer {
       documents: { loaded: owners.size, loading },
       connections: { open: connections.size, fromNodes, relays },
       appends: measured.appendStats(),
-      namespaces: busiest(namespaces)
+      namespaces: busiest(namespaces),
+      ...(node
+        ? { heartbeat: { age: Math.round(performance.now() - lastBeat), steppedDown } }
+        : {})
     }
   }
 
+  // Live while it answers at all; ready while it takes documents: not closing,
+  // and with more than one node, in touch with its store. Asks nothing of the store.
+  function health() {
+    return { live: true, ready: !closing && !steppedDown }
+  }
+
   const server: QuorumServer = {
+    health,
     stats,
     attach,
     listen: (port) => new Promise((resolve, reject) => {
-      http = createHttpServer((_request, response) => response.writeHead(404).end())
+      http = createHttpServer((request, response) => {
+        const path = new URL(request.url ?? '/', 'http://localhost').pathname
+        // For load balancers and orchestrators: nothing in them but the status
+        if (path === '/livez') {
+          response.writeHead(200).end()
+        } else if (path === '/readyz') {
+          response.writeHead(health().ready ? 200 : 503).end()
+        } else {
+          response.writeHead(404).end()
+        }
+      })
       attach(http)
       // A port in use, say
       http.once('error', reject)
