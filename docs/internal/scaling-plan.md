@@ -41,8 +41,11 @@ tenant's changes.
    second, document size, with defaults on. Fast writers are slowed, never refused: a refused
    write would be stored. Loads at once are capped, so a node taking over many documents does
    not fall over.
-8. **Group commit within a document:** writes queued behind an append go in the next one, each
-   still its own history entry. Not across documents: one stale lease must not fail others.
+8. **One statement a write.** Measured first: a write cost an append and a lookup of whose
+   its client ids are. Claims never change while a document lives, so a document now looks
+   each up once. Group commit (writes queued behind an append going in the next one) waits
+   until a measurement shows one document taking more writes than a round trip at a time
+   allows; never across documents, where one stale lease would fail the others.
 9. **Presence across nodes,** asked over the follower's own relays, so each node filters for
    the follower as it does today.
 10. **Following each tenant:** stored positions per consumer, a stream read per namespace, and
@@ -67,6 +70,10 @@ After liveness per node (item 4), the same run: 4.5 statements per write, append
 0.3 ms and p99 0.9 ms. Keeping leases went from about 54 statements a second (one per document
 every 3.3 s) to one heartbeat per node every 1.7 s. What is left per write is the write itself:
 the append, the register and the client id's claim.
+
+Counting only while people type (`statementKinds` in the load run's output): 2.5 statements
+a write before looking up claims once per document, 1.5 after. Left is the append itself, and
+once per writer and document, the register and the claim of its client id.
 
 ## Left out, and why
 
