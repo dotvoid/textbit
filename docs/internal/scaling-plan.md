@@ -1,0 +1,64 @@
+# Many tenants, many nodes
+
+Decided 27 November 2026, for a SaaS with thousands of tenants (namespaces), after reviews from
+four angles: operations, traceability, architecture and security. Each was asked to favour the
+simplest design that reaches the goal. No new infrastructure: the database, and S3 where a host
+has it.
+
+The goals: a node that dies costs seconds of waiting, never work; no tenant can crowd out the
+others; the history stays whole through every change of hands; other systems can follow each
+tenant's changes.
+
+## In order
+
+1. **Close the holes in node trust and before authentication.** A link between nodes may send
+   only node frames. A node's token names the node that made it and the node it is for, and
+   lives 30 seconds; a relay ends when the client's session does. Before HELLO a frame may be
+   at most 16 KiB, and there are limits on connections (`maxConnections`) and on greetings
+   waiting for `authenticate`. Following presence has a limit.
+2. **A load and failure test,** in the repository: many clients over many namespaces, nodes
+   killed and paused, the store cut. After a run, every document's history verifies and
+   covers its log, log positions have no gaps, every acknowledged write is there, and every
+   row is in the stream once. `server.stats()` gives what an operator needs to see.
+3. **The log keeps what the history needs.** Each log row keeps how it folds into history
+   (kind, refs, connection), the epoch it was written under, and the node that relayed it, so
+   a node taking over seals exactly the entries the old one would have, and every change of
+   hands shows in the log. A deleted document keeps its last history head. A node in a
+   cluster writes nothing without a known epoch. Times never go back across a takeover.
+4. **Liveness per node.** Each node writes one row (`nodes`) per round instead of renewing
+   each lease. A lease is held while its holder's row is alive; a node that finds the holder's
+   row run out takes the document with the epoch raised. A node renewing its own lease keeps
+   its epoch, so a pause does not send its clients away. Each start is a new instance, so two
+   processes with one id never share an epoch, and a restarted node takes its documents back
+   at once. The default lease becomes 5 seconds. No guessing from refused connections.
+5. **Stepping down and health.** A node whose heartbeat has not succeeded within the lease
+   lets its documents go, refuses openings with `unavailable` and reports not ready until the
+   store answers again. `/livez` never asks the store; `/readyz` reports the last heartbeat.
+   Neither says anything about tenants. Hosts give the store a statement timeout.
+6. **Draining.** `close()` reports not ready, keeps its heartbeat while it lets documents go,
+   several at a time, and releases each lease as soon as its document is stored.
+7. **Quotas per namespace,** per node, in memory: documents loaded, openings, writes per
+   second, document size, with defaults on. Fast writers are slowed, never refused: a refused
+   write would be stored. Loads at once are capped, so a node taking over many documents does
+   not fall over.
+8. **Group commit within a document:** writes queued behind an append go in the next one, each
+   still its own history entry. Not across documents: one stale lease must not fail others.
+9. **Presence across nodes,** asked over the follower's own relays, so each node filters for
+   the follower as it does today.
+10. **Following each tenant:** stored positions per consumer, a stream read per namespace, and
+    history heads in the stream. Delivering (webhooks) stays the host's: the library makes no
+    outgoing requests. Readers poll; no notifications.
+11. **S3:** deleting reaches everything a document left in the bucket, retried until it does.
+    Moving old log entries to S3 waits until database size is a measured cost.
+
+## Left out, and why
+
+- **Guessing a node dead from a refused connection:** a restarting process refuses too, and a
+  partition times out instead. The heartbeat row answers the question without guessing.
+- **Database notifications for readers:** a dedicated connection, poor behaviour behind
+  connection poolers, and polling is needed anyway.
+- **Quotas across the cluster:** they would need counting in the database. Per node is enough
+  to keep one tenant from crowding a node.
+- **Moving single documents to balance load:** needs a load signal; draining covers deploys.
+- **Webhooks in the library:** requests to tenants' addresses bring server-side request
+  forgery, retries and secrets into the server. Hosts deliver from the stream.

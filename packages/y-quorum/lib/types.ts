@@ -595,6 +595,16 @@ export interface ServerOptions {
   /** Milliseconds a new connection has to say HELLO before it is closed. Default: 10000. */
   helloTimeout?: number
   /**
+   * Connections at once, relays from other nodes included; past it, a new one
+   * is closed at once with 1013, to come back later. Default: 20000.
+   */
+  maxConnections?: number
+  /**
+   * HELLOs whose token is being checked at once; past it, a HELLO is refused
+   * as `unavailable`, to come back later. Default: 200.
+   */
+  maxGreetings?: number
+  /**
    * Milliseconds `authenticate` and `authorize` have to answer; past it, as
    * if they had thrown: the token or document could not be checked, and the
    * client tries again. Default: 10000.

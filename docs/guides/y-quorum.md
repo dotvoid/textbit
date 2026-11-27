@@ -129,7 +129,9 @@ The other options:
 | `onSave` | | Called when a client saves, see [Versions](#versions-and-restoring) |
 | `limits` | `{ open: 500, watch: 2000, frame: 16 MiB }` | Documents one connection may open and watch, and the largest frame in bytes. Clients are told them when they connect, and send a change larger than a frame in parts. |
 | `idle` | `5000` | Milliseconds a document stays loaded after the last connection leaves |
-| `helloTimeout` | `10000` | Milliseconds a new connection has to say HELLO before it is closed |
+| `helloTimeout` | `10000` | Milliseconds a new connection has to say HELLO before it is closed. Until then a frame may be at most 16 KiB. |
+| `maxConnections` | `20000` | Connections at once, relays from other nodes included. Past it a new one is closed with 1013, to come back later. |
+| `maxGreetings` | `200` | HELLOs whose token is being checked at once. Past it a HELLO is refused as `unavailable`, to come back later. |
 | `authTimeout` | `10000` | Milliseconds `authenticate` and `authorize` have to answer; past it, as if they had thrown, and the client tries again |
 | `maxDocuments` | `10000` | Documents held loaded at most. Past it, those nobody has open go at once, and an opening that still finds no room is closed as `unavailable`, for the client to try again. `transact` and `read` are not held to it. |
 | `plugins` | | The plugins of text fields, by the name each gives in `text({ plugins })`, `default` for none: what [repairs](#repairs) and checks go by |
@@ -957,12 +959,16 @@ await server.listen(1234)
 - **Clients connect to any node.** A node asked for a document another holds passes its frames
   on to that node, over a connection that speaks for the client, signed with `nodeSecret`. No
   routing by document is needed at the load balancer, though it saves a hop. A signed token
-  is good for five minutes, for saying hello or renewing: one taken off the wire is of no use
-  for long. Keep the nodes' traffic on a private network, or use `wss`: give `nodeTls` a
-  certificate authority of your own (`ca`), and a client certificate (`cert`, `key`) where the
-  nodes ask for one.
+  names the node that made it and the one it is for, which takes no other, and is good for 30
+  seconds, for saying hello or renewing. The relay then lasts as long as the client's session
+  (`expiresAt`), and renews with it. Keep the nodes' traffic on a private network, or use
+  `wss`: give `nodeTls` a certificate authority of your own (`ca`), and a client certificate
+  (`cert`, `key`) where the nodes ask for one.
+- **Nodes link to each other** to pass on messages for documents (`server.send`). A link
+  speaks for the node itself and may send nothing else: it opens, writes and calls nothing.
 - **Every node needs the same `nodeSecret`,** and each a unique `id` and an `address` the
-  others reach. The node reads `address` when it takes a lease, so it may be filled in after
+  others reach. Whoever has the secret can speak for any client of any tenant: keep it like
+  the database's password, and a node that may have been taken over means a new secret. The node reads `address` when it takes a lease, so it may be filled in after
   `listen`. A node without `nodeSecret` will not start.
 - **Its writes are fenced.** Every append to the log carries the lease's epoch, as do the
   writes beside it: history, versions, records and checkpoints. A store refuses one from a

@@ -4,35 +4,56 @@
 // connection of its own to that node, speaking for the client.
 //
 // A relay says who it speaks for with the client's authentication, signed with
-// the secret the nodes share, so only another node can. A token is good for a
-// few minutes: long enough to say hello or renew with, not to keep if taken.
+// the secret the nodes share, so only another node can. A token names the node
+// that made it and the node it is for, and is good for half a minute: long
+// enough to say hello or renew with, not to keep if taken. It is checked when
+// it is given; a relay then lasts as long as the client's session.
 import { createHmac, timingSafeEqual } from 'node:crypto'
 import WebSocket, { type ClientOptions } from 'ws'
 import { PROTOCOL_VERSION, ToClient, ToServer, decodeFrame, encodeFrame } from '@dotvoid/y-quorum-client/protocol'
 import type { Authenticated } from './types'
 
 const PREFIX = 'y-quorum-node '
-const LIFETIME = 5 * 60_000
+const LIFETIME = 30_000
 
 /**
- * What a node's token says: who it speaks for, and whether it is a link, the
- * node itself speaking, rather than a relay for one client
+ * What a node's token says: who it speaks for, the node that made it, and
+ * whether it is a link, the node itself speaking, rather than a relay for one
+ * client
  */
 export interface NodeClaim {
   auth: Authenticated
+  /** The id of the node that made it */
+  from: string
   link: boolean
 }
 
+/** Who a token is from and for, and whether it is for a link */
+export interface NodeTokenOptions {
+  /** The id of the node making it */
+  from: string
+  /** The id of the node it is for: no other takes it */
+  to: string
+  link?: boolean
+}
+
 /** A token one node gives another, speaking for a client, or for itself as a link */
-export function nodeToken(secret: string, auth: Authenticated, link = false): string {
-  const claim = { auth, link, exp: Date.now() + LIFETIME }
+export function nodeToken(
+  secret: string, auth: Authenticated, { from, to, link = false }: NodeTokenOptions
+): string {
+  const claim = { auth, link, iss: from, aud: to, exp: Date.now() + LIFETIME }
   const body = Buffer.from(JSON.stringify(claim)).toString('base64url')
   return `${PREFIX}${body}.${sign(secret, body)}`
 }
 
-/** What a node's token says, when it is one and still good; nothing otherwise */
-export function readNodeToken(secret: string | undefined, token: string): NodeClaim | undefined {
-  if (!secret || !token.startsWith(PREFIX)) {
+/**
+ * What a node's token says, when it is one, for the node `self` and still
+ * good; nothing otherwise
+ */
+export function readNodeToken(
+  secret: string | undefined, token: string, self: string | undefined
+): NodeClaim | undefined {
+  if (!secret || !self || !token.startsWith(PREFIX)) {
     return undefined
   }
   const [body, mac] = token.slice(PREFIX.length).split('.')
@@ -45,11 +66,11 @@ export function readNodeToken(secret: string | undefined, token: string): NodeCl
     return undefined
   }
   const claim = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as
-    NodeClaim & { exp: number }
-  if (!(claim.exp > Date.now())) {
+    { auth: Authenticated, link?: boolean, iss: string, aud: string, exp: number }
+  if (!(claim.exp > Date.now()) || claim.aud !== self || typeof claim.iss !== 'string') {
     return undefined
   }
-  return { auth: claim.auth, link: claim.link === true }
+  return { auth: claim.auth, from: claim.iss, link: claim.link === true }
 }
 
 function sign(secret: string, body: string): string {
@@ -80,7 +101,8 @@ export function openRelay(
   auth: Authenticated,
   received: (frame: Uint8Array) => void,
   closed: () => void,
-  { link = false, timeout = 2000, tls }: { link?: boolean, timeout?: number, tls?: NodeTls } = {}
+  { from, to, link = false, timeout = 2000, tls }:
+    NodeTokenOptions & { timeout?: number, tls?: NodeTls }
 ): Promise<Relay> {
   return new Promise((resolve, reject) => {
     const socket = new WebSocket(address, tls)
@@ -98,7 +120,7 @@ export function openRelay(
       reject(new Error(`y-quorum: no answer from the node at ${address}`))
     }, timeout)
     socket.on('open', () => {
-      socket.send(encodeFrame(ToServer.HELLO, { protocol: PROTOCOL_VERSION, token: nodeToken(secret, auth, link) }))
+      socket.send(encodeFrame(ToServer.HELLO, { protocol: PROTOCOL_VERSION, token: nodeToken(secret, auth, { from, to, link }) }))
     })
     socket.on('message', (data: ArrayBuffer) => {
       const bytes = new Uint8Array(data)
