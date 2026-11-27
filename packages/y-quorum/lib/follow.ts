@@ -42,6 +42,7 @@ export function follow(
   let wake: (() => void) | undefined
   const sleep = (ms: number) => new Promise<void>((resolve) => {
     const timer = setTimeout(resolve, ms)
+    timer.unref?.()
     wake = () => {
       clearTimeout(timer)
       resolve()

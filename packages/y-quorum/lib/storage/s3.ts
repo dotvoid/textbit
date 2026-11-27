@@ -1,3 +1,4 @@
+import { follow } from '../follow'
 import { randomUUID } from 'node:crypto'
 import type { Layer } from '@dotvoid/y-quorum-client/protocol'
 import type { Checkpoint, CreatedAs, Storage } from '../types'
@@ -61,6 +62,13 @@ export interface S3Options {
   prefix?: string
   /** Attribution maps from this many bytes are kept in the bucket. Default: 16 KiB. */
   inline?: number
+  /**
+   * Milliseconds between looks at the stream for deleted documents whose
+   * objects may still be in the bucket, a delete there having failed: they are
+   * deleted again until it gets through. Needs an inner storage that keeps the
+   * stream and positions, as `sqlite` and `postgres` do. Default: 30000.
+   */
+  sweepEvery?: number
 }
 
 // What the inner storage keeps in a blob's place starts with one of these, so
@@ -87,6 +95,19 @@ export function s3(inner: Storage, bucket: S3Bucket, options: S3Options = {}): S
   // this process knows: deleted once a later checkpoint is stored
   const checkpointAt = new Map<string, string>()
   const docKey = (namespace: string, id: string) => `${namespace}\u0000${id}`
+
+  // Deleting reaches the bucket in the end: every document deleted, as the
+  // stream says, has its objects deleted, again until that gets through. Ids
+  // are never used again, so deleting a deleted one's objects twice does no harm.
+  const sweeping = inner.changes && inner.position && inner.keepPosition
+    ? follow(inner, `${prefix}:deleted-objects`, async (changes) => {
+      for (const change of changes) {
+        if (change.kind === 'deleted') {
+          await bucket.delete(folder(change.namespace, change.document))
+        }
+      }
+    }, { idle: options.sweepEvery ?? 30_000, retry: options.sweepEvery ?? 30_000 })
+    : undefined
 
   async function put(key: string, body: Uint8Array) {
     await bucket.put(key, body)
@@ -225,7 +246,10 @@ export function s3(inner: Storage, bucket: S3Bucket, options: S3Options = {}): S
     ...passed('keepPosition'),
     ...passed('settled'),
     ...passed('unloaded'),
-    ...passed('close'),
+    close: async () => {
+      await sweeping?.stop()
+      await inner.close?.()
+    },
     addPeople: (namespace, id, people) => inner.addPeople(namespace, id, people),
     people: (namespace, id) => inner.people(namespace, id),
     erasePerson: (key) => inner.erasePerson(key),

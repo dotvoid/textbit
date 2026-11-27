@@ -758,13 +758,17 @@ const withBlobs = s3(postgres(pool), bucket, { prefix: 'documents' })
   refuses tables of another. Where the application's role may not create tables, pass
   `createTables: false` and run the statements of `postgresSchema({ schema })` in your own
   migrations; the adapter then only checks the version.
-- **`s3(inner, bucket, { prefix, inline })`:** keeps the large blobs (checkpoint states, version
+- **`s3(inner, bucket, { prefix, inline, sweepEvery })`:** keeps the large blobs (checkpoint states, version
   states, attribution maps from `inline` bytes, 16 KiB by default) in object storage, and
   everything else in `inner`. `bucket` is three functions, `put`, `get` and `delete` by prefix;
   the adapter's source shows them written for `@aws-sdk/client-s3`, which works for S3 and for
   stores that speak its protocol. Turn on the bucket's versioning for as long as you keep
   backups of `inner`: restoring `inner` to an earlier time then still finds the objects it
-  points at.
+  points at. Deleting a document deletes its objects by prefix; one that fails is deleted again
+  from the stream's `deleted` changes, every `sweepEvery` (30 s), until it gets through, also
+  after a restart, when `inner` keeps the stream and positions (`sqlite`, `postgres`). With
+  versioning, deleted objects stay as earlier versions: a lifecycle rule that expires those
+  after your backups' window is what makes a deletion, personal data's included, final.
 - **Your own:** the `Storage` interface is small on purpose. Its `create` answers `exists` for
   a document there and `deleted` for one deleted, whose id `delete` keeps.
 
