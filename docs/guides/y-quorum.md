@@ -835,6 +835,9 @@ Within a document, read it with `storage.log(namespace, id, from)`, and the reco
 versions that `load` gives. Across documents, read it with `storage.changes(after, limit)`:
 
 ```ts
+if (!storage.changes) {
+  throw new Error('This store does not keep the order of its changes')
+}
 let cursor = await loadCursor() // undefined the first time
 for (;;) {
   const { changes, next } = await storage.changes(cursor, 500)
@@ -929,6 +932,9 @@ One process serves many documents. For more, run several nodes on a shared store
 leases (`postgres`, or `sqlite` for processes on one machine, or `s3` over either):
 
 ```ts
+import { Pool } from 'pg'
+import { createServer, postgres } from '@dotvoid/y-quorum'
+
 const nodeSecret = process.env.NODE_SECRET
 if (!nodeSecret) {
   throw new Error('NODE_SECRET is not set')

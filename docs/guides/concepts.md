@@ -18,6 +18,7 @@ The document is an array of top-level elements, the blocks. Each element has:
 Text is stored in text nodes, `{ text: '…' }`. Formatting is a mark on a text node, keyed by
 the mark plugin's name and set to `true`:
 
+<!-- not checked: a stored element, shown as data -->
 ```ts
 {
   id: '538345e5-bacc-48f9-8ef0-1219891b60ef',
@@ -34,6 +35,7 @@ the mark plugin's name and set to `true`:
 
 A heading is the same element type with a role:
 
+<!-- not checked: a stored element, shown as data -->
 ```ts
 { id: '…', type: 'base/text', class: 'text', properties: { role: 'heading-1' }, children: [{ text: 'Better music?' }] }
 ```

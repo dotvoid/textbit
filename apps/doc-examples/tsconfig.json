@@ -1,0 +1,28 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "jsx": "react-jsx",
+    "types": ["node"],
+    "strict": true,
+    "skipLibCheck": true,
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "paths": {
+      "@dotvoid/textbit": ["../../packages/textbit/lib/main.ts"],
+      "@dotvoid/textbit/headless": ["../../packages/textbit/lib/headless.ts"],
+      "@dotvoid/textbit-plugins": ["../../packages/plugins/lib/index.ts"],
+      "@dotvoid/textbit-plugins/definitions": ["../../packages/plugins/lib/definitions.ts"],
+      "@dotvoid/textbit-agent": ["../../packages/agent/lib/index.ts"],
+      "@dotvoid/y-quorum": ["../../packages/y-quorum/lib/index.ts"],
+      "@dotvoid/y-quorum/sqlite": ["../../packages/y-quorum/lib/sqlite.ts"],
+      "@dotvoid/y-quorum/mcp": ["../../packages/y-quorum/lib/mcp/index.ts"],
+      "@dotvoid/y-quorum-client": ["../../packages/y-quorum-client/lib/index.ts"],
+      "@dotvoid/y-quorum-client/model": ["../../packages/y-quorum-client/lib/model.ts"],
+      "@dotvoid/y-quorum-client/react": ["../../packages/y-quorum-client/lib/react/index.tsx"]
+    }
+  },
+  "include": ["examples.d.ts", "modules.d.ts", "examples"]
+}

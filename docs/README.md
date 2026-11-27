@@ -35,7 +35,9 @@ which `npm run docs:api` generates into `docs/reference` from the doc comments i
   install it, a short example, and links into the guides. Their links are absolute, as npm
   shows them too.
 - **Guides:** `guides/`, in the order of the table above. Links between them are relative.
-  Code examples are written to be copied; one that no longer works is a bug to report.
+  Every TypeScript example is type-checked against the packages with the tests
+  (`apps/doc-examples`). A few fragments, such as 2.x code or one property of an object, have
+  an HTML comment before them, `<!-- not checked: why -->`, which renders as nothing.
 - **API reference:** `npm run docs:api` writes Markdown for every public entry of every package
   into `reference/` (not committed). Each export has a doc comment.
 - **Running examples:** `apps/demo` (the editor, plugins, styles and the y-quorum client, with

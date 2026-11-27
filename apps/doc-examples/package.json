@@ -1,0 +1,27 @@
+{
+  "name": "textbit-doc-examples",
+  "private": true,
+  "type": "module",
+  "description": "Type-checks every TypeScript example in the guides and the package READMEs.",
+  "scripts": {
+    "test": "node check.ts"
+  },
+  "dependencies": {
+    "@dotvoid/textbit": "*",
+    "@dotvoid/textbit-agent": "*",
+    "@dotvoid/textbit-plugins": "*",
+    "@dotvoid/y-quorum": "*",
+    "@dotvoid/y-quorum-client": "*",
+    "@y/protocols": "1.0.6-rc.1",
+    "@y/y": "14.0.0-rc.30",
+    "lib0": "^1.0.0-rc.36",
+    "react": "^19.2.0",
+    "slate": "^0.147.4",
+    "slate-react": "^0.147.6"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.2.0",
+    "typescript": "~5.8.3"
+  }
+}

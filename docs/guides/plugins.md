@@ -165,8 +165,8 @@ export const Factbox = (options: FactboxOptions = {}): TBPlugin => ({
   view: {
     components: {
       'acme/factbox': { component: Box },
-      'acme/factbox/heading': { component: ({ children }) => <h3>{children}</h3> },
-      'acme/factbox/body': { component: ({ children }) => <div>{children}</div> }
+      'acme/factbox/heading': { component: ({ children }: TBComponentProps) => <h3>{children}</h3> },
+      'acme/factbox/body': { component: ({ children }: TBComponentProps) => <div>{children}</div> }
     },
     tools: {
       insert: () => <span aria-hidden='true'>F</span>  // the button is named by the action's title
@@ -190,6 +190,7 @@ Textbit wraps each component in a `div` carrying the element's attributes. Where
 element matters, such as a `tr` in a table or an `li` in a list, set `asOwnElement: true` and
 spread `attributes` onto your root element; without them selection breaks:
 
+<!-- not checked: one entry of a plugin view -->
 ```tsx
 'acme/table/row': {
   asOwnElement: true,
@@ -249,6 +250,8 @@ toggles the mark. It styles marked text with `getStyle`, returning CSS declarati
 name:
 
 ```ts
+import type { TBPluginDefinition } from '@dotvoid/textbit'
+
 export const Highlight = (): TBPluginDefinition => ({
   class: 'leaf',
   name: 'acme/highlight',
@@ -267,6 +270,7 @@ A plugin can take input: files dropped or picked, and typed or pasted text. `con
 whether it wants an input and what it will produce; `consume` turns the input into what goes
 in the document:
 
+<!-- not checked: one property of a plugin definition -->
 ```ts
 consumer: {
   consumes: ({ input }) => [input.data instanceof File && input.type === 'text/csv', 'acme/table'],
@@ -285,6 +289,7 @@ the place.
 An action that opens a file dialog hands the files on with `consumeFiles`, which every
 handler gets, whether it runs from a menu, the toolbar or a shortcut:
 
+<!-- not checked: one property of a plugin action -->
 ```ts
 handler: ({ consumeFiles }) => {
   const input = document.createElement('input')
