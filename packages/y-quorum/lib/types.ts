@@ -250,12 +250,16 @@ export interface Storage {
    * what is committed for good is given: a row a slower transaction will
    * still write is never passed.
    */
-  changes?(after: string | undefined, limit: number): Promise<{
+  changes?(after: string | undefined, limit: number, options?: { namespace?: string }): Promise<{
     /** The changes, in order */
     changes: Change[]
     /** The cursor to read on from */
     next: string
   }>
+  /** Where a consumer of the stream is, as it last said: a cursor of `changes` */
+  position?(consumer: string): Promise<string | undefined>
+  /** Keeps where a consumer of the stream is, for it to go on from */
+  keepPosition?(consumer: string, position: string): Promise<void>
   /**
    * The register: names for the keys a document's log, records, versions,
    * comments and history use, e.g. `person:alice`. The only place names are
@@ -387,6 +391,15 @@ export type ChangeOf = {
     version: VersionInfo
   }
   | {
+    /**
+     * An entry was added to its history: everything of it but its payload, so
+     * a reader can keep heads, and check the chain, outside the store
+     */
+    kind: 'history'
+    /** The entry, without its payload */
+    entry: Omit<HistoryEntry, 'payload'>
+  }
+  | {
     /** The log up to `upTo` was pruned: a reader that had not read it reads the document whole */
     kind: 'pruned'
     /** The last log position pruned */
@@ -417,6 +430,7 @@ export function changeId(change: ChangeOf): string {
     case 'log': return `${of}:log:${change.entry.seq}`
     case 'record': return `${of}:record:${change.record.seq}`
     case 'version': return `${of}:version:${change.version.id}`
+    case 'history': return `${of}:history:${change.entry.seq}`
     case 'pruned': return `${of}:pruned:${change.upTo}`
     case 'deleted': return `${of}:deleted`
   }

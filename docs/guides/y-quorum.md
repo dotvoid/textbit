@@ -828,6 +828,7 @@ has an id that stays the same however often it is read:
 | Record | `incarnation:record:seq` | the kind, who, when, the data, and `logSeq` |
 | Version | `incarnation:version:id` | the version's info, with its `seq` |
 | Deleted | `incarnation:deleted` | when, by whom when given, and the history's last `head` |
+| History entry | `incarnation:history:seq` | the entry without its payload: its hashes, who, when, what kind |
 
 A log entry's `paths` are relative to its layer: in the content and the suggestions, paths of
 the type's fields (`['title']`, `['items', '#a1']`); in the comments, a thread's id. Every write
@@ -858,8 +859,9 @@ for (;;) {
 
 Each change has its `id`, `kind`, `namespace`, `document` and `incarnation`, and what its kind
 carries: `created` its type; `log` the entry without its update (who, when, the layer and
-`paths`); `record` the record; `version` the version's info; `deleted` when, by whom and the last history `head`;
-`pruned` the log position pruned up to. A reader that meets `pruned` for a document it had not
+`paths`); `record` the record; `version` the version's info; `history` a history entry without
+its payload, its hashes included, so heads can be kept and the chain checked outside the store;
+`deleted` when, by whom and the last history `head`; `pruned` the log position pruned up to. A reader that meets `pruned` for a document it had not
 read that far reads the document whole, `server.read`, rather than missing what went. `next`
 is the cursor to keep, the same when nothing is new yet.
 
@@ -870,8 +872,26 @@ within it, and only transactions older than the oldest one still open are read
 (`tx < pg_snapshot_xmin(pg_current_snapshot())`). A row committed later never lands behind one
 already read. A store of your own may leave `changes` out.
 
-> **Not yet (3.x):** an outbox that keeps a position for each consumer, webhooks among them,
-> and keeps pruning behind its slowest consumer.
+`storage.changes(after, limit, { namespace })` reads one namespace's changes only, in the same
+order and with the same cursors, for a consumer per tenant.
+
+`follow` does the loop above for you, keeping each consumer's position in the store, so a
+consumer that stops, or a process that restarts, goes on where it was:
+
+```ts
+import { follow } from '@dotvoid/y-quorum'
+
+const following = follow(storage, 'webhooks:team-1', async (changes) => {
+  await deliver(changes) // by change.id: a batch may come twice, never out of order
+}, { namespace: 'team-1' })
+// ...
+await following.stop()
+```
+
+A batch the handler throws on is handed over again, after a second and then longer, up to a
+minute apart; its position is kept only once the handler returns. Delivering to the tenant,
+signing what is sent and retrying are the host's: the server makes no requests of its own.
+`storage.position(consumer)` says where a consumer is, for watching how far behind it is.
 
 ### Retention
 
