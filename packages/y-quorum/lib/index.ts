@@ -32,6 +32,7 @@ export type {
   PolicyContext,
   QuorumServer,
   ServerStats,
+  Quota,
   ServerOptions,
   ScopedServer,
   DocumentRead,

@@ -134,6 +134,8 @@ The other options:
 | `maxGreetings` | `200` | HELLOs whose token is being checked at once. Past it a HELLO is refused as `unavailable`, to come back later. |
 | `authTimeout` | `10000` | Milliseconds `authenticate` and `authorize` have to answer; past it, as if they had thrown, and the client tries again |
 | `maxDocuments` | `10000` | Documents held loaded at most. Past it, those nobody has open go at once, and an opening that still finds no room is closed as `unavailable`, for the client to try again. `transact` and `read` are not held to it. |
+| `quota` | see below | What one namespace may take of a node, so no tenant crowds out the others: `{ documents, writesPerSecond, documentBytes }`, or a function of the namespace giving them |
+| `maxLoading` | `32` | Documents being loaded at once. Past it, an opening is closed as `unavailable`, to come back later: a node taking over many documents together does not fall over. |
 | `plugins` | | The plugins of text fields, by the name each gives in `text({ plugins })`, `default` for none: what [repairs](#repairs) and checks go by |
 | `repairAfter` | `100` | Milliseconds after a person's write before what it broke is repaired; under steady writes, at most five times that after the first |
 | `settleAfter` | `2000` | Milliseconds after the last change before `host` gives an open document as JSON, at most five times that under steady writes; see [Giving a host its documents as JSON](#giving-a-host-its-documents-as-json) |
@@ -1026,6 +1028,29 @@ documents, 503 while it is closing or cut off from its store. With `attach`, ser
 Code in the server process (below) works on the node that holds the document. On another node,
 `transact`, `read` and the rest throw, naming the node that holds it; `send` passes the message
 on to the node holding the document.
+
+### Tenants sharing a node
+
+Every namespace is held to a quota on each node, counted in memory there:
+
+```ts
+createServer({
+  ...options,
+  // The same for everyone, or by namespace: a larger tenant, say
+  quota: (namespace) => (namespace === 'big-customer' ? { documents: 4000 } : {})
+})
+```
+
+- **`documents`** (a tenth of `maxDocuments`): documents one namespace has open on the node.
+  Opening another is refused as `over-limit`. Documents nobody has open do not count.
+- **`writesPerSecond`** (200): writes from all the namespace's connections. Past it, writes
+  wait their turn, in order, and are acknowledged later; none is refused, as a refused write
+  would be stored. Other namespaces are not held up.
+- **`documentBytes`** (64 MiB): how large a document may grow, about, by what is stored. A
+  write past it is refused as `over-limit`, and nothing of it is stored: the client gets it back.
+
+A tenant spread over several nodes gets its quota on each. The per-connection limits
+(`limits.open`, `limits.watch`) and `maxConnections` still apply.
 
 ### Watching a node
 

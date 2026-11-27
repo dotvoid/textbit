@@ -56,6 +56,7 @@ import { judgeComments } from './judgeComments'
 import { presenceOf } from './presence'
 import { GENESIS, signedHead, type ActorKeys, type HistoryKind } from './history'
 import { REPAIRER, Repairs, checkWrite, repair, shapeChange } from './repairs'
+import { quotaOf } from './quota'
 import { HistoryChain, keysOf } from './historyChain'
 
 /** The origin of the owner's repairs in its copies */
@@ -287,6 +288,10 @@ export class DocumentOwner {
   private settleFailures = 0
   private saves: Save[] = []
 
+  // About how many bytes the document takes, and the most its namespace allows
+  private bytes = 0
+  private readonly maxBytes: number
+
   constructor(
     readonly namespace: string,
     readonly id: string,
@@ -331,6 +336,11 @@ export class DocumentOwner {
       }
     }
     this.seq = stored.entries.length ? stored.entries[stored.entries.length - 1].seq : stored.checkpoint?.seq ?? 0
+    // How large it is, about: its checkpoint and the log since, by the bytes stored
+    this.bytes = Object.values(stored.checkpoint?.states ?? {})
+      .reduce((sum, state) => sum + (state?.byteLength ?? 0), 0) +
+      stored.entries.reduce((sum, entry) => sum + entry.update.byteLength, 0)
+    this.maxBytes = quotaOf(options, namespace).documentBytes
     this.checkpointSeq = stored.checkpoint?.seq ?? 0
     // A host had the document when it was last checkpointed on unload; with
     // writes past that, as after a crash, it may not: it is given it soon
@@ -570,6 +580,14 @@ export class DocumentOwner {
     header: Headers[typeof ToServer.UPDATE],
     update: Uint8Array
   ): Promise<'committed' | 'unchanged' | 'refused' | 'pending'> {
+    // Larger than the namespace may have: refused, nothing of it stored
+    if (this.bytes + update.byteLength > this.maxBytes) {
+      this.sendTo(opening, ToClient.REJECTED, {
+        ref: opening.ref, seq: header.seq, code: 'over-limit',
+        reason: `The document may be at most ${this.maxBytes} bytes`
+      }, update)
+      return 'refused'
+    }
     const actor = this.actorOf(opening, header.claim)
     const judgement: Judgement = !actor
       ? { code: 'not-allowed', reason: 'Agents may not act for this principal' }
@@ -1340,6 +1358,7 @@ export class DocumentOwner {
   ): Promise<number> {
     const { layer, actor, update } = entry
     this.seq = entry.seq
+    this.bytes += update.byteLength
     this.updatedAt = Math.max(this.updatedAt, entry.at)
     if (this.type.history) {
       await this.chain.fold(entry, from?.peer.id, kind, refs, echoed)
@@ -1561,6 +1580,7 @@ export class DocumentOwner {
     for (const [layer, doc] of this.layers) {
       states[layer] = Y.encodeStateAsUpdate(doc)
     }
+    this.bytes = Object.values(states).reduce((sum, state) => sum + (state?.byteLength ?? 0), 0)
     await this.fenced(this.storage.checkpoint(this.namespace, this.id, {
       states,
       ...(this.type.history
