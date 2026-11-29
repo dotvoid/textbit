@@ -1,7 +1,7 @@
 export { createServer } from './server'
 export { memory } from './storage/memory'
 export {
-  postgres, postgresSchema, POSTGRES_SCHEMA_VERSION, type PostgresClient, type PostgresOptions
+  postgres, postgresChannel, postgresSchema, POSTGRES_SCHEMA_VERSION, type PostgresClient, type PostgresOptions
 } from './storage/postgres'
 export { s3, type S3Bucket, type S3Options } from './storage/s3'
 export { host, type HostDocument, type HostStore, type HostVersion } from './storage/host'

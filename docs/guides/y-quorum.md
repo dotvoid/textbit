@@ -897,6 +897,46 @@ minute apart; its position is kept only once the handler returns. Delivering to 
 signing what is sent and retrying are the host's: the server makes no requests of its own.
 `storage.position(consumer)` says where a consumer is, for watching how far behind it is.
 
+**One process follows a consumer at a time.** Run `follow` in every replica of your host:
+one holds the consumer in the store and follows it, the others wait, and one of them takes
+over, from the position kept, once the holder stops or has not renewed its hold for `hold`
+milliseconds (15 s). `following.holding` says whether this process is the one, for
+monitoring. A holder that paused past its hold finds its position no longer kept, and lets go.
+
+**Woken, not polling.** A write through the store in the same process wakes its followers at
+once. Writes from other processes are seen at the next look, every `idle` milliseconds (5 s),
+or at once when `wake` says so. With Postgres, the store can send a notification after each
+write, for followers elsewhere to listen to:
+
+```ts
+import { Client, Pool } from 'pg'
+import { follow, postgres, postgresChannel } from '@dotvoid/y-quorum'
+
+const connectionString = process.env.DATABASE_URL
+const storage = postgres(new Pool({ connectionString }), { notify: true })
+// LISTEN needs a connection of its own, not one from a pool in transaction mode
+const listening = new Client({ connectionString })
+await listening.connect()
+await listening.query(`LISTEN "${postgresChannel()}"`)
+
+follow(storage, 'search', async (changes) => {
+  for (const change of changes) {
+    await index(change)
+  }
+}, {
+  wake: (wakeUp) => {
+    listening.on('notification', wakeUp)
+    return () => listening.off('notification', wakeUp)
+  }
+})
+```
+
+The notification is empty, says nothing of any tenant, and is sent after the write's own
+transaction, never in it: a NOTIFY in a transaction takes a lock its whole database shares at
+commit, which would line every write up behind every other. A notification lost, say while
+the listener reconnects, costs only the wait until the next look. A follower reads its
+position from the store once, and after a failure or a takeover; otherwise it keeps it.
+
 ### Retention
 
 The log and the history keep every change, which grows. `server.prune(namespace, id, before)`

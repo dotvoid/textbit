@@ -4,6 +4,7 @@ import {
   type StoredMeta
 } from '../types'
 import type { HistoryEntry } from '../history'
+import { signalling } from './signal'
 
 interface Kept {
   meta: StoredMeta
@@ -18,6 +19,10 @@ interface Kept {
 
 /** Storage in memory: for tests and trying things out. Gone when the process ends. */
 export function memory(): Storage {
+  return signalling(memoryStore())
+}
+
+function memoryStore(): Storage {
   const documents = new Map<string, Kept>()
   // Ids once deleted, with when and by whom: never used again
   const deleted = new Map<string, { at: number, by?: string, incarnation: string }>()
@@ -40,8 +45,16 @@ export function memory(): Storage {
     nodes.set(node.id, { instance: node.instance, until: Date.now() + ttl })
   // The stream, in the order it was written; a deleted document's rows go with it
   let stream: ChangeOf[] = []
-  // Where each consumer of the stream is
-  const consumers = new Map<string, string>()
+  // Where each consumer of the stream is, and which process holds it until when
+  const consumers = new Map<string, { position?: string, holder?: string, until: number }>()
+  const consumer = (name: string) => {
+    let kept = consumers.get(name)
+    if (!kept) {
+      kept = { until: 0 }
+      consumers.set(name, kept)
+    }
+    return kept
+  }
   let streamed = 0
   const positions = new WeakMap<ChangeOf, number>()
   const add = (change: ChangeOf) => {
@@ -195,9 +208,31 @@ export function memory(): Storage {
         add({ ...at(namespace, id), kind: 'history', entry: shown })
       }
     },
-    position: async (consumer) => consumers.get(consumer),
-    keepPosition: async (consumer, position) => {
-      consumers.set(consumer, position)
+    position: async (name) => consumers.get(name)?.position,
+    keepPosition: async (name, position, holder) => {
+      const kept = consumer(name)
+      if (holder !== undefined && (kept.holder !== holder || kept.until <= Date.now())) {
+        return false
+      }
+      kept.position = position
+      return true
+    },
+    holdConsumer: async (name, holder, ttl) => {
+      const kept = consumer(name)
+      const now = Date.now()
+      if (kept.holder === holder || !kept.holder || kept.until <= now) {
+        kept.holder = holder
+        kept.until = now + ttl
+        return true
+      }
+      return false
+    },
+    releaseConsumer: async (name, holder) => {
+      const kept = consumers.get(name)
+      if (kept?.holder === holder) {
+        kept.holder = undefined
+        kept.until = 0
+      }
     },
     history: async (namespace, id, from = 0, limit) => get(namespace, id).history
       .filter((entry) => entry.seq > from).slice(0, limit),

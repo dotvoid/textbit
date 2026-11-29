@@ -1,4 +1,5 @@
 import { follow } from '../follow'
+import { withSignalOf } from './signal'
 import { randomUUID } from 'node:crypto'
 import type { Layer } from '@dotvoid/y-quorum-client/protocol'
 import type { Checkpoint, CreatedAs, Storage } from '../types'
@@ -231,7 +232,8 @@ export function s3(inner: Storage, bucket: S3Bucket, options: S3Options = {}): S
     return method ? { [name]: method.bind(inner) } as Pick<Storage, K> : {}
   }
 
-  return {
+  // Its followers are woken by the inner store's writes
+  return withSignalOf({
     // What the inner store keeps that has no blobs passes straight through
     ...passed('clientHolder'),
     ...passed('lease'),
@@ -244,6 +246,8 @@ export function s3(inner: Storage, bucket: S3Bucket, options: S3Options = {}): S
     ...passed('changes'),
     ...passed('position'),
     ...passed('keepPosition'),
+    ...passed('holdConsumer'),
+    ...passed('releaseConsumer'),
     ...passed('settled'),
     ...passed('unloaded'),
     close: async () => {
@@ -325,7 +329,7 @@ export function s3(inner: Storage, bucket: S3Bucket, options: S3Options = {}): S
       }
       await bucket.delete(folder(namespace, id))
     }
-  }
+  }, inner)
 }
 
 class MissingObject extends Error {

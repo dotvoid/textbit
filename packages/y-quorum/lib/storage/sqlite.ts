@@ -5,6 +5,7 @@ import {
   type Storage, type WriteContext
 } from '../types'
 import type { Path } from '@dotvoid/y-quorum-client/model'
+import { signalling } from './signal'
 import type { ActorKeys, HistoryEntry } from '../history'
 
 /**
@@ -40,6 +41,10 @@ function logEntry(entry: LogRow): LogEntry {
  * after the process.
  */
 export function sqlite(file: string): Storage {
+  return signalling(sqliteStore(file))
+}
+
+function sqliteStore(file: string): Storage {
   const db = new DatabaseSync(file)
   db.exec(`
     PRAGMA journal_mode = WAL;
@@ -77,7 +82,8 @@ export function sqlite(file: string): Storage {
       PRIMARY KEY (namespace, id, seq)
     );
     CREATE TABLE IF NOT EXISTS consumers (
-      consumer TEXT PRIMARY KEY, position TEXT NOT NULL, updated_at INTEGER NOT NULL
+      consumer TEXT PRIMARY KEY, position TEXT, updated_at INTEGER NOT NULL,
+      holder TEXT, until INTEGER NOT NULL DEFAULT 0
     );
     CREATE TABLE IF NOT EXISTS people (
       namespace TEXT NOT NULL, id TEXT NOT NULL, key TEXT NOT NULL, person TEXT NOT NULL,
@@ -301,9 +307,28 @@ export function sqlite(file: string): Storage {
       })
     },
     position: async (consumer) => (db.prepare('SELECT position FROM consumers WHERE consumer = ?')
-      .get(consumer) as { position: string } | undefined)?.position,
-    keepPosition: async (consumer, at) => {
-      db.prepare('INSERT OR REPLACE INTO consumers VALUES (?, ?, ?)').run(consumer, at, Date.now())
+      .get(consumer) as { position: string | null } | undefined)?.position ?? undefined,
+    keepPosition: async (consumer, at, holder) => {
+      const now = Date.now()
+      if (holder === undefined) {
+        db.prepare(`INSERT INTO consumers (consumer, position, updated_at) VALUES (?, ?, ?)
+          ON CONFLICT (consumer) DO UPDATE SET position = excluded.position, updated_at = excluded.updated_at`)
+          .run(consumer, at, now)
+        return true
+      }
+      return db.prepare(`UPDATE consumers SET position = ?, updated_at = ?
+        WHERE consumer = ? AND holder = ? AND until > ?`).run(at, now, consumer, holder, now).changes > 0
+    },
+    holdConsumer: async (consumer, holder, ttl) => {
+      const now = Date.now()
+      return db.prepare(`INSERT INTO consumers (consumer, updated_at, holder, until) VALUES (?, ?, ?, ?)
+        ON CONFLICT (consumer) DO UPDATE SET holder = excluded.holder, until = excluded.until
+        WHERE consumers.holder = excluded.holder OR consumers.holder IS NULL OR consumers.until <= ?`)
+        .run(consumer, now, holder, now + ttl, now).changes > 0
+    },
+    releaseConsumer: async (consumer, holder) => {
+      db.prepare('UPDATE consumers SET holder = NULL, until = 0 WHERE consumer = ? AND holder = ?')
+        .run(consumer, holder)
     },
     log: async (namespace, id, from = 0) => (loadLog.all(namespace, id, from) as LogRow[]).map(logEntry),
     appendHistory: async (namespace, id, entries, epoch) => {

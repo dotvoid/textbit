@@ -4,4 +4,11 @@ declare module 'pg' {
     constructor (options?: { connectionString?: string })
     query (text: string, params?: unknown[]): Promise<{ rows: Array<Record<string, unknown>> }>
   }
+  export class Client {
+    constructor (options?: { connectionString?: string })
+    connect (): Promise<void>
+    query (text: string, params?: unknown[]): Promise<{ rows: Array<Record<string, unknown>> }>
+    on (event: 'notification', listener: () => void): this
+    off (event: 'notification', listener: () => void): this
+  }
 }
