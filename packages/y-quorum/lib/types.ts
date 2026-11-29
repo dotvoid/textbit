@@ -258,8 +258,20 @@ export interface Storage {
   }>
   /** Where a consumer of the stream is, as it last said: a cursor of `changes` */
   position?(consumer: string): Promise<string | undefined>
-  /** Keeps where a consumer of the stream is, for it to go on from */
-  keepPosition?(consumer: string, position: string): Promise<void>
+  /**
+   * Keeps where a consumer of the stream is, for it to go on from. Given
+   * `holder`, only while that process holds the consumer (see
+   * `holdConsumer`): answers whether it was kept.
+   */
+  keepPosition?(consumer: string, position: string, holder?: string): Promise<boolean>
+  /**
+   * Holds a consumer of the stream for one process, `holder`, for `ttl`
+   * milliseconds, unless another holds it: so one process follows it while
+   * the others wait to take over. Answers whether `holder` holds it now.
+   */
+  holdConsumer?(consumer: string, holder: string, ttl: number): Promise<boolean>
+  /** Lets a consumer go, for another process to take at once */
+  releaseConsumer?(consumer: string, holder: string): Promise<void>
   /**
    * The register: names for the keys a document's log, records, versions,
    * comments and history use, e.g. `person:alice`. The only place names are

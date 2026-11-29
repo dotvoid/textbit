@@ -4,6 +4,7 @@ import {
   type WriteContext
 } from '../types'
 import type { Path } from '@dotvoid/y-quorum-client/model'
+import { signalling } from './signal'
 import type { ActorKeys, HistoryEntry } from '../history'
 
 /**
@@ -29,6 +30,18 @@ export interface PostgresOptions {
    * a role that may; the adapter then only checks the schema version.
    */
   createTables?: boolean
+  /**
+   * Whether each write is followed by a NOTIFY on `postgresChannel(schema)`,
+   * empty, for followers in other processes to LISTEN to (see `follow`'s
+   * `wake`). Sent after the write's own transaction, never in it: a NOTIFY
+   * in a transaction takes a lock its whole database shares at commit. Default: false.
+   */
+  notify?: boolean
+}
+
+/** The channel a store told to `notify` notifies on, for LISTEN */
+export function postgresChannel(schema = 'y_quorum'): string {
+  return `${schema}_stream`
 }
 
 /** The version of the tables this adapter reads and writes */
@@ -85,7 +98,8 @@ export function postgresSchema(options: Pick<PostgresOptions, 'schema'> = {}): s
       PRIMARY KEY (namespace, id, seq))`,
     // Where each consumer of the stream is
     `CREATE TABLE IF NOT EXISTS ${t('consumers')} (
-      consumer text PRIMARY KEY, position text NOT NULL, updated_at bigint NOT NULL)`,
+      consumer text PRIMARY KEY, position text, updated_at bigint NOT NULL,
+      holder text, until bigint NOT NULL DEFAULT 0)`,
     `CREATE TABLE IF NOT EXISTS ${t('people')} (
       namespace text NOT NULL, id text NOT NULL, key text NOT NULL, person jsonb NOT NULL,
       PRIMARY KEY (namespace, id, key))`,
@@ -137,6 +151,15 @@ const NOW_MS = '(extract(epoch FROM clock_timestamp()) * 1000)::bigint'
  * statement per table, and tables can be partitioned by it.
  */
 export function postgres(db: PostgresClient, options: PostgresOptions = {}): Storage {
+  const channel = postgresChannel(options.schema)
+  const store = postgresStore(db, options)
+  // After the write's own transaction, on its own: a failed NOTIFY loses no write
+  return signalling(store, options.notify
+    ? () => void Promise.resolve(db.query(`NOTIFY "${channel}"`)).catch(() => undefined)
+    : undefined)
+}
+
+function postgresStore(db: PostgresClient, options: PostgresOptions): Storage {
   const schema = quoted(options.schema)
   const t = (table: string) => `${schema}.${table}`
   // Leases are not deleted with a document: their epochs keep growing
@@ -480,14 +503,39 @@ export function postgres(db: PostgresClient, options: PostgresOptions = {}): Sto
 
     position: async (consumer) => {
       const [row] = await query(`SELECT position FROM ${t('consumers')} WHERE consumer = $1`, [consumer])
-      return row ? str(row.position) : undefined
+      return row && row.position !== null ? str(row.position) : undefined
     },
 
-    keepPosition: async (consumer, at) => {
+    keepPosition: async (consumer, at, holder) => {
+      if (holder === undefined) {
+        await query(
+          `INSERT INTO ${t('consumers')} (consumer, position, updated_at) VALUES ($1, $2, ${NOW_MS})
+            ON CONFLICT (consumer) DO UPDATE SET position = excluded.position, updated_at = excluded.updated_at`,
+          [consumer, at]
+        )
+        return true
+      }
+      const kept = await query(
+        `UPDATE ${t('consumers')} SET position = $2, updated_at = ${NOW_MS}
+          WHERE consumer = $1 AND holder = $3 AND until > ${NOW_MS} RETURNING 1`,
+        [consumer, at, holder]
+      )
+      return kept.length > 0
+    },
+
+    holdConsumer: async (consumer, holder, ttl) => (await query(
+      `INSERT INTO ${t('consumers')} AS c (consumer, updated_at, holder, until)
+        VALUES ($1, ${NOW_MS}, $2, ${NOW_MS} + $3::bigint)
+        ON CONFLICT (consumer) DO UPDATE SET holder = excluded.holder, until = excluded.until
+        WHERE c.holder = excluded.holder OR c.holder IS NULL OR c.until <= ${NOW_MS}
+        RETURNING 1`,
+      [consumer, holder, ttl]
+    )).length > 0,
+
+    releaseConsumer: async (consumer, holder) => {
       await query(
-        `INSERT INTO ${t('consumers')} (consumer, position, updated_at) VALUES ($1, $2, ${NOW_MS})
-          ON CONFLICT (consumer) DO UPDATE SET position = excluded.position, updated_at = excluded.updated_at`,
-        [consumer, at]
+        `UPDATE ${t('consumers')} SET holder = NULL, until = 0 WHERE consumer = $1 AND holder = $2`,
+        [consumer, holder]
       )
     },
 
