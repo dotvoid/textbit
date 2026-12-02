@@ -300,6 +300,16 @@ function freshKey(base: string, taken: (key: string) => boolean): string {
   }
 }
 
+// Whether a node, or one it is inside, is deleted
+function removed(node: Y.Node): boolean {
+  for (let at: Y.Node | null = node; at; at = at.parent) {
+    if ((at as unknown as { _item: { deleted: boolean } | null })._item?.deleted) {
+      return true
+    }
+  }
+  return false
+}
+
 // A text field, object or list with nothing in it
 function emptyOf(field: Field): unknown {
   return field.kind === 'object' ? {} : []
@@ -321,6 +331,11 @@ export function shapeChange(
   for (const [node, keys] of changed) {
     const path = node === after ? [] : pathOf(node, after, schema)
     if (!path) {
+      // Removed with what holds it, such as a list item's text: its own
+      // change is gone with it, and the removal is judged where it was made
+      if (removed(node)) {
+        continue
+      }
       return 'Changes what the type does not have'
     }
     const at = resolvePath(after, schema, path)
