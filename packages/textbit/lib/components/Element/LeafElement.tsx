@@ -148,7 +148,7 @@ function OrdinaryLeaf(props: MarkableLeafProps) {
 
 function EmptyLeaf(props: LeafProps) {
   const { leaf, attributes, style, className } = props
-  const placeholderRef = useRef<HTMLDivElement>(null)
+  const placeholderRef = useRef<HTMLSpanElement>(null)
   const [minWidth, setMinWidth] = useState<number | undefined>(undefined)
 
   useLayoutEffect(() => {
@@ -157,10 +157,13 @@ function EmptyLeaf(props: LeafProps) {
     }
   }, [leaf.placeholder])
 
+  // Spans laid out as blocks: a leaf is inside its block's element, which
+  // may be a <p>, and a <div> there is torn out of it by the browser
   return (
-    <div
+    <span
       style={{
         ...style,
+        display: 'block',
         width: '100%',
         position: 'relative',
         minWidth,
@@ -170,7 +173,7 @@ function EmptyLeaf(props: LeafProps) {
     >
       {props.children}
       {leaf.placeholder && <Placeholder ref={placeholderRef} value={leaf.placeholder} style={style} />}
-    </div>
+    </span>
   )
 }
 
@@ -194,9 +197,9 @@ function MisspelledLeaf(props: MarkableLeafProps) {
   )
 }
 
-function Placeholder({ value, style, ref }: { value: string, style: CSSProperties, ref: Ref<HTMLDivElement> }) {
+function Placeholder({ value, style, ref }: { value: string, style: CSSProperties, ref: Ref<HTMLSpanElement> }) {
   return (
-    <div
+    <span
       ref={ref}
       data-slate-placeholder={true}
       data-tb-ui=''
@@ -211,6 +214,6 @@ function Placeholder({ value, style, ref }: { value: string, style: CSSPropertie
       contentEditable={false}
     >
       {value}
-    </div>
+    </span>
   )
 }
