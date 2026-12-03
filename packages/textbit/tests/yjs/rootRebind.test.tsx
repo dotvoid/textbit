@@ -1,4 +1,5 @@
 import { render } from '@testing-library/react'
+import { StrictMode } from 'react'
 import { describe, expect, test } from 'vitest'
 import * as Y from '@y/y'
 import { Awareness } from '@y/protocols/awareness'
@@ -88,5 +89,31 @@ describe('a shared editor in Textbit.Root', () => {
     const ids = fieldToValue(field).map((block) => block.id)
     expect(new Set(ids).size).toBe(ids.length)
     expect(sharedOf(editor!)!.check()).toBe(true)
+  })
+})
+
+describe('a shared editor under StrictMode', () => {
+  test('undoes, though its effects are cleaned up and run again on mount', () => {
+    const doc = new Y.Doc()
+    const field = doc.get('body')
+    seedField(field, basicEditorContent as Element[])
+    let editor: Editor | undefined
+    const Probe = () => {
+      editor = useSlateStatic()
+      return null
+    }
+    render(
+      <StrictMode>
+        <TextbitRoot value={field}>
+          <TextbitEditable />
+          <Probe />
+        </TextbitRoot>
+      </StrictMode>
+    )
+    const before = fieldToValue(field)
+    Transforms.insertText(editor!, 'Cold. ', { at: { path: [0, 0], offset: 0 } })
+    expect(fieldToValue(field)).not.toEqual(before)
+    editor!.undo()
+    expect(fieldToValue(field)).toEqual(before)
   })
 })
