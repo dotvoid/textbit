@@ -99,20 +99,23 @@ export function SlateContainer(props: SlateContainerProps) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const cursor = useMemo(() => collaboration?.cursor, [cursorKey])
   // One undo per field, kept while the field is: binding again with another
-  // renderer, as switching to suggesting does, keeps what can be undone
-  const undo = useMemo(
-    () => (field ? new Y.UndoManager(field, { trackedOrigins: new Set([origin.current]) }) : undefined),
-    [field]
-  )
-  useEffect(() => () => undo?.destroy(), [undo])
+  // renderer, as switching to suggesting does, keeps what can be undone. Made
+  // by the binding when missing, and let go by the effect below: under
+  // StrictMode, a mount cleaned up and run again gets a fresh one, never the
+  // one just destroyed.
+  const undoRef = useRef<{ field: Y.Node, manager: Y.UndoManager } | null>(null)
   useLayoutEffect(() => {
     if (!field) {
       return
     }
+    if (undoRef.current?.field !== field) {
+      const manager = new Y.UndoManager(field, { trackedOrigins: new Set([origin.current]) })
+      undoRef.current = { field, manager }
+    }
     const binding = bindField(editor, field, {
       origin: origin.current,
       renderer,
-      ...(undo ? { undoManager: undo } : {}),
+      undoManager: undoRef.current.manager,
       // Others' changes wait for an input method's composition to end
       isComposing: () => ReactEditor.isComposing(editor)
     })
@@ -120,7 +123,17 @@ export function SlateContainer(props: SlateContainerProps) {
     return () => {
       binding.release()
     }
-  }, [editor, field, renderer, undo])
+  }, [editor, field, renderer])
+  // Runs after the binding: the undo it destroys is the one this field's binding made
+  useEffect(() => {
+    const kept = undoRef.current
+    return () => {
+      kept?.manager.destroy()
+      if (undoRef.current === kept) {
+        undoRef.current = null
+      }
+    }
+  }, [field])
   // The cursor apart from the binding: changing it binds nothing again
   useLayoutEffect(() => {
     if (!field || !awareness) {
