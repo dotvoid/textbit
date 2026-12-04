@@ -14,7 +14,7 @@
   "readme": "none",
   "excludePrivate": true,
   "excludeInternal": true,
-  "treatWarningsAsErrors": false,
+  "treatWarningsAsErrors": true,
   "validation": {
     "notExported": true,
     "invalidLink": true,
