@@ -11,6 +11,7 @@ import { randomUUID } from 'node:crypto'
 import { signalOf } from './storage/signal'
 import type { Change, Storage } from './types'
 
+/** How `follow` follows the stream */
 export interface FollowOptions {
   /** Only this namespace's changes, e.g. for one tenant's webhooks */
   namespace?: string

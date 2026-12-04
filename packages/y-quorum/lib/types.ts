@@ -306,7 +306,12 @@ export interface Storage {
     node: LiveNode,
     ttl: number,
     held: Array<{ namespace: string, id: string, epoch: number }>
-  ): Promise<Array<{ namespace: string, id: string }>>
+  ): Promise<Array<{
+    /** The document's namespace */
+    namespace: string
+    /** The document's id */
+    id: string
+  }>>
   /**
    * That every write refuses an older `epoch` with a `StaleLease`. Required,
    * with `lease`, for more than one node: without it two nodes could both
@@ -316,7 +321,12 @@ export interface Storage {
   /** Who holds a document now, without taking it: nothing when nobody ever has */
   leaseOf?(namespace: string, id: string): Promise<Lease | undefined>
   /** The nodes alive that hold documents of a namespace, each once: for presence across nodes */
-  holdersIn?(namespace: string): Promise<Array<{ holder: string, address: string }>>
+  holdersIn?(namespace: string): Promise<Array<{
+    /** The node, as `LiveNode.id` */
+    holder: string
+    /** Where other nodes reach it, as `LiveNode.address` */
+    address: string
+  }>>
   /** Lets a document go, for another node to take at once */
   releaseLease?(namespace: string, id: string, node: string): Promise<void>
   /**
@@ -430,7 +440,12 @@ export type ChangeOf = {
      * For a type with history: the last entry of its history when it was
      * deleted, so what was destroyed can be proven against a head kept elsewhere
      */
-    head?: { seq: number, hash: string }
+    head?: {
+      /** The entry's place in the history */
+      seq: number
+      /** The entry's hash, as `verifyHistory` checks it */
+      hash: string
+    }
   }
 )
 
@@ -739,12 +754,14 @@ export interface Quota {
 
 /** A snapshot of what one node is doing, for an operator: see `QuorumServer.stats` */
 export interface ServerStats {
+  /** Documents on this node */
   documents: {
     /** Documents held in memory */
     loaded: number
     /** Documents being loaded for an opening */
     loading: number
   }
+  /** WebSocket connections */
   connections: {
     /** Connections from clients, relays from other nodes included */
     open: number
@@ -755,6 +772,7 @@ export interface ServerStats {
   }
   /** Appends to the log, since the server started */
   appends: {
+    /** Appends made */
     count: number
     /** Appends the store refused or that failed */
     failed: number
@@ -766,7 +784,14 @@ export interface ServerStats {
     p99: number
   }
   /** The namespaces with the most documents loaded and openings here, busiest first */
-  namespaces: Array<{ namespace: string, documents: number, openings: number }>
+  namespaces: Array<{
+    /** The namespace */
+    namespace: string
+    /** Its documents loaded here */
+    documents: number
+    /** Openings of them, by clients connected here */
+    openings: number
+  }>
   /** With more than one node: its heartbeat */
   heartbeat?: {
     /** Milliseconds since the last heartbeat that got through was sent: past `leaseTtl`, it steps down */
@@ -776,6 +801,7 @@ export interface ServerStats {
   }
 }
 
+/** A y-quorum server, as `createServer` makes it */
 export interface QuorumServer {
   /**
    * Serves WebSockets on an HTTP server's upgrades: those to `path` only, when
@@ -867,5 +893,10 @@ export interface QuorumServer {
    * (`ready`): not closing, and with more than one node, in touch with its store.
    * `listen` serves them as `/livez` and `/readyz`, 200 or 503; with `attach`, serve them yourself.
    */
-  health(): { live: boolean, ready: boolean }
+  health(): {
+    /** Whether the node answers */
+    live: boolean
+    /** Whether it takes documents */
+    ready: boolean
+  }
 }
