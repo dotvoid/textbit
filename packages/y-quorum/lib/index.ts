@@ -46,4 +46,14 @@ export type {
   StoredMeta
 } from './types'
 export { follow, type FollowOptions, type Following } from './follow'
-export * from '@dotvoid/y-quorum-client/model'
+// The type model, for defining types and reading content where the server is
+// set up; the rest of the model is the client's, in @dotvoid/y-quorum-client/model
+export {
+  defineType, string, number, boolean, date, dateTime, id, oneOf, json, set, text, object, list,
+  createContent, addItem, itemsOf, toJSON, membersOf, projection, pathKey, fieldIssues, ruleIssues
+} from '@dotvoid/y-quorum-client/model'
+export type {
+  TypeDefinition, Field, ScalarField, ScalarKind, ScalarOptions, Scalar, TextField, ObjectField,
+  ListField, SetField, StandardSchema, StandardResult, JSONValue, Plain, Members, ValueOf,
+  ObjectValue, Initial, ContentOf, InitialOf, Path, FieldIssue, RuleIssue
+} from '@dotvoid/y-quorum-client/model'
