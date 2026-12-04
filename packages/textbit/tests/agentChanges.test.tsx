@@ -89,6 +89,29 @@ describe('what an agent changed, in the text', () => {
     expect(tags[0].closest('.tb-agent-change')?.querySelector('[data-slate-string]')?.textContent).toBe('the')
   })
 
+  test('the tint is the stylesheet\'s: inline only the agent\'s colour', async () => {
+    const { doc, content } = shared()
+    const awareness = new Awareness(doc)
+    const { container } = render(
+      <TextbitRoot value={content} awareness={awareness}><TextbitEditable /></TextbitRoot>
+    )
+    await settle()
+    const from = { path: [0, 0], offset: 10 }
+    const fix = change(doc, from, { path: [0, 0], offset: 13 }, 'the', 'teh')
+    await act(async () => {
+      const agent = new Awareness(new Y.Doc())
+      agent.setLocalStateField(AGENT_PRESENCE_FIELD, {
+        name: 'Assistant', color: 'rgb(0, 128, 0)', status: 'idle', blocks: [], changes: [fix]
+      })
+      applyAwarenessUpdate(awareness, encodeAwarenessUpdate(agent, [agent.clientID]), 'test')
+    })
+    await settle()
+    const added = container.querySelector<HTMLElement>('.tb-agent-change')
+    expect(added?.style.backgroundColor).toBe('')
+    expect(added?.style.borderRadius).toBe('')
+    expect(added?.style.getPropertyValue('--tb-agent-color')).toBe('rgb(0, 128, 0)')
+  })
+
   test('the mark goes when someone edits what it marks', async () => {
     const { doc, content } = shared()
     const awareness = new Awareness(doc)

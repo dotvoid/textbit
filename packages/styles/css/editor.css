@@ -1,7 +1,8 @@
 /*
- * textbit's own UI: the gutter menu, the selection toolbar, the context menu and
- * the special characters pane, targeted through their data-tb attributes, plus
- * spelling and comment marks. Needs variables.css.
+ * textbit's own UI: the gutter menu, the selection toolbar, the context menu, the
+ * special characters pane, and what it draws in and over the text, such as other
+ * people's cursors and agents' changes, targeted through their data-tb attributes
+ * and tb-* classes, plus spelling and comment marks. Needs variables.css.
  */
 
 /* The editor: one surface around the gutter and the text */
@@ -335,6 +336,81 @@
   color: var(--tb-muted);
 }
 
+/*
+ * Marks in the text that would not show otherwise: a non-breaking space, tinted,
+ * and a line break, with a symbol before it
+ */
+.tb-nbsp {
+  background: var(--tb-nbsp-background);
+  box-shadow: var(--tb-nbsp-border);
+  border-radius: var(--tb-nbsp-radius);
+}
+
+.tb-newline {
+  background: var(--tb-newline-background);
+  box-shadow: var(--tb-newline-border);
+  border-radius: var(--tb-newline-radius);
+}
+
+.tb-newline::before {
+  content: var(--tb-newline-symbol);
+  opacity: 0.65;
+  user-select: none;
+  pointer-events: none;
+}
+
+/* The ring around an object the caret is in, and around blocks in a block selection */
+[data-tb="editable"] [data-state="active"] .tb-focus-ring {
+  outline: 1px solid currentColor;
+  outline-offset: 4px;
+  border-radius: var(--tb-focus-ring-radius);
+  opacity: 0.3;
+}
+
+.tb-block-selected {
+  outline: 2px solid Highlight;
+  outline-offset: 2px;
+  border-radius: var(--tb-focus-ring-radius);
+}
+
+/* Other people's carets, names and selections, in their colour (--tb-presence-color) */
+[data-tb="presence-caret"] {
+  background: var(--tb-presence-color);
+}
+
+[data-tb="presence-label"] {
+  padding: 0 6px 1px;
+  border-radius: 2px 2px 2px 0;
+  background-color: var(--tb-presence-color);
+  font-family: sans-serif;
+  font-size: 80%;
+  opacity: 0.9;
+}
+
+[data-tb="presence-selection"] {
+  background-color: var(--tb-presence-color);
+  opacity: 0.5;
+}
+
+/* Where a drop goes: a line between blocks, or a box around a block that takes it */
+[data-tb="drop-marker"] {
+  height: 3px;
+  background-color: rgb(191 191 191);
+  border-radius: 2px;
+}
+
+[data-tb="drop-marker"][data-dragover="around"] {
+  background-color: rgb(191 191 191 / 0.4);
+  border-radius: 4px;
+}
+
+/* The place kept for a file while a plugin is still working on it */
+[data-tb="upload-marker"] {
+  background: rgb(191 191 191 / 0.25);
+  border: 1px dashed rgb(128 128 128 / 0.6);
+  border-radius: 2px;
+}
+
 /* An object whose plugin is missing: its type, its text, and what can be done */
 [data-tb="unknown"] {
   margin: 0 0 var(--tb-gap-wide);
@@ -390,12 +466,20 @@
 
 /* A block while an agent writes in it: a bar at its edge, in the agent's colour (--tb-agent-color) */
 [data-tb="agent-marker"] {
+  border-radius: 1px;
+  background: var(--tb-agent-color);
   opacity: 0.8;
 }
 
 [data-tb="agent-label"] {
+  padding: 0 5px;
+  border-radius: 3px;
+  color: white;
+  background: var(--tb-agent-color);
   font-family: var(--tb-font-ui);
+  font-size: 10px;
   font-weight: 500;
+  line-height: 15px;
   letter-spacing: 0.01em;
 }
 
@@ -413,14 +497,29 @@
 
 /* The agent's name on the first of its changes in a block */
 [data-tb="agent-tag"] {
+  padding: 0 4px;
+  border-radius: 3px;
+  color: white;
+  background: var(--tb-agent-color);
   font-family: var(--tb-font-ui);
+  font-size: 10px;
   font-weight: 500;
+  line-height: 14px;
   letter-spacing: 0.01em;
+  opacity: 0.9;
 }
 
 /* Text an agent removed, struck through where it was */
 [data-tb="agent-removed"] {
   margin-inline-end: 0.2em;
+  text-decoration-color: var(--tb-agent-color);
+  opacity: 0.6;
+}
+
+/* Text an agent changed, tinted in its colour */
+[data-tb="editable"] .tb-agent-change {
+  background-color: color-mix(in srgb, var(--tb-agent-color) 18%, transparent);
+  border-radius: 2px;
 }
 
 /* Says what agents change, for screen readers only */
@@ -434,6 +533,15 @@
 }
 
 /* What an agent changed fades once its time is up */
+[data-tb="editable"] .tb-agent-fading {
+  background-color: transparent;
+}
+
+[data-tb="agent-removed"][data-fading],
+[data-tb="agent-tag"][data-fading] {
+  opacity: 0;
+}
+
 @media (prefers-reduced-motion: no-preference) {
   [data-tb="editable"] .tb-agent-change,
   [data-tb="agent-removed"],

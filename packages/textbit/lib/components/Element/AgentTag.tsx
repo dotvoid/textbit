@@ -1,7 +1,11 @@
+import type { CSSProperties } from 'react'
+
 /**
  * The agent's name above the first of its changes in a block, like the name
  * on a collaborator's cursor, in its colour. Fades with the change. Not part
- * of the document: left out of copies and hidden from screen readers.
+ * of the document: left out of copies and hidden from screen readers. Inline
+ * only where it sits and the agent's own colour, as --tb-agent-color; the
+ * look is a stylesheet's, through data-tb.
  */
 export function AgentTag({ name, color, fading }: { name: string, color?: string, fading?: boolean }) {
   return (
@@ -15,17 +19,11 @@ export function AgentTag({ name, color, fading }: { name: string, color?: string
         position: 'absolute',
         insetInlineStart: 0,
         bottom: '100%',
-        padding: '0 4px',
-        borderRadius: 3,
-        fontSize: 10,
-        lineHeight: '14px',
         whiteSpace: 'nowrap',
-        color: 'white',
-        background: color || 'var(--tb-agent-color, #7c3aed)',
-        opacity: fading ? 0 : 0.9,
         pointerEvents: 'none',
-        userSelect: 'none'
-      }}
+        userSelect: 'none',
+        ...(color ? { '--tb-agent-color': color } : {})
+      } as CSSProperties}
     >
       {name}
     </span>

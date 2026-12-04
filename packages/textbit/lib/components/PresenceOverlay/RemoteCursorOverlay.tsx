@@ -12,9 +12,15 @@ interface CursorData {
 interface CaretProps {
   caretPosition: NonNullable<RemoteCursorPosition['caret']>
   data: CursorData
+  color?: string
 }
 
 
+/**
+ * Draws other people's carets, names and selections over the editor. Inline
+ * only where they are and the person's colour, as --tb-presence-color; the
+ * look is a stylesheet's, through data-tb.
+ */
 export function RemoteCursorOverlay({ children }: PropsWithChildren): React.ReactElement {
   const containerRef = useRef<HTMLDivElement>(null) as React.RefObject<HTMLDivElement>
   const cursors = useRemoteCursorPositions(containerRef)
@@ -43,28 +49,29 @@ function RemoteSelection({ cursor }: { cursor: RemoteCursorPosition }): React.Re
   const selectionRects = cursor.selection
   const caretPosition = cursor.caret
 
-  const selectionStyle: CSSProperties = {
-    position: 'absolute',
-    pointerEvents: 'none',
-    backgroundColor: data?.color || 'gray',
-    opacity: 0.5
-  }
+  const color = data.color?.trim()
 
   return (
     <>
       {selectionRects.map((position, i) => (
         <div
           className='textbit-y-selection'
-          style={{ ...selectionStyle, ...position }}
+          data-tb='presence-selection'
+          style={{
+            position: 'absolute',
+            pointerEvents: 'none',
+            ...presenceColor(color),
+            ...position
+          }}
           key={i}
         />
       ))}
-      {caretPosition && <Caret caretPosition={caretPosition} data={data} />}
+      {caretPosition && <Caret caretPosition={caretPosition} data={data} color={color} />}
     </>
   )
 }
 
-function Caret({ caretPosition, data }: CaretProps): React.ReactElement {
+function Caret({ caretPosition, data, color }: CaretProps): React.ReactElement {
   const caretRef = useRef<HTMLDivElement>(null)
   const [placeAbove, setPlaceAbove] = useState(true)
 
@@ -83,32 +90,35 @@ function Caret({ caretPosition, data }: CaretProps): React.ReactElement {
   const caretStyle = useMemo<CSSProperties>(() => ({
     position: 'absolute',
     ...caretPosition,
-    background: data?.color || 'gray',
-    width: '2px'
-  }), [caretPosition, data?.color])
+    width: '2px',
+    ...presenceColor(color)
+  }), [caretPosition, color])
 
   const labelStyle = useMemo<CSSProperties>(() => ({
-    backgroundColor: data?.color?.trim() || 'gray',
     position: 'absolute',
-    fontFamily: 'sans-serif',
-    fontSize: '80%',
-    borderRadius: '2px',
     transform: placeAbove
       ? 'translateY(-91%)'
       : `translateY(${caretPosition?.height || 44}px)`,
     width: 'max-content',
-    padding: '0px 6px 1px 6px',
-    opacity: 0.9,
     whiteSpace: 'nowrap',
-    top: 0,
-    borderBottomLeftRadius: 0
-  }), [data?.color, placeAbove, caretPosition?.height])
+    top: 0
+  }), [placeAbove, caretPosition?.height])
 
   return (
-    <div ref={caretRef} style={caretStyle} className='textbit-y-caret'>
-      <div style={labelStyle}>
+    <div
+      ref={caretRef}
+      style={caretStyle}
+      className='textbit-y-caret'
+      data-tb='presence-caret'
+    >
+      <div style={labelStyle} data-tb='presence-label'>
         {data?.name || '?'}
       </div>
     </div>
   )
+}
+
+/** The person's colour is data: passed on for a stylesheet to paint with */
+function presenceColor(color?: string): CSSProperties {
+  return (color ? { '--tb-presence-color': color } : {}) as CSSProperties
 }

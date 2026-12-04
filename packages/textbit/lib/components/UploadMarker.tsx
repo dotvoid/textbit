@@ -18,9 +18,9 @@ export interface UploadMarkerProps {
   height?: number
   /**
    * Per-drop render override. Receives the pending drop and returns any React
-   * node. When omitted, a minimal default is rendered (a thin gray chip) so
-   * unstyled placements are visible without setup. Match the pattern of
-   * `Textbit.DropMarker` — consumers own presentation.
+   * node, drawn inside the marker. Match the pattern of `Textbit.DropMarker`:
+   * consumers own presentation, through `[data-tb="upload-marker"]`, `className`
+   * or `style`.
    */
   children?: (drop: PendingDrop) => ReactNode
 }
@@ -160,9 +160,10 @@ export function UploadMarker({ className, style, height = DEFAULT_HEIGHT, childr
           <div
             key={drop.id}
             className={className}
+            data-tb='upload-marker'
             data-source={drop.source}
             data-kind={drop.kind ?? ''}
-            style={{ ...defaultStyle, ...positional, ...style }}
+            style={{ ...positional, ...style }}
           >
             {children ? children(drop) : null}
           </div>
@@ -200,15 +201,6 @@ const visuallyHidden: CSSProperties = {
   clip: 'rect(0, 0, 0, 0)',
   whiteSpace: 'nowrap',
   border: 0
-}
-
-// Minimal visible default — a subtle chip that outlines the reserved slot.
-// Consumers restyle via className/style; the render-prop path bypasses this
-// entirely.
-const defaultStyle: CSSProperties = {
-  background: 'rgba(191, 191, 191, 0.25)',
-  border: '1px dashed rgba(128, 128, 128, 0.6)',
-  borderRadius: 2
 }
 
 /**
