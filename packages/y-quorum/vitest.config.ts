@@ -4,7 +4,9 @@ import { defineConfig } from 'vitest/config'
 export default defineConfig({
   test: {
     globals: false,
-    environment: 'node'
+    environment: 'node',
+    // Postgres in memory (PGlite) starts slowly when every workspace tests at once
+    testTimeout: 30_000
   },
   resolve: {
     // Test against the editor's source, so nothing has to be built first
