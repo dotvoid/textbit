@@ -1,7 +1,8 @@
 // Cursors in a shared text field, through Y.js awareness. A cursor is the
 // selection as relative positions, so it follows the text. With several editors
 // on one document in one page, only the one in use sends: an editor without
-// focus never moves or clears the person's cursor.
+// focus never moves or clears the person's cursor, and one focused again shows
+// its own.
 import * as Y from '@y/y'
 import type { Awareness } from '@y/protocols/awareness'
 import type { Editor, Range } from 'slate'
@@ -35,6 +36,11 @@ interface CursorState {
   focus: number[]
 }
 
+// Which binding last wrote each cursor field of an awareness: only it clears it
+const writers = new WeakMap<Awareness, Map<string, object>>()
+// How each editor shows its cursor again
+const showers = new WeakMap<Editor, () => void>()
+
 /**
  * Shares an editor's cursor through awareness while `isActive` says it is in
  * use. Returns a function that stops sharing.
@@ -50,10 +56,18 @@ export function withSharedCursor(
   if (options.data) {
     setPresenceField(awareness, dataField, options.data)
   }
-  // What this editor last put there: another editor on the same awareness may
-  // have put something else since, and that one is not this editor's to clear
+  let fields = writers.get(awareness)
+  if (!fields) {
+    fields = new Map()
+    writers.set(awareness, fields)
+  }
+  const written = fields
+  // This binding: another editor on the same awareness may have written the
+  // cursor since, even the same one, and that is not this editor's to clear
+  const me = {}
   let mine: string | undefined
   const shown = () => JSON.stringify(awareness.getLocalState()?.[stateField] ?? null)
+  const showing = () => written.get(stateField) === me && shown() === mine
   const { onChange } = editor
   editor.onChange = (change) => {
     onChange(change)
@@ -61,15 +75,22 @@ export function withSharedCursor(
       sendCursor()
     }
   }
+  const show = () => {
+    if (options.autoSend !== false && isActive()) {
+      sendCursor()
+    }
+  }
+  showers.set(editor, show)
 
   function sendCursor() {
     const state = cursorState(editor, editor.selection)
-    const json = JSON.stringify(state)
-    const now = shown()
-    if (state === null && now !== mine) {
+    if (state === null && !showing()) {
       return
     }
+    const json = JSON.stringify(state)
+    const now = shown()
     mine = json
+    written.set(stateField, me)
     if (json !== now) {
       setPresenceField(awareness, stateField, state)
     }
@@ -77,11 +98,25 @@ export function withSharedCursor(
 
   return () => {
     editor.onChange = onChange
+    if (showers.get(editor) === show) {
+      showers.delete(editor)
+    }
     // Its cursor goes with it, unless another editor's is showing now
-    if (mine !== undefined && mine !== 'null' && shown() === mine) {
-      setPresenceField(awareness, stateField, null)
+    if (showing()) {
+      written.delete(stateField)
+      if (mine !== 'null') {
+        setPresenceField(awareness, stateField, null)
+      }
     }
   }
+}
+
+/**
+ * Shows the editor's cursor again while it is in use, as when it gets focus
+ * back with the selection it had: nothing changes then, so nothing sends it
+ */
+export function showSharedCursor(editor: Editor): void {
+  showers.get(editor)?.()
 }
 
 /** The editor's selection as it is shared: relative positions as bytes */

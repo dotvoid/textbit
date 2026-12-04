@@ -457,7 +457,9 @@ export interface DocumentHandle {
   appendRecord(kind: string, data: unknown, options?: RecordOptions): void
   /**
    * Tells others what the person is doing in the document, for presence:
-   * reading or editing, and whether the page is visible (default true)
+   * reading or editing, and whether the page is visible (default true).
+   * Each handle has its own: the document is editing while any handle is,
+   * and visible while any is.
    */
   setMode(mode: 'reading' | 'editing', visible?: boolean): void
   /**

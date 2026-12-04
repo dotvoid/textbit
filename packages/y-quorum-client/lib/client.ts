@@ -230,9 +230,12 @@ export class QuorumClient implements Client {
     })
     if (!existing) {
       this.docs.set(key, state)
-      if (create) {
-        state.create = create
-      }
+    }
+    if (create && !state.everOpened) {
+      // Opened again before it was: what to create is not lost
+      state.create ??= create
+    }
+    if (!existing) {
       if (this.kept) {
         // What is kept goes in first, so the OPEN brings it and the handle has it at once
         state.restoring = this.restoreKept(state).finally(() => {
@@ -485,7 +488,19 @@ export class QuorumClient implements Client {
     }
   }
 
-  setMode(state: DocState, mode: 'reading' | 'editing', visible: boolean): void {
+  // One opening for all views of a document: editing if any view is, visible
+  // if any is. Views that never said count for nothing; with none left that
+  // did, reading and visible, as the server starts.
+  setMode(state: DocState): void {
+    const modes = [...state.handles].flatMap((handle) => handle.viewMode ?? [])
+    if (!modes.length && !state.mode) {
+      return
+    }
+    const mode = modes.some((view) => view.mode === 'editing') ? 'editing' : 'reading'
+    const visible = !modes.length || modes.some((view) => view.visible)
+    if (state.mode?.mode === mode && state.mode.visible === visible) {
+      return
+    }
     state.mode = { mode, visible }
     if (this.isOpen(state)) {
       this.send(encodeFrame(ToServer.MODE, { ref: state.ref, mode, visible }))
@@ -1402,6 +1417,7 @@ export class QuorumClient implements Client {
         ...(state.forked ? { suggestions: toBase64(Y.encodeStateVector(suggestionsDoc)) } : {})
       }
     }
+    state.createSent = state.create !== undefined
     this.send(encodeFrame(ToServer.OPEN, header, Y.encodeStateVector(doc)))
   }
 
@@ -1814,6 +1830,12 @@ export class QuorumClient implements Client {
       } else {
         this.rebuild(state, refusal, false, true, ['content'])
       }
+      return
+    }
+    const toCreate = state.kind === 'doc' && state.create !== undefined && !state.createSent
+    if (toCreate && refusal.code === 'not-found') {
+      // Opened again to be created while the first OPEN, without it, was on its way
+      this.sendOpen(state)
       return
     }
     if (state.kind === 'doc' && ['gone', 'not-found', 'not-allowed'].includes(refusal.code)) {
