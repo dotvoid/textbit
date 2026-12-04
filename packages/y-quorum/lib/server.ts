@@ -1772,7 +1772,6 @@ export function createServer(given: ServerOptions): QuorumServer {
   return server
 }
 
-export type { Principal }
 
 /** Everyone a set of comment threads names */
 function authorsOf(threads: CommentThread[]): CommentAuthor[] {
