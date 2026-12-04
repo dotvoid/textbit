@@ -1,9 +1,12 @@
 # Styling
 
-Textbit renders plain HTML with stable hooks and ships no stylesheet of its own, apart from a
-few rules it injects for what it draws itself, such as the block caret. How the editor looks
-is up to you: take the default look from `@dotvoid/textbit-styles`, adjust it with custom
-properties, or write your own against the hooks below.
+Textbit renders plain HTML with stable hooks and ships no stylesheet of its own. Inline, it
+sets only where things are and how they behave. It injects the block caret's blink and a bare
+minimum for marks that would not show at all otherwise, such as another person's caret in
+their colour, a block selection or where a drop goes; those rules are in `:where()`, so any
+stylesheet wins. How the editor looks is up to you: take the default look from
+`@dotvoid/textbit-styles`, adjust it with custom properties, or write your own against the
+hooks below.
 
 ## The default look
 
@@ -57,19 +60,18 @@ Override any token on `:root`, or on an element around one editor:
 | `--tb-accent`, `--tb-accent-subtle` | Links, active items, focus |
 | `--tb-shadow`, `--tb-focus` | Popover shadow, focus outline |
 | `--tb-agent-color` | Agents' changes and suggestions, when an agent has no colour of its own |
+| `--tb-presence-color` | Another person's caret, name and selection, when they have no colour of their own |
+| `--tb-focus-ring-radius` | The ring around an object the caret is in, and around selected blocks |
+| `--tb-nbsp-background`, `--tb-nbsp-border`, `--tb-nbsp-radius` | How a non-breaking space shows: a tint of the text colour |
+| `--tb-newline-background`, `--tb-newline-border`, `--tb-newline-radius` | How a line break (Shift+Enter) shows: a tint of the text colour |
+| `--tb-newline-symbol` | The symbol shown at a line break, `'↵'` |
 | `--tb-spelling-error-line`, `--tb-spelling-error-tint` | Spelling errors |
 | `--tb-spelling-suggestion-line`, `--tb-spelling-suggestion-tint` | Spelling suggestions |
 | `--tb-comment-line`, `--tb-comment-tint`, `--tb-comment-active-tint` | Text that comments are on, and the thread being looked at |
 
-These tokens are read by textbit itself, with or without the styles package:
-
-| Token | Default | Use |
-|---|---|---|
-| `--tb-focus-ring-radius` | `5px` | The ring around an object the caret is in |
-| `--tb-nbsp-background`, `--tb-nbsp-border`, `--tb-nbsp-radius` | a tint of the text colour | How a non-breaking space shows |
-| `--tb-newline-background`, `--tb-newline-border`, `--tb-newline-radius` | a tint of the text colour | How a line break (Shift+Enter) shows |
-| `--tb-newline-symbol` | `'↵'` | The symbol shown at a line break |
-| `--tb-agent-color` | `#7c3aed` | As above |
+Textbit sets two of them inline, on what it draws for one agent or one person, when they give
+a colour of their own: `--tb-agent-color` and `--tb-presence-color`. Use them in your own rules
+to paint in that colour.
 
 ## Dark mode
 
@@ -101,6 +103,9 @@ Everything textbit renders carries a `data-tb` attribute. State is in `data-stat
 | `agent-marker`, `agent-label` | The bar beside a block an agent is in, and the agent's name on it. `data-status='writing'` while it writes. |
 | `agent-tag`, `agent-removed` | The agent's name on its changes, and text it removed |
 | `agent-announcer` | What agents change, for screen readers only. Keep it visually hidden. |
+| `presence-caret`, `presence-label`, `presence-selection` | Another person's caret, their name on it, and their selection, with `--tb-presence-color` set to their colour. Also classes `textbit-y-caret` and `textbit-y-selection`. |
+| `drop-marker` | Where a dragged block or file would go. `data-dragover` is `between` for a line between blocks, `around` for a box around a block that takes the drop, otherwise `none`. |
+| `upload-marker` | The place kept for a file while a plugin works on it, `Textbit.UploadMarker`. `data-source` is `own` or `peer`. |
 | `suggestions`, `suggestion`, `suggestion-item`, `suggestion-all` | The list of suggested changes, `Textbit.Suggestions`. An item's `data-kind` is `insert`, `delete` or `replace`. Suggested text itself is a leaf with `data-tb-change`, in an editable with `data-tb-view="suggestions"`. |
 
 Markers textbit draws in the text, such as agent tags, also carry `data-tb-ui`. They are not
@@ -120,6 +125,10 @@ Each element renders with its class and type as class names and in data attribut
 | `data-role` | Its `properties.role`, such as `heading-1` |
 | `data-state` | On top-level elements: `active` while the caret is in it, `before` or `after` while the block caret is parked beside it, otherwise `inactive` |
 | `data-block-selected` | While the block is part of a block selection |
+
+Inside an object, an element with class `tb-focus-ring` covers it, for a ring while the caret
+is in it (`[data-state="active"] .tb-focus-ring`). While it is part of a block selection, an
+element with class `tb-block-selected` does the same.
 
 The ready-made plugins render their own classes, such as `tb-image`, `tb-image-caption`,
 `tb-table`, `tb-table-cell`, `tb-list`, `tb-list-item`, `tb-code-block`, `tb-blockquote`,

@@ -102,10 +102,7 @@ export function ParentElement(renderProps: ParentElementProps) {
             style={{
               position: 'absolute',
               inset: -2,
-              pointerEvents: 'none',
-              outline: '2px solid Highlight',
-              outlineOffset: '2px',
-              borderRadius: 'var(--tb-focus-ring-radius, 5px)',
+              pointerEvents: 'none'
             }}
           />
         )}

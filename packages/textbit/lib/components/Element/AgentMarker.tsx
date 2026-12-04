@@ -7,7 +7,8 @@ import { useTextbit } from '../../hooks/useTextbit'
  * agent's colour, with its name. Light on purpose: people may go on editing
  * there, nothing is locked. What the agent changed shows in the text itself,
  * once it is done. Shown in read-only editors too, left out of copies, and
- * hidden from screen readers, which hear the changes instead.
+ * hidden from screen readers, which hear the changes instead. Inline only
+ * where it sits and the agent's own colour; the look is a stylesheet's.
  */
 export function AgentMarker({ blockId }: { blockId?: string }) {
   const agents = useAgents()
@@ -18,7 +19,6 @@ export function AgentMarker({ blockId }: { blockId?: string }) {
   }
 
   const [first] = here
-  const color = 'var(--tb-agent-color, #7c3aed)'
 
   return (
     <div
@@ -33,9 +33,7 @@ export function AgentMarker({ blockId }: { blockId?: string }) {
         bottom: 0,
         insetInlineStart: -10,
         width: 2,
-        borderRadius: 1,
         pointerEvents: 'none',
-        background: color,
         ...(first.color ? { '--tb-agent-color': first.color } : {})
       } as CSSProperties}
     >
@@ -45,13 +43,7 @@ export function AgentMarker({ blockId }: { blockId?: string }) {
           position: 'absolute',
           insetInlineEnd: 6,
           top: 0,
-          padding: '0 5px',
-          borderRadius: 3,
-          fontSize: 10,
-          lineHeight: '15px',
           whiteSpace: 'nowrap',
-          color: 'white',
-          background: color,
           userSelect: 'none'
         }}
       >

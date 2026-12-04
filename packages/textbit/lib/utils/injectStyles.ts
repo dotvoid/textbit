@@ -6,52 +6,29 @@ if (typeof document !== 'undefined') {
     style.id = id
 
     /**
-     * Block caret blinking animation
-     */
-
-    /**
-     * Focus ring shown on block/void elements when the cursor is inside them.
-     * Hides automatically when the block caret (adjacent navigation) is active.
-     *
-     * Customisable via CSS custom properties:
-     *   --tb-focus-ring-radius  Border radius of the ring (default: 5px)
-     *
-     * Example:
-     *   .my-editor { --tb-focus-ring-radius: 6px; }
+     * What textbit needs without any stylesheet. The look of the editor is in
+     * @dotvoid/textbit-styles, or a host's own CSS, through data-tb and tb-*.
      */
     style.textContent = [
-      `@keyframes block-caret-blink{0%,100%{opacity:1}50%{opacity:0}}`,
-      `[data-state="active"] .tb-focus-ring{outline:1px solid currentColor;outline-offset:4px;border-radius:var(--tb-focus-ring-radius,5px);opacity:0.3}`,
+      // The block caret blinks
+      '@keyframes block-caret-blink{0%,100%{opacity:1}50%{opacity:0}}',
       /**
-       * Visual marker for non-breaking spaces (U+00A0). The character is
-       * invisible in the DOM, so we tint its leaf and outline it so authors
-       * can spot intentional NBSPs. Colours are derived from `currentColor`
-       * via `color-mix`, so the marker adapts to light and dark themes
-       * without any consumer setup.
-       *
-       * Customisable via CSS custom properties:
-       *   --tb-nbsp-background  Background of an NBSP leaf
-       *   --tb-nbsp-border      Border/outline of the leaf (any box-shadow value; `none` to remove)
-       *   --tb-nbsp-radius      Corner radius of the tint (default: 2px)
+       * Marks that show state and are only paint, so they would not show at
+       * all without a stylesheet: other people's carets and selections in
+       * their colour, an agent's bar and tint, a block selection, and where a
+       * drop or upload goes. In :where(), so any stylesheet wins.
        */
-      `.tb-nbsp{background:var(--tb-nbsp-background,color-mix(in srgb,currentColor 18%,transparent));box-shadow:var(--tb-nbsp-border,inset 0 0 0 1px color-mix(in srgb,currentColor 35%,transparent));border-radius:var(--tb-nbsp-radius,2px)}`,
-      /**
-       * Visual marker for a soft break (a `\n` character inside a text leaf).
-       * The break itself is invisible in the DOM; a `::before` pseudo-element
-       * renders a return-arrow symbol so authors can see where the line broke.
-       * The pseudo-element is not selectable and does not participate in the
-       * editable content. Colours are derived from `currentColor` via
-       * `color-mix`, so the marker adapts to light and dark themes without
-       * any consumer setup.
-       *
-       * Customisable via CSS custom properties:
-       *   --tb-newline-background  Background of the newline leaf
-       *   --tb-newline-border      Border/outline (any box-shadow value; `none` to remove)
-       *   --tb-newline-radius      Corner radius of the tint (default: 2px)
-       *   --tb-newline-symbol      Character rendered before the break (default: '↵')
-       */
-      `.tb-newline{background:var(--tb-newline-background,color-mix(in srgb,currentColor 18%,transparent));box-shadow:var(--tb-newline-border,inset 0 0 0 1px color-mix(in srgb,currentColor 35%,transparent));border-radius:var(--tb-newline-radius,2px)}`,
-      `.tb-newline::before{content:var(--tb-newline-symbol,"\\21B5");opacity:0.65;user-select:none;pointer-events:none}`
+      ':where([data-tb="presence-caret"],[data-tb="presence-label"])'
+      + '{background:var(--tb-presence-color,gray)}',
+      ':where([data-tb="presence-selection"])'
+      + '{background:var(--tb-presence-color,gray);opacity:.5}',
+      ':where([data-tb="agent-marker"]){background:var(--tb-agent-color,#7c3aed)}',
+      ':where(.tb-agent-change:not(.tb-agent-fading))'
+      + '{background:color-mix(in srgb,var(--tb-agent-color,#7c3aed) 18%,transparent)}',
+      ':where(.tb-block-selected){outline:2px solid Highlight;outline-offset:2px}',
+      ':where([data-tb="drop-marker"]){height:3px;background:rgb(191,191,191)}',
+      ':where([data-tb="drop-marker"][data-dragover="around"]){background:rgba(191,191,191,.4)}',
+      ':where([data-tb="upload-marker"]){border:1px dashed rgba(128,128,128,.6)}'
     ].join('')
 
     document.head.appendChild(style)

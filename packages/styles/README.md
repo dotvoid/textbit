@@ -17,7 +17,7 @@ Or only the parts you want:
 ```ts
 import '@dotvoid/textbit-styles/fonts.css'       // the default faces, optional
 import '@dotvoid/textbit-styles/variables.css'   // design tokens, needed by the others
-import '@dotvoid/textbit-styles/editor.css'      // textbit's menus, toolbar, pickers and spelling marks
+import '@dotvoid/textbit-styles/editor.css'      // textbit's menus, toolbar, pickers, marks and cursors
 import '@dotvoid/textbit-styles/plugins.css'     // the plugins
 ```
 
@@ -65,6 +65,11 @@ Override any token on `:root`, or on an element around one editor.
 | `--tb-spelling-error-line`, `--tb-spelling-error-tint` | Spelling errors |
 | `--tb-spelling-suggestion-line`, `--tb-spelling-suggestion-tint` | Spelling suggestions |
 | `--tb-agent-color` | An agent's markers and changes, when it gives no colour of its own |
+| `--tb-presence-color` | Another person's caret, name and selection, when they give no colour of their own |
+| `--tb-focus-ring-radius` | The ring around an object the caret is in, and around selected blocks |
+| `--tb-nbsp-background`, `--tb-nbsp-border`, `--tb-nbsp-radius` | A non-breaking space: a tint of the text colour |
+| `--tb-newline-background`, `--tb-newline-border`, `--tb-newline-radius` | A line break: a tint of the text colour |
+| `--tb-newline-symbol` | The symbol shown at a line break, `'↵'` |
 
 Spelling errors and suggestions differ in line shape (wavy against dashed) and in
 tint strength, not only in colour, so they stay apart for people who do not tell

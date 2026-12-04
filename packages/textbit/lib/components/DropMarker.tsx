@@ -1,12 +1,12 @@
 import React, { useContext, useRef, useLayoutEffect, useState } from 'react'
 import { DragstateContext } from '../contexts/DragStateContext'
 
-const HEIGHT = 3
-
 /**
  * Shows where a dragged block or dropped file would go: a line between blocks,
- * while something is dragged over the editor. Place it in `Textbit.Editable`;
- * style it with `className` and `style`; `data-dragover` is set while it shows.
+ * or a box around a block that takes drops itself, while something is dragged
+ * over the editor. Place it in `Textbit.Editable`. Inline only where it is; style
+ * it through `[data-tb="drop-marker"]`, `className` or `style`. `data-dragover`
+ * says `between` or `around` while it shows, otherwise `none`.
  */
 export function DropMarker({ className, style = {} }: {
   /** A class on the marker */
@@ -38,8 +38,6 @@ export function DropMarker({ className, style = {} }: {
       pos.left = left - origin.left
       pos.width = right - left
       pos.height = bottom - top
-      pos.backgroundColor = 'rgba(191, 191, 191, 0.4)'
-      pos.borderRadius = '4px'
     } else if (offset.line) {
       // Centred on the line between the blocks, whatever height it is styled
       pos.display = 'block'
@@ -56,15 +54,13 @@ export function DropMarker({ className, style = {} }: {
     <div
       ref={ref}
       className={className}
+      data-tb='drop-marker'
       data-dragover={dragOverState}
       style={{
         pointerEvents: 'none',
         position: 'absolute',
         margin: 0,
         userSelect: 'none',
-        height: HEIGHT,
-        backgroundColor: 'rgb(191, 191, 191)',
-        borderRadius: '2px',
         ...pos,
         ...style
       }}

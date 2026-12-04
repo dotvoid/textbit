@@ -131,7 +131,23 @@ describe('UploadMarker', () => {
 
     const marker = container.querySelector('.chip') as HTMLElement
     expect(marker).not.toBeNull()
-    // Custom style wins over the default (defaultStyle spreads first).
     expect(marker.style.opacity).toBe('0.5')
+  })
+
+  test('leaves its look to a stylesheet, through data-tb', () => {
+    const editor = makeEditor(content())
+    const { container } = render(<Wrapper editor={editor}><UploadMarker /></Wrapper>)
+
+    act(() => {
+      editor.pendingDrops!.start({ pathRef: Editor.pathRef(editor, [0]), kind: 'image' })
+    })
+
+    const marker = container.querySelector<HTMLElement>('[data-tb="upload-marker"]')
+    expect(marker).not.toBeNull()
+    expect(marker!.style.position).toBe('absolute')
+    const look = ['background', 'background-color', 'border', 'border-style', 'border-radius']
+    for (const name of look) {
+      expect(marker!.style.getPropertyValue(name)).toBe('')
+    }
   })
 })

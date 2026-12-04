@@ -53,7 +53,7 @@ export function LeafElement(props: RenderLeafProps) {
 
   // Visual marker on non-breaking-space leaves. The character is invisible in
   // the DOM, so authors can't otherwise tell an intentional NBSP from a regular
-  // space. Styling is applied via CSS on the `tb-nbsp` class (see injectStyles).
+  // space. A stylesheet shows it, through the `tb-nbsp` class.
   if (leaf.nbsp) {
     className += ' tb-nbsp'
   }
@@ -91,14 +91,12 @@ export function LeafElement(props: RenderLeafProps) {
 
   // What an agent changed: its new text tinted in its colour, and the text
   // it removed struck through beside it
-  // Once its time is up a change fades: the tint goes, then the change
+  // Once its time is up a change fades: the tint goes, then the change.
+  // The tint is a stylesheet's; inline only the agent's own colour.
   if (leaf.agentChange) {
     className += leaf.agentFading ? ' tb-agent-change tb-agent-fading' : ' tb-agent-change'
-    const color = (typeof leaf.agentColor === 'string' && leaf.agentColor) || 'var(--tb-agent-color, #7c3aed)'
-    style = {
-      ...style,
-      backgroundColor: leaf.agentFading ? 'transparent' : `color-mix(in srgb, ${color} 18%, transparent)`,
-      borderRadius: 2
+    if (typeof leaf.agentColor === 'string' && leaf.agentColor) {
+      style = { ...style, '--tb-agent-color': leaf.agentColor } as CSSProperties
     }
   }
   if (typeof leaf.agentName === 'string' && leaf.agentName) {

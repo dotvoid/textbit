@@ -37,6 +37,18 @@
   --tb-accent-subtle: light-dark(#ddf4ff, #12263f);
   /* An agent's colour, unless it gives its own */
   --tb-agent-color: light-dark(#7c3aed, #a78bfa);
+  /* A person's cursor, unless they give a colour of their own */
+  --tb-presence-color: gray;
+  /* The ring around an object the caret is in, and around selected blocks */
+  --tb-focus-ring-radius: 5px;
+  /* A non-breaking space and a line break: tints of the text colour */
+  --tb-nbsp-background: color-mix(in srgb, currentColor 18%, transparent);
+  --tb-nbsp-border: inset 0 0 0 1px color-mix(in srgb, currentColor 35%, transparent);
+  --tb-nbsp-radius: 2px;
+  --tb-newline-background: color-mix(in srgb, currentColor 18%, transparent);
+  --tb-newline-border: inset 0 0 0 1px color-mix(in srgb, currentColor 35%, transparent);
+  --tb-newline-radius: 2px;
+  --tb-newline-symbol: "\21B5";
   --tb-shadow: 0 4px 16px light-dark(rgb(31 35 40 / 0.14), rgb(0 0 0 / 0.5));
   --tb-focus: 2px solid var(--tb-accent);
 

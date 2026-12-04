@@ -7,6 +7,8 @@ import { UnknownContent } from './UnknownContent'
  * Its data is kept as it is. A top-level one renders as an object like any
  * other, through ParentElement with UnknownContent, so it gets the same block
  * caret, selection and drag; this renders unknown elements inside others.
+ * Its look is a stylesheet's, through the same data-tb hooks as
+ * UnknownContent.
  */
 export function UnknownElement(props: RenderElementProps) {
   const { element, attributes, children } = props
@@ -17,20 +19,14 @@ export function UnknownElement(props: RenderElementProps) {
       <Droppable>
         <div
           contentEditable={false}
-          className='textbit-parent textbit-unknown'
+          className='textbit-unknown'
+          data-tb='unknown'
           data-id={element.id}
           data-type={element.type}
           {...attributes}
         >
-          <pre style={{ fontSize: '80%' }}>
-            {' '}
-            UNKNOWN OBJECT(
-            {element.type}
-            )
-          </pre>
-          <div style={{ opacity: '0.4' }}>
-            {children}
-          </div>
+          <div data-tb='unknown-type'>{element.type}</div>
+          <div data-tb='unknown-text'>{children}</div>
         </div>
       </Droppable>
     )
