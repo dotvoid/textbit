@@ -8,6 +8,12 @@ framework: import it, and adjust it with custom properties.
 npm install @dotvoid/textbit-styles
 ```
 
+During the beta, install it with the `next` tag:
+
+```bash
+npm install @dotvoid/textbit-styles@next
+```
+
 ```ts
 import '@dotvoid/textbit-styles'
 ```
