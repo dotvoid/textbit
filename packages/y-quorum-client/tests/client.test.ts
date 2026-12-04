@@ -243,6 +243,28 @@ describe('the client', () => {
     expect(server.framesOf(ToServer.OPEN)).toHaveLength(2)
   })
 
+  it('sends the mode of all views of a document together: editing if any edits', async () => {
+    const client = connect()
+    const editing = await client.open('plans', 'one')
+    const reading = await client.open('plans', 'one')
+    const modes = () => server.framesOf(ToServer.MODE).map(({ header }) => {
+      return `${String(header.mode)}:${String(header.visible)}`
+    })
+    editing.setMode('editing')
+    reading.setMode('reading', false)
+    reading.setMode('reading')
+    await waitFor(() => modes().length >= 1)
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    expect(modes()).toEqual(['editing:true'])
+
+    editing.release()
+    await waitFor(() => modes().length === 2)
+    expect(modes()).toEqual(['editing:true', 'reading:true'])
+    reading.setMode('reading', false)
+    await waitFor(() => modes().length === 3)
+    expect(modes()[2]).toBe('reading:false')
+  })
+
   it('shows the old document until the rebuilt one is in step, and hands over what was typed meanwhile', async () => {
     const client = connect()
     const handle = await client.open('plans', 'one')

@@ -216,6 +216,40 @@ describe('many documents, many views, one connection', () => {
     await until(() => toJSON(bob.content, article.content).body !== undefined && Node.string(createTextbitEditor({ shared: field(bob, 'body') }).children[0]) === 'The harbour in winter. TWO')
   })
 
+  it('creates a document opened again with create while the first open is out', async () => {
+    await start()
+    const alice = client('alice')
+    await alice.ready
+    const initial = { title: [paragraph('n-t', 'New')], body: [], status: 'draft' }
+    const [plain, making] = await Promise.all([
+      alice.open('news', 'n-1'),
+      alice.open('news', 'n-1', { create: { type: 'example/article', initial } })
+    ])
+    expect(making.doc).toBe(plain.doc)
+    expect(toJSON(plain.content, article.content)).toMatchObject({ status: 'draft' })
+  })
+
+  it('tells presence the views of a document as one: editing if any edits', async () => {
+    await start()
+    await seed('p-2')
+    const bob = client('bob')
+    await bob.ready
+    const seen: string[] = []
+    bob.presence('news', (entries) => {
+      seen.push(entries.map((e) => `${e.principal.id}:${e.id}:${e.mode}`).join(','))
+    })
+    const alice = client('alice')
+    const list = await alice.open('news', 'p-2')
+    const full = await alice.open('news', 'p-2')
+    full.setMode('editing')
+    list.setMode('reading')
+    await until(() => seen.includes('alice:p-2:editing'))
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(seen.at(-1)).toBe('alice:p-2:editing')
+    full.release()
+    await until(() => seen.at(-1) === 'alice:p-2:reading')
+  })
+
   it('tells who has which document open, and doing what', async () => {
     await start()
     await seed('p-1')

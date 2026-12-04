@@ -174,10 +174,18 @@ export interface DocState extends Opening {
   replaceCopy?: boolean
   /** Who waits for everything to be stored */
   flushes: Array<Waiter<number | undefined>>
-  mode?: { mode: 'reading' | 'editing', visible: boolean }
+  /** The mode last sent, of all views together */
+  mode?: ViewMode
+  /** Whether the OPEN on its way asked to create the document */
+  createSent?: boolean
   claims: WeakMap<object, ActorClaim>
   handles: Set<Handle>
   waiters: Waiter<void>[]
+}
+
+export interface ViewMode {
+  mode: 'reading' | 'editing'
+  visible: boolean
 }
 
 export interface Aside {

@@ -61,9 +61,10 @@ export function SharedEditor({ field, awareness, user }: {
 With `awareness`, each person's cursor and selection are shown to the others, labelled with
 `cursor.data`. A cursor is sent as Y.js relative positions, so it follows the text while others
 type. In `Textbit.Root` it is sent only while the editor has focus: with several editors on one
-document in a page, the one without focus never moves or clears the person's cursor. An editor
-of your own, or a headless one, sends it while `isActive` says, by default always. An editor
-only ever clears the cursor it showed itself, and takes it with it when it stops.
+document in a page, the one without focus never moves or clears the person's cursor, and one
+that gets focus back shows its own again. An editor of your own, or a headless one, sends it
+while `isActive` says, by default always. An editor only ever clears the cursor it was the last
+to write, and takes it with it when it stops.
 
 | `cursor` field | Default | |
 |---|---|---|

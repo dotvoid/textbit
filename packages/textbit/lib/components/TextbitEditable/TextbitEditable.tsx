@@ -7,6 +7,7 @@ import { useSuggestions } from '../../hooks/useSuggestions'
 import { useComments } from '../../hooks/useComments'
 import { AgentAnnouncer } from './AgentAnnouncer'
 import { sharedOf } from '../../yjs/binding'
+import { showSharedCursor } from '../../yjs/cursors'
 import { ElementComponent } from '../Element/Element'
 import { LeafElement } from '../Element/LeafElement'
 import { usePluginRegistry } from '../../hooks/usePluginRegistry'
@@ -155,6 +156,8 @@ export function TextbitEditable(props: TextbitEditableProps) {
 
     queueMicrotask(() => {
       if (fromMouse || editor.selection) {
+        // Back with the selection it had: its cursor is the one shown again
+        showSharedCursor(editor)
         return
       }
 

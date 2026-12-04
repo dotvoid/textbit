@@ -11,7 +11,9 @@ import {
   type RecordOptions
 } from './clientTypes'
 import type { QuorumClient } from './client'
-import { Emitter, waiting, REVERT, type Fn, type DocState, type WatchState } from './docState'
+import {
+  Emitter, waiting, REVERT, type Fn, type DocState, type ViewMode, type WatchState
+} from './docState'
 
 /** What every handle has: listeners, to which the client delivers events */
 export class Listeners<E extends object> {
@@ -28,6 +30,8 @@ export class Listeners<E extends object> {
 
 export class Handle extends Listeners<DocumentEvents> implements DocumentHandle {
   private released = false
+  /** What this view said it does; the document's mode is its views' together */
+  viewMode: ViewMode | undefined
   private commentsOfHandle: CommentsOfHandle | undefined
   private renderers = new Set<LiveAttributionsRenderer>()
   private diffRenderers = new Set<Y.DiffRenderer>()
@@ -192,7 +196,8 @@ export class Handle extends Listeners<DocumentEvents> implements DocumentHandle 
 
   setMode(mode: 'reading' | 'editing', visible = true): void {
     if (!this.released) {
-      this.client.setMode(this.state, mode, visible)
+      this.viewMode = { mode, visible }
+      this.client.setMode(this.state)
     }
   }
 
@@ -213,6 +218,10 @@ export class Handle extends Listeners<DocumentEvents> implements DocumentHandle 
       renderer.destroy()
     }
     this.state.handles.delete(this)
+    if (this.viewMode) {
+      this.viewMode = undefined
+      this.client.setMode(this.state)
+    }
     this.client.release(this.state)
   }
 }

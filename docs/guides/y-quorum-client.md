@@ -243,6 +243,12 @@ editor.release() // closed after the grace period, once everything is stored
   undo typing in the full editor. Several editors on one text field are fine.
 - **Each `open` gives a handle of its own,** with its own listeners, renderers and comments.
   Release each when its view goes.
+- **Each view has its own mode.** Presence shows the document as `editing` while any view
+  says so, and `visible` while any is; a view that never called `setMode` counts for neither.
+  Releasing a view updates it. An `open` with `create` while the first `open` is still on its
+  way creates the document all the same.
+- **The views share one awareness,** as one person in one page has one caret: the cursor
+  others see is that of the editor that last had focus. The others never move or clear it.
 - **A released document stays open for a grace period,** two seconds by default (`grace` in
   `createClient`), so a list that renders again does not close and reopen it. It is closed
   only once every change and record made in it is stored. `client.close()` does not wait:
