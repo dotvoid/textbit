@@ -1,6 +1,6 @@
 {
   "name": "@dotvoid/y-quorum",
-  "version": "0.0.0",
+  "version": "1.0.0-beta.1",
   "license": "MIT",
   "description": "A collaboration server for people and agents writing together: typed Y.js 14 documents, permissions the server enforces, a log of who changed what.",
   "author": {
@@ -32,7 +32,8 @@
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "CHANGELOG.md"
   ],
   "repository": {
     "type": "git",
@@ -53,12 +54,12 @@
     "postversion": "node ../../scripts/commit-version.mjs y-quorum@ && git push && git push --tags"
   },
   "dependencies": {
-    "@dotvoid/y-quorum-client": "0.0.0 || ^1.0.0",
+    "@dotvoid/y-quorum-client": "^1.0.0-beta.1",
     "ws": "^8.18.0"
   },
   "peerDependencies": {
-    "@dotvoid/textbit": "^3.0.0 || ^2.1.0",
-    "@dotvoid/textbit-agent": "^1.0.0 || 0.0.0",
+    "@dotvoid/textbit": "^3.0.0-beta.1",
+    "@dotvoid/textbit-agent": "^1.0.0-beta.1",
     "@modelcontextprotocol/server": "^2.4.0",
     "@y/protocols": "1.0.6-rc.1",
     "@y/y": "14.0.0-rc.30",

@@ -21,6 +21,12 @@ Y.js 14, and room in the document for AI agents.
 npm install @dotvoid/textbit @dotvoid/textbit-plugins @dotvoid/textbit-styles
 ```
 
+During the beta, install it with the `next` tag, and Y.js at the release candidate textbit is built against:
+
+```bash
+npm install @dotvoid/textbit@next @dotvoid/textbit-plugins@next @dotvoid/textbit-styles@next @y/y@14.0.0-rc.30 @y/protocols@1.0.6-rc.1 lib0@^1.0.0-rc.36
+```
+
 `react`, `react-dom`, `slate`, `slate-react`, `@y/y`, `@y/protocols` and `lib0` are peer
 dependencies.
 

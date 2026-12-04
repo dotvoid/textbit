@@ -12,6 +12,12 @@ classes yourself.
 npm install @dotvoid/textbit @dotvoid/textbit-plugins
 ```
 
+During the beta, install it with the `next` tag, and Y.js at the release candidate textbit is built against:
+
+```bash
+npm install @dotvoid/textbit@next @dotvoid/textbit-plugins@next @y/y@14.0.0-rc.30 @y/protocols@1.0.6-rc.1 lib0@^1.0.0-rc.36
+```
+
 ```tsx
 import { Textbit } from '@dotvoid/textbit'
 import { Text, Bold, Italic, Link, UnorderedList, OrderedList } from '@dotvoid/textbit-plugins'

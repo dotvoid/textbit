@@ -1,6 +1,6 @@
 {
   "name": "@dotvoid/textbit-agent",
-  "version": "0.0.0",
+  "version": "1.0.0-beta.1",
   "license": "MIT",
   "description": "Tools for AI agents to read and edit @dotvoid/textbit documents, alongside people, in any agent framework.",
   "author": {
@@ -19,7 +19,8 @@
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "CHANGELOG.md"
   ],
   "repository": {
     "type": "git",
@@ -39,7 +40,7 @@
     "postversion": "node ../../scripts/commit-version.mjs textbit-agent@ && git push && git push --tags"
   },
   "peerDependencies": {
-    "@dotvoid/textbit": "^2.1.0 || ^3.0.0",
+    "@dotvoid/textbit": "^3.0.0-beta.1",
     "@y/y": "14.0.0-rc.30",
     "slate": "^0.147.4"
   },

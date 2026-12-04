@@ -12,6 +12,12 @@ a model SDK, or your own loop in the page. Nothing in it needs React or a browse
 npm install @dotvoid/textbit-agent
 ```
 
+During the beta, install it with the `next` tag:
+
+```bash
+npm install @dotvoid/textbit-agent@next
+```
+
 ## In short
 
 ```ts

@@ -14,6 +14,12 @@ are there when you need them, and a host's own JSON store can be used from the s
 npm install @dotvoid/y-quorum @dotvoid/textbit @dotvoid/textbit-plugins @y/y @y/protocols lib0 slate
 ```
 
+During the beta, install it with the `next` tag, and Y.js at the release candidate textbit is built against:
+
+```bash
+npm install @dotvoid/y-quorum@next @dotvoid/textbit@next @dotvoid/textbit-plugins@next @y/y@14.0.0-rc.30 @y/protocols@1.0.6-rc.1 lib0@^1.0.0-rc.36 slate
+```
+
 Node 22.13 or later.
 
 ## In short

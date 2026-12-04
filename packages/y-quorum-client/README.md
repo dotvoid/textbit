@@ -10,6 +10,12 @@ versions and records come with it.
 npm install @dotvoid/y-quorum-client @dotvoid/textbit @y/y @y/protocols lib0 slate
 ```
 
+During the beta, install it with the `next` tag, and Y.js at the release candidate textbit is built against:
+
+```bash
+npm install @dotvoid/y-quorum-client@next @dotvoid/textbit@next @y/y@14.0.0-rc.30 @y/protocols@1.0.6-rc.1 lib0@^1.0.0-rc.36 slate
+```
+
 ## In short
 
 ```tsx
