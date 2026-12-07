@@ -150,11 +150,13 @@ A document kept as a value, not in a shared field, is repaired the same way with
 It takes the same `plugins` and `newId`, repairs a copy and leaves the value given as it was:
 
 ```ts
+import type { Descendant } from 'slate'
 import { repairValue } from '@dotvoid/textbit/headless'
+import { Text, Bold, Image } from '@dotvoid/textbit-plugins/definitions'
 
-const { value, changed } = repairValue(document, { plugins: [Text(), Bold(), Image()] })
-if (changed) {
-  save(value)
+export function repaired(stored: Descendant[]): Descendant[] {
+  const { value, changed } = repairValue(stored, { plugins: [Text(), Bold(), Image()] })
+  return changed ? value : stored
 }
 ```
 

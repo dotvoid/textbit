@@ -322,11 +322,17 @@ A type stored in documents can change its name: give the plugin's element the ol
 `aliases`.
 
 ```ts
-element: {
+import type { TBPluginDefinition } from '@dotvoid/textbit/headless'
+
+export const Factbox = (): TBPluginDefinition => ({
   class: 'block',
-  aliases: ['acme/infobox'],
-  children: [{ type: 'body', class: 'text' }]
-}
+  name: 'acme/factbox',
+  element: {
+    class: 'block',
+    aliases: ['acme/infobox'],
+    children: [{ type: 'body', class: 'text' }]
+  }
+})
 ```
 
 The repair, `repairField` or `repairValue`, gives an element of an old name the type of now,
