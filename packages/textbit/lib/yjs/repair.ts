@@ -1,5 +1,6 @@
 // Repairs a shared text field by textbit's rules, for the one process that
-// repairs a document: in y-quorum, the server holding it.
+// repairs a document: in y-quorum, the server holding it. A document held as
+// a value is repaired the same way.
 //
 // Two people's changes can each be valid and still merge into a shape neither
 // made. Y.js 14 cannot keep a node's content valid as it changes, as any
@@ -9,24 +10,36 @@
 // Clients never do this on their own: two of them repairing the same thing at
 // once duplicate or delete it.
 import * as Y from '@y/y'
-import { Editor, Node, Transforms } from 'slate'
+import { Editor, Node, Transforms, type Descendant } from 'slate'
 import type { PluginDefinition } from '../types/textbit'
 import { createTextbitEditor } from '../editor/createTextbitEditor'
 import { newIdFor, type NewId } from '../editor/newId'
 import { hashNode } from '../utils/hashNode'
 import { sharedOf } from './binding'
 
-/** What `repairField` takes */
-export interface TBRepairOptions {
-  /** The field's plugins, as its editors have them */
+/** What `repairValue` takes */
+export interface TBRepairValueOptions {
+  /** The document's plugins, as its editors have them */
   plugins?: PluginDefinition[]
-  /** The origin of the repair's changes in Y.js transactions */
-  origin?: object
   /**
-   * Makes the ids the repair gives, as the field's editors make theirs.
+   * Makes the ids the repair gives, as the document's editors make theirs.
    * Default: `crypto.randomUUID()`.
    */
   newId?: NewId
+}
+
+/** What `repairField` takes */
+export interface TBRepairOptions extends TBRepairValueOptions {
+  /** The origin of the repair's changes in Y.js transactions */
+  origin?: object
+}
+
+/** What `repairValue` gives */
+export interface TBRepairedValue {
+  /** The document, repaired: a copy, also when nothing changed */
+  value: Descendant[]
+  /** Whether the repair changed anything */
+  changed: boolean
 }
 
 /** How many rounds a repair may take before it gives up: rules that never settle */
@@ -35,11 +48,11 @@ const ROUNDS = 20
 /**
  * Puts a text field right by textbit's rules: every element normalized as an
  * editor normalizes its own changes, elements without an id given one, and
- * elements that share an id made unique. Of elements with the same id the first in the field stays; a later
- * exact copy is removed (a block two people moved at once, as Y.js moves by
- * copying), a later one that differs gets an id of its own, so nothing anyone
- * wrote is lost. Writes only what it changes; returns whether it changed
- * anything.
+ * elements that share an id made unique. Of elements with the same id the
+ * first in the field stays; a later exact copy is removed (a block two people
+ * moved at once, as Y.js moves by copying), a later one that differs gets an
+ * id of its own, so nothing anyone wrote is lost. Writes only what it changes;
+ * returns whether it changed anything.
  */
 export function repairField(field: Y.Node, options: TBRepairOptions = {}): boolean {
   const editor = createTextbitEditor({
@@ -48,6 +61,32 @@ export function repairField(field: Y.Node, options: TBRepairOptions = {}): boole
     ...(options.origin ? { origin: options.origin } : {}),
     ...(options.newId ? { newId: options.newId } : {})
   })
+  try {
+    return repair(editor)
+  } finally {
+    sharedOf(editor)?.release()
+  }
+}
+
+/**
+ * Puts a document value right as `repairField` puts a field right, by the
+ * same rules. The value given is not changed: the repair is made on a copy.
+ */
+export function repairValue(
+  value: Descendant[],
+  options: TBRepairValueOptions = {}
+): TBRepairedValue {
+  const editor = createTextbitEditor({
+    value: structuredClone(value),
+    ...(options.plugins ? { plugins: options.plugins } : {}),
+    ...(options.newId ? { newId: options.newId } : {})
+  })
+  const changed = repair(editor)
+  return { value: editor.children, changed }
+}
+
+/** The repair, round by round until nothing changes; returns whether anything did */
+function repair(editor: Editor): boolean {
   let operations = 0
   const { apply } = editor
   editor.apply = (operation) => {
@@ -72,7 +111,6 @@ export function repairField(field: Y.Node, options: TBRepairOptions = {}): boole
     }
   } finally {
     editor.apply = apply
-    sharedOf(editor)?.release()
   }
   return operations > 0
 }

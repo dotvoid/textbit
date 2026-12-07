@@ -1,7 +1,13 @@
 export {
   bindField, prepareBinding, sharedOf, yNodeAtPath, type TBBindOptions, type TBSharedField
 } from './binding'
-export { repairField, type TBRepairOptions } from './repair'
+export {
+  repairField,
+  repairValue,
+  type TBRepairOptions,
+  type TBRepairValueOptions,
+  type TBRepairedValue
+} from './repair'
 export {
   fieldToValue,
   seedField,

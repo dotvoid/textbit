@@ -82,7 +82,7 @@ The guides, from a first editor to agents. The API reference is generated from t
 | Import | For |
 |---|---|
 | `@dotvoid/textbit` | The editor: components, hooks, and everything below but core's `Text` plugin, which is `Plugins` here |
-| `@dotvoid/textbit/headless` | The editor without React or a browser: `createTextbitEditor`, shared documents (`seedField`, `fieldToValue`, `sharedOf`, `repairField`), `getSchema`, `validate`, suggestions, and the types a plugin definition needs |
+| `@dotvoid/textbit/headless` | The editor without React or a browser: `createTextbitEditor`, shared documents (`seedField`, `fieldToValue`, `sharedOf`, `repairField`), `repairValue`, `getSchema`, `validate`, suggestions, and the types a plugin definition needs |
 
 ## Related packages
 
