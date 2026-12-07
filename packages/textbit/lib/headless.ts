@@ -90,7 +90,8 @@ export type {
   LeafStyle as TBLeafStyle,
   Options as TBPluginOptions,
   ElementSchema as TBElementSchema,
-  PropertySchema as TBPropertySchema
+  PropertySchema as TBPropertySchema,
+  TBPluginHost
 } from './types/definition'
 export type {
   TextbitEditor as TBEditor,

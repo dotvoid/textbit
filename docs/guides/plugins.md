@@ -315,6 +315,38 @@ import { FocusToolbar } from '@dotvoid/textbit'
 const plugins = [...myPlugins, FocusToolbar({ hotkey: 'alt+f9' })]  // or { hotkey: false }
 ```
 
+### Host data
+
+A plugin can carry data of your own in `host`, such as a codec for your own format. Textbit
+never reads it, and the registered plugin has it as given, the same object.
+
+Type it once by adding fields to `TBPluginHost`. Do it in any file your project compiles,
+and augment `@dotvoid/textbit`: it types `host` on plugins from both entries,
+`@dotvoid/textbit/headless` too.
+
+```ts
+// textbit.d.ts
+import type { MyCodec } from './codec'
+
+declare module '@dotvoid/textbit' {
+  interface TBPluginHost {
+    codec: MyCodec
+  }
+}
+```
+
+```ts
+// factbox/definition.ts
+export const Factbox = (): TBPluginDefinition => ({
+  class: 'block',
+  name: 'acme/factbox',
+  host: { codec: factboxCodec }
+})
+```
+
+A host without a codec is then an error, and so is a field you did not declare. Read it back
+from the plugin, e.g. from the plugins you gave the editor.
+
 ## Using plugins without React
 
 `@dotvoid/textbit-plugins/definitions` has every ready-made plugin with the same name and
