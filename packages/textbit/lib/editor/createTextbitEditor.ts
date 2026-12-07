@@ -133,7 +133,7 @@ export function withTextbit(
   withInsertBreak(editor, components)
   withInsertSoftBreak(editor, components)
   withInsertHtml(editor, components, plugins)
-  withClipboard(editor, components)
+  withClipboard(editor, components, plugins)
   withUniqueIds(editor)
   withDeletionManagement(editor)
   // After the command plugins, so it wraps their final versions and its

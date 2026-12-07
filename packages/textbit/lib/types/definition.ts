@@ -1,4 +1,4 @@
-import type { Editor, Element, NodeEntry } from 'slate'
+import type { Descendant, Editor, Element, NodeEntry, Range } from 'slate'
 
 /*
  * What a plugin is without a user interface: its elements, rules and actions.
@@ -271,6 +271,18 @@ export type ConsumesFunction = ({ input }: { input: Resource }) => [boolean, (st
  */
 export type ConsumeFunction = ({ editor, input }: { editor: Editor, input: Resource | Resource[] }) => Promise<Resource | undefined>
 
+/**
+ * What a copy, cut or drag of `range` puts on the clipboard: the nodes to
+ * paste, as a fragment of a document. Return undefined to leave it to the
+ * editor, which then copies the selection as always.
+ *
+ * Asked of the innermost element holding the whole range whose plugin has
+ * one. The nodes go on the clipboard in every format the editor writes, so
+ * they paste into textbit editors and into other applications alike. A cut
+ * still removes the range itself. Pasting gives fresh ids where they clash.
+ */
+export type CopyFunction = (editor: Editor, range: Range) => Descendant[] | undefined
+
 /** CSS declarations, in the camelCase form of the style attribute */
 export type LeafStyle = Record<string, string | number>
 
@@ -316,6 +328,12 @@ export interface ElementDefinition extends BaseDefinition {
     /** Makes the element from what it took */
     consume: ConsumeFunction
   }
+
+  /**
+   * Shape what is copied from the plugin's element or its children, as when
+   * part of it becomes an element of its own. See {@link CopyFunction}.
+   */
+  copy?: CopyFunction
 }
 
 /** A plugin marking text, such as bold. Its name is the mark's key on text. */

@@ -73,6 +73,58 @@ function textFields(editor: Editor, node: Element): Descendant[] {
   return paragraphs
 }
 
+/**
+ * Clipboard HTML and plain text for a fragment that is not on screen, such
+ * as one a plugin's `copy` made: a paragraph, and a line, per text field.
+ * The HTML carries the encoded fragment, as Slate's own does.
+ */
+export function fragmentText(
+  fragment: Descendant[],
+  encoded: string | undefined
+): { html: string, text: string } {
+  const lines = fieldLines(fragment)
+  const paragraphs = lines.map((line) => `<p>${escapeHtml(line)}</p>`).join('')
+  const attribute = encoded ? ` data-slate-fragment="${escapeHtml(encoded)}"` : ''
+  return { html: `<div${attribute}>${paragraphs}</div>`, text: lines.join('\n') }
+}
+
+/** The text of each text field in nodes, voids left out */
+function fieldLines(nodes: Descendant[]): string[] {
+  const lines: string[] = []
+  let run: string | undefined
+
+  for (const node of nodes) {
+    if (isTextContent(node)) {
+      run = (run ?? '') + Node.string(node)
+      continue
+    }
+    if (run !== undefined) {
+      lines.push(run)
+      run = undefined
+    }
+    if (!Element.isElement(node) || node.class === 'void') {
+      continue
+    }
+    if (node.children.every(isTextContent)) {
+      lines.push(Node.string(node))
+    } else {
+      lines.push(...fieldLines(node.children))
+    }
+  }
+  if (run !== undefined) {
+    lines.push(run)
+  }
+  return lines
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+}
+
 /** Text, or an inline element: what a text field holds */
 export function isTextContent(node: Descendant): boolean {
   return Text.isText(node) || (Element.isElement(node) && node.class === 'inline')
