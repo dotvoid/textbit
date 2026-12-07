@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.0-beta.3 (2026-12-07)
+
+Elements the agent inserts take their ids from the editor's `newId`. Needs textbit
+3.0.0-beta.2.
+
 ## 1.0.0-beta.2 (2026-12-07)
 
 No changes: the first release published through npm's trusted publishing.
