@@ -254,6 +254,13 @@ finds its comments again. When the text is gone the thread is detached, never mo
 words elsewhere. `commentAnchor(editor, range)` and `resolveAnchor(editor, anchor)` do this for
 code of your own.
 
+A server that writes anchors into a format of its own, such as markers in its HTML, can ask
+`anchorRanges(editor, threads)` from a headless editor. It finds each thread's text as the
+browser does and gives, by thread id, the id of the block it starts in and the offset there,
+and the same for its end: `{ block, start, endBlock, end }`. A block is the innermost element
+with an id that is not inline, and an offset counts the characters of its text, as `block` and
+`offset` in an anchor do. A thread whose text is gone is left out.
+
 The highlighted text has the class `tb-comment`, `tb-comment-active` for the thread being looked
 at, and `data-tb-comment` lists the threads' ids.
 

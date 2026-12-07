@@ -59,7 +59,12 @@ export {
   type SuggestedChange as TBSuggestedChange
 } from './suggestions/changes'
 export { hashNode } from './utils/hashNode'
-export { commentAnchor, resolveAnchor } from './comments/anchor'
+export {
+  commentAnchor,
+  resolveAnchor,
+  anchorRanges,
+  type AnchorRange as TBAnchorRange
+} from './comments/anchor'
 export { createCommentStore, type CommentStoreOptions as TBCommentStoreOptions } from './comments/store'
 export type {
   Comments as TBComments,
