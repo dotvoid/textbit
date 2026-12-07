@@ -21,20 +21,53 @@ export function createRegistry(plugins: Plugin[], options?: { verbose: boolean }
 export function addToRegistry(registry: Registry, plugin: Plugin, options?: { verbose: boolean }): Registry {
   warnOfOldShape(plugin)
   const plugins = registerPlugin(registry.plugins, plugin, options)
+  const components = TextbitPlugin.isElementPlugin(plugin) && plugin.element
+    ? registerComponents(
+      registry.components,
+      plugin.element.type || plugin.name,
+      { ...plugin.element, type: plugin.element.type || plugin.name },
+      options,
+      plugin.options,
+      plugin.view
+    )
+    : registry.components
+  refuseClashingAliases(plugins, components)
 
   return {
     plugins,
     actions: registerActions(plugins),
-    components: TextbitPlugin.isElementPlugin(plugin) && plugin.element
-      ? registerComponents(
-        registry.components,
-        plugin.element.type || plugin.name,
-        { ...plugin.element, type: plugin.element.type || plugin.name },
-        options,
-        plugin.options,
-        plugin.view
-      )
-      : registry.components
+    components
+  }
+}
+
+/**
+ * An alias is renamed by the repair, so it must name nothing else: not a
+ * type or a plugin registered, nor another plugin's alias.
+ */
+function refuseClashingAliases(
+  plugins: Plugin[],
+  components: Map<string, PluginRegistryComponent>
+): void {
+  const owners = new Map<string, string>()
+  for (const plugin of plugins) {
+    if (!TextbitPlugin.isElementPlugin(plugin)) {
+      continue
+    }
+    for (const alias of plugin.element?.aliases ?? []) {
+      const clash = components.has(alias)
+        ? 'a registered type'
+        : plugins.some((other) => other.name === alias) && 'the name of a plugin'
+      if (clash) {
+        throw new Error(`textbit: the alias ${alias} of plugin ${plugin.name} is ${clash}`)
+      }
+      const owner = owners.get(alias)
+      if (owner !== undefined && owner !== plugin.name) {
+        throw new Error(
+          `textbit: the alias ${alias} of plugin ${plugin.name} is also an alias of plugin ${owner}`
+        )
+      }
+      owners.set(alias, plugin.name)
+    }
   }
 }
 

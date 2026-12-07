@@ -139,6 +139,10 @@ later one that differs gets an id of its own, so nothing anyone wrote is lost. T
 into the field as ordinary changes under `origin`; a field that is right gets none. y-quorum
 calls it for you.
 
+An element of a type's older name, one of its plugin's `aliases`, gets the type of now, as an
+attribute change that keeps its id and what is anchored in it. See
+[Renaming a type](./plugins.md#renaming-a-type).
+
 The ids it gives come from `newId`, as in the editor; give it the same generator the field's
 editors have. Default: `crypto.randomUUID()`.
 

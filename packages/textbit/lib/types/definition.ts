@@ -221,6 +221,12 @@ interface BaseElementSpec {
 export interface ElementSpec extends BaseElementSpec {
   /** The element's type, when it is not the plugin's name */
   type?: string
+  /**
+   * Older names of the element's type. `repairField` and `repairValue` give an
+   * element of an older type, and its children, the type of now; the editor
+   * shows it as unknown until then. No other plugin may have the same name.
+   */
+  aliases?: string[]
   /** Editing rules for the element */
   constraints?: TopLevelConstraints
 }
