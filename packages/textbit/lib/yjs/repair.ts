@@ -15,6 +15,8 @@ import type { PluginDefinition } from '../types/textbit'
 import { createTextbitEditor } from '../editor/createTextbitEditor'
 import { newIdFor, type NewId } from '../editor/newId'
 import { hashNode } from '../utils/hashNode'
+import { aliasedTypes } from '../utils/aliases'
+import { pluginsOf } from '../editor/pluginsOf'
 import { sharedOf } from './binding'
 
 /** What `repairValue` takes */
@@ -46,9 +48,10 @@ export interface TBRepairedValue {
 const ROUNDS = 20
 
 /**
- * Puts a text field right by textbit's rules: every element normalized as an
- * editor normalizes its own changes, elements without an id given one, and
- * elements that share an id made unique. Of elements with the same id the
+ * Puts a text field right by textbit's rules: elements of an older type, one
+ * of their plugin's `aliases`, given the type of now, every element normalized
+ * as an editor normalizes its own changes, elements without an id given one,
+ * and elements that share an id made unique. Of elements with the same id the
  * first in the field stays; a later exact copy is removed (a block two people
  * moved at once, as Y.js moves by copying), a later one that differs gets an
  * id of its own, so nothing anyone wrote is lost. Writes only what it changes;
@@ -95,10 +98,12 @@ function repair(editor: Editor): boolean {
     }
     apply(operation)
   }
+  const aliases = aliasedTypes(pluginsOf(editor))
   try {
     for (let round = 0; round < ROUNDS; round++) {
       const before = operations
       Editor.withoutNormalizing(editor, () => {
+        renameAliases(editor, aliases)
         giveIds(editor)
         while (makeIdsUnique(editor)) {
           // one at a time: paths move with each
@@ -113,6 +118,21 @@ function repair(editor: Editor): boolean {
     editor.apply = apply
   }
   return operations > 0
+}
+
+// An element of an older type given the type of now. Its type is an attribute
+// in the field, so the element stays, and with it its id and what is anchored
+// in it.
+function renameAliases(editor: Editor, aliases: Map<string, string>) {
+  if (!aliases.size) {
+    return
+  }
+  for (const [node, path] of Node.elements(editor)) {
+    const type = aliases.get(node.type)
+    if (type) {
+      Transforms.setNodes(editor, { type }, { at: path })
+    }
+  }
 }
 
 // Every element an id, as the editor gives every element it makes one: an

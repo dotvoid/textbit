@@ -212,6 +212,7 @@ spread `attributes` onto your root element; without them selection breaks:
 | `constraints` | Editing rules, below |
 | `placeholder` | Hint in an empty text element: a string, or a function of the element returning one |
 | `droppable` | Whether the element takes drops, on a plugin's own element |
+| `aliases` | Older names of the type, on a plugin's own element. See [Renaming a type](#renaming-a-type). |
 | `schema` | What the element means and stores. See [Schema and validation](./schema-and-validation.md). |
 
 ### Constraints
@@ -318,6 +319,34 @@ import { FocusToolbar } from '@dotvoid/textbit'
 
 const plugins = [...myPlugins, FocusToolbar({ hotkey: 'alt+f9' })]  // or { hotkey: false }
 ```
+
+### Renaming a type
+
+A type stored in documents can change its name: give the plugin's element the old name in
+`aliases`.
+
+```ts
+import type { TBPluginDefinition } from '@dotvoid/textbit/headless'
+
+export const Factbox = (): TBPluginDefinition => ({
+  class: 'block',
+  name: 'acme/factbox',
+  element: {
+    class: 'block',
+    aliases: ['acme/infobox'],
+    children: [{ type: 'body', class: 'text' }]
+  }
+})
+```
+
+The repair, `repairField` or `repairValue`, gives an element of an old name the type of now,
+and its children with it: `acme/infobox/body` becomes `acme/factbox/body`. In a shared
+document the type is an attribute, so the element keeps its id and what is anchored in it,
+such as comments. The editor never renames on its own: until the repair has run, it shows such
+an element as an object whose plugin is missing. Children have no aliases of their own.
+
+An alias names nothing else: registering a plugin whose alias is a registered type, the name
+of another plugin or another plugin's alias throws.
 
 ## Using plugins without React
 
