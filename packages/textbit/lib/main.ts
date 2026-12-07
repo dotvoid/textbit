@@ -237,7 +237,12 @@ export { useAgentChanges } from './hooks/useAgentChanges'
 export { useSuggestions } from './hooks/useSuggestions'
 export { useComments } from './hooks/useComments'
 export type { CommentsValue as TBCommentsValue, ShownThread as TBShownThread } from './contexts/CommentsContext'
-export { commentAnchor, resolveAnchor } from './comments/anchor'
+export {
+  commentAnchor,
+  resolveAnchor,
+  anchorRanges,
+  type AnchorRange as TBAnchorRange
+} from './comments/anchor'
 export { createCommentStore, type CommentStoreOptions as TBCommentStoreOptions } from './comments/store'
 export type {
   Comments as TBComments,

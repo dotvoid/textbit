@@ -31,12 +31,11 @@ export function commentAnchor(editor: Editor, range: Range): CommentAnchor | und
   }
 
   const anchor: CommentAnchor = { quote }
-  const block = blockAt(editor, start)
-  if (block) {
-    const [node, path] = block
+  const place = placeOf(editor, start)
+  if (place) {
+    const { node, offset } = place
     const text = Node.string(node)
-    const offset = Editor.string(editor, { anchor: Editor.start(editor, path), focus: start }).length
-    anchor.block = node.id as string
+    anchor.block = place.block
     anchor.offset = offset
     anchor.prefix = text.slice(Math.max(0, offset - CONTEXT), offset)
     if (text.slice(offset, offset + quote.length) === quote) {
@@ -71,6 +70,61 @@ export function resolveAnchor(editor: Editor, anchor: CommentAnchor): Range | un
     }
   }
   return findQuote(editor, anchor)
+}
+
+/**
+ * Where an anchor is: the block it starts in and the offset there, and the
+ * block it ends in and the offset there. A block is the innermost element with
+ * an id that is not inline; an offset counts the characters of its text before
+ * the point, as `Editor.string` gives them. The same as `block` and `offset` in
+ * a comment anchor.
+ */
+export interface AnchorRange {
+  /** The id of the block the range starts in */
+  block: string
+  /** Where it starts in that block's text */
+  start: number
+  /** The id of the block it ends in; the same as `block` within one block */
+  endBlock: string
+  /** Where it ends in that block's text */
+  end: number
+}
+
+/**
+ * Where each anchor is now, as blocks and offsets, by its thread's id: for a
+ * server that writes anchors into a format of its own. Found as
+ * `resolveAnchor` finds them, so the same as in a browser editor. A thread
+ * whose text is gone is not in the result.
+ */
+export function anchorRanges(
+  editor: Editor,
+  threads: ReadonlyArray<{ id: string, anchor: CommentAnchor }>
+): Partial<Record<string, AnchorRange>> {
+  const ranges: Partial<Record<string, AnchorRange>> = {}
+  for (const { id, anchor } of threads) {
+    const range = resolveAnchor(editor, anchor)
+    if (!range) {
+      continue
+    }
+    const [start, end] = Range.edges(range)
+    const from = placeOf(editor, start)
+    const to = placeOf(editor, end)
+    if (from && to) {
+      ranges[id] = { block: from.block, start: from.offset, endBlock: to.block, end: to.offset }
+    }
+  }
+  return ranges
+}
+
+// A point as its block, the block's id and the offset in the block's text
+function placeOf(editor: Editor, point: Point) {
+  const entry = blockAt(editor, point)
+  if (!entry) {
+    return undefined
+  }
+  const [node, path] = entry
+  const offset = Editor.string(editor, { anchor: Editor.start(editor, path), focus: point }).length
+  return { node, block: node.id as string, offset }
 }
 
 function toPoint(editor: Editor, encoded: string): Point | undefined {
