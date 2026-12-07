@@ -8,6 +8,7 @@ import { ReactEditor, Slate, withReact } from 'slate-react'
 import { usePluginRegistry } from '../hooks/usePluginRegistry'
 import { useTextbit } from '../hooks/useTextbit'
 import { withTextbit } from '../editor/createTextbitEditor'
+import { newIdFor, type NewId } from '../editor/newId'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { calculateStats } from '../utils/calculateStats'
 import { debounce as debounceCall } from '../utils/debounce'
@@ -34,6 +35,7 @@ interface SlateContainerBaseProps {
   style?: React.CSSProperties
   onSpellcheck?: (texts: { lang: string, text: string }[]) => Promise<Omit<SpellingError, 'id'>[][]>
   comments?: Comments
+  newId?: NewId
 }
 
 interface SlateContainerStringProps extends SlateContainerBaseProps {
@@ -81,7 +83,8 @@ export function SlateContainer(props: SlateContainerProps) {
       shared: shared?.value,
       bind: false,
       onSpellcheck: readOnly ? undefined : props.onSpellcheck,
-      spellcheckDebounce
+      spellcheckDebounce,
+      newId: props.newId
     })
   }
 
@@ -152,11 +155,11 @@ export function SlateContainer(props: SlateContainerProps) {
     if (value instanceof Y.Node) {
       return fieldToValue(value, renderer)
     } else if (typeof value === 'string') {
-      return stringToDescentant(value)
+      return stringToDescentant(value, () => newIdFor(editor))
     } else {
       return value
     }
-  }, [value, renderer])
+  }, [value, renderer, editor])
 
   // Debounced onChange callback
   const handleChange = useCallback((newValue: Descendant[]) => {
@@ -214,10 +217,10 @@ export function SlateContainer(props: SlateContainerProps) {
   )
 }
 
-function stringToDescentant(value: string): Descendant[] {
+function stringToDescentant(value: string, newId: NewId): Descendant[] {
   return value.split('\n').map((text) => {
     return {
-      id: crypto.randomUUID(),
+      id: newId(),
       type: TEXT_TYPE,
       class: 'text',
       children: [{ text }]

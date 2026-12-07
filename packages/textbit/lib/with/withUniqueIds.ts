@@ -1,5 +1,6 @@
 import { Editor, Element, type Descendant, type Node } from 'slate'
 import { sharedOf } from '../yjs/binding'
+import { newIdFor } from '../editor/newId'
 
 /*
  * If a node is in any way inserted or created it must be assigned a unique id.
@@ -31,7 +32,7 @@ export function withUniqueIds(editor: Editor) {
 
     if (operation.type === 'insert_node') {
       const ids = idsNow()
-      const rewritten = rewriteSubtreeIds(ids, operation.node)
+      const rewritten = rewriteSubtreeIds(editor, ids, operation.node)
       const before = applied
       apply(rewritten ? { ...operation, node: rewritten } : operation)
       // Nothing else changed the document meanwhile: the index holds, with
@@ -50,7 +51,7 @@ export function withUniqueIds(editor: Editor) {
           ...operation,
           properties: {
             ...operation.properties,
-            id: crypto.randomUUID()
+            id: newIdFor(editor)
           }
         })
       }
@@ -73,7 +74,7 @@ function isRemote(editor: Editor): boolean {
  * earlier in the walk). Returns a cloned node with rewrites applied, or null if
  * no rewrite was necessary.
  */
-function rewriteSubtreeIds(existing: Set<string>, inputNode: Node): Node | null {
+function rewriteSubtreeIds(editor: Editor, existing: Set<string>, inputNode: Node): Node | null {
   if (!Element.isElement(inputNode)) return null
 
   let changed = false
@@ -84,7 +85,7 @@ function rewriteSubtreeIds(existing: Set<string>, inputNode: Node): Node | null 
     if (!Element.isElement(n)) return
 
     if (!n.id || existing.has(n.id)) {
-      n.id = crypto.randomUUID()
+      n.id = newIdFor(editor)
       changed = true
     }
     existing.add(n.id as string)

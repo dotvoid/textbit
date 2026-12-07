@@ -1,6 +1,7 @@
 import { debounce } from '../utils/debounce'
 import type { SpellingError, SpellcheckLookupTable } from '../types'
 import { Editor, Node, Element } from 'slate'
+import { newIdFor } from '../editor/newId'
 
 /**
  * Checks spelling: given the text of changed blocks with their language,
@@ -138,7 +139,7 @@ async function updateSpellcheck(
       })
       .map((item) => {
         return {
-          id: crypto.randomUUID(),
+          id: newIdFor(editor),
           text: item.text,
           level: item.level,
           suggestions: item.suggestions || []

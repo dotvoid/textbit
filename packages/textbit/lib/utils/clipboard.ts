@@ -1,5 +1,6 @@
 import { Editor, Element, Node, Point, Range, Text, type Descendant } from 'slate'
 import { TEXT_TYPE } from './textType'
+import { newIdFor, type NewId } from '../editor/newId'
 
 /** The clipboard format listing the element types the copying editor renders */
 export const TEXTBIT_TYPES_FORMAT = 'application/x-textbit-types'
@@ -61,7 +62,7 @@ function textFields(editor: Editor, node: Element): Descendant[] {
       }
       if (child.class === 'text' && child.children.every(isTextContent)) {
         if (Node.string(child).length) {
-          paragraphs.push(paragraph(child.children))
+          paragraphs.push(paragraph(child.children, newIdFor(editor)))
         }
       } else {
         walk(child)
@@ -105,12 +106,13 @@ export function decodeTextbitTypes(data: DataTransfer): Set<string> | null {
  * Converted, at any depth: a void is dropped; an element holding only text
  * and inline elements becomes a paragraph of them, with unregistered inline
  * elements replaced by their text and marks kept; any other element is
- * replaced by its converted children.
+ * replaced by its converted children. The paragraphs get their ids from `newId`.
  */
 export function convertUnregistered(
   nodes: Descendant[],
   registered: Set<string>,
-  sourceTypes: Set<string> | null
+  sourceTypes: Set<string> | null,
+  newId: NewId
 ): Descendant[] {
   const converts = (element: Element) => !registered.has(element.type)
     && (sourceTypes === null || sourceTypes.has(element.type))
@@ -149,12 +151,13 @@ export function convertUnregistered(
     if (node.children.every(isTextContent)) {
       // An empty field adds nothing, as when copying part of an object
       const children = inlineChildren(node.children)
-      return children.every((c) => Text.isText(c) && c.text === '') ? [] : [paragraph(children)]
+      const empty = children.every((c) => Text.isText(c) && c.text === '')
+      return empty ? [] : [paragraph(children, newId())]
     }
     return node.children.flatMap(convertNode)
   }
 
-  return wrapLooseText(nodes.flatMap(convertNode))
+  return wrapLooseText(nodes.flatMap(convertNode), newId)
 }
 
 /** The text leaves of an element, marks kept */
@@ -165,13 +168,13 @@ function leaves(element: Element): Descendant[] {
 }
 
 /** Text and inline elements left at the top level go in paragraphs */
-function wrapLooseText(nodes: Descendant[]): Descendant[] {
+function wrapLooseText(nodes: Descendant[], newId: NewId): Descendant[] {
   const result: Descendant[] = []
   let run: Descendant[] = []
 
   const flush = () => {
     if (run.length) {
-      result.push(paragraph(run))
+      result.push(paragraph(run, newId()))
       run = []
     }
   }
@@ -189,9 +192,9 @@ function wrapLooseText(nodes: Descendant[]): Descendant[] {
   return result
 }
 
-function paragraph(children: Descendant[]): Descendant {
+function paragraph(children: Descendant[], id: string): Descendant {
   return {
-    id: crypto.randomUUID(),
+    id,
     type: TEXT_TYPE,
     class: 'text',
     properties: {},

@@ -29,6 +29,7 @@ Holds the document, the plugins and the settings. Everything else goes inside it
 | `onSpellcheck` | | See [Spelling](#spelling) |
 | `spellcheckDebounce` | `1250` | Milliseconds of quiet before text is spellchecked |
 | `comments` | | Where comments on the text are kept. See [Comments](#comments). |
+| `newId` | `crypto.randomUUID()` | Makes the id of every element the editor makes, on Enter, paste and more. Read when the editor mounts. |
 | `renderer` | | For a shared document: show the text through a Y.js 14 renderer, such as who wrote what (y-quorum's `handle.attributionsRenderer()`) or the difference between versions. Text then carries `_by` and `_at`, who wrote or deleted it and when, and the leaf `data-tb-by` and `data-tb-change`. |
 | `labels` | English | Text textbit itself shows, to translate. See [Labels](#labels). |
 | `agentChangeDuration` | `8000` | Milliseconds what an agent changed stays marked. See [Agents](./agents.md). |
@@ -232,7 +233,8 @@ const comments = useMemo(() => createCommentStore({
 </Textbit.Root>
 ```
 
-`createCommentStore` keeps comments in memory for a host that saves them itself. A
+`createCommentStore` keeps comments in memory for a host that saves them itself. Its `newId`
+makes the ids of threads and comments, `crypto.randomUUID()` if not given. A
 collaboration server's client gives a store instead: with y-quorum, `handle.comments.field(['body'])`
 for the editor of the `body` field, where the server decides who may do what.
 

@@ -258,6 +258,7 @@ export {
 
 // An editor without a user interface, to read, change or check documents
 export { createTextbitEditor, type TextbitEditorOptions as TBEditorOptions } from './editor/createTextbitEditor'
+export type { NewId as TBNewId } from './editor/newId'
 
 // Shared documents: text fields of Y.js 14 documents
 export {

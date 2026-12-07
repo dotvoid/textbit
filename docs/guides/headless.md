@@ -60,6 +60,7 @@ as it is made, as in the editor.
 | `isActive` | With `awareness`: whether the editor is in use, so its cursor is sent. Default: always. |
 | `onSpellcheck`, `spellcheckDebounce` | Spellcheck the text, as for `Textbit.Root` |
 | `editor` | A Slate editor to build on, instead of a new one |
+| `newId` | Makes the id of every element the editor makes. Default: `crypto.randomUUID()`. |
 
 ## The entries
 
@@ -137,6 +138,9 @@ elements with the same id, the first in the field stays, a later exact copy is r
 later one that differs gets an id of its own, so nothing anyone wrote is lost. The repairs go
 into the field as ordinary changes under `origin`; a field that is right gets none. y-quorum
 calls it for you.
+
+The ids it gives come from `newId`, as in the editor; give it the same generator the field's
+editors have. Default: `crypto.randomUUID()`.
 
 Y.js 14 takes the same view: a node's content cannot be kept valid as it changes, since any
 remote update may break it again, so the value is checked after the fact.

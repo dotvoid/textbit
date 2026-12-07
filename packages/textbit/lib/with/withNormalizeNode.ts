@@ -5,6 +5,7 @@ import { TextbitElement } from '../utils/textbit-element'
 import { TEXT_TYPE } from '../utils/textType'
 import { hashNode } from '../utils/hashNode'
 import { sharedOf } from '../yjs/binding'
+import { newIdFor } from '../editor/newId'
 
 export function withNormalizeNode(editor: Editor, _: PluginDefinition[], components: Map<string, PluginRegistryComponent>) {
   const { normalizeNode } = editor
@@ -124,7 +125,7 @@ function enforceChildConstraints(
     const count = childIndicesOfType(node, fullType).length
     if (count < min) {
       const insertAt = idealIndexForChildType(node, childDefs, def)
-      Transforms.insertNodes(editor, placeholderForChild(def, fullType), {
+      Transforms.insertNodes(editor, placeholderForChild(editor, def, fullType), {
         at: [...path, insertAt]
       })
       return true
@@ -219,9 +220,9 @@ function hasNoBlockChildren(node: Element): boolean {
   )
 }
 
-function placeholderForChild(def: ChildElementSpec, fullType: string): Descendant {
+function placeholderForChild(editor: Editor, def: ChildElementSpec, fullType: string): Descendant {
   const base = {
-    id: crypto.randomUUID(),
+    id: newIdFor(editor),
     type: fullType,
     children: [{ text: '' }]
   }
