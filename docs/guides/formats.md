@@ -74,6 +74,9 @@ top-level elements, in order. `seedField` writes one and `fieldToValue` reads on
   nodes. Inline elements are child nodes between the runs of text.
 - **A mark** is a format on the text, by the mark's name, set to `true`. Marks whose name starts
   with `_`, such as `_suggested`, are only shown in the editor and never stored.
+  Marks are formatting only. What belongs to a stretch of text without being formatting,
+  such as a comment, is anchored to it beside the document, and stays behind when the text is
+  copied.
 - **Empty text** is not stored. A `void` element's node has no children.
 
 Documents written by textbit 2 keep all of an element's properties in one `properties`
