@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.0-beta.2 (2026-12-07)
+
+Elements the plugins insert take their ids from the editor's `newId`. `imageNode` and
+`audioNode` take an id generator. Needs textbit 3.0.0-beta.2.
+
 ## 1.0.0-beta.1 (2026-12-04)
 
 For textbit 3: the plugins' definitions apart from their views (`@dotvoid/textbit-plugins/definitions`), for servers and agents.
