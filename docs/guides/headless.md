@@ -163,6 +163,47 @@ export function repaired(stored: Descendant[]): Descendant[] {
 Y.js 14 takes the same view: a node's content cannot be kept valid as it changes, since any
 remote update may break it again, so the value is checked after the fact.
 
+### When another server holds the document
+
+A server not written in JavaScript can still be the owner that repairs. It hands the
+document to a JavaScript process for each repair, and gets back only the repair's changes:
+
+```ts
+import * as Y from '@y/y'
+import { repairField } from '@dotvoid/textbit/headless'
+import { Text, Bold, Image } from '@dotvoid/textbit-plugins/definitions'
+
+const plugins = [Text(), Bold(), Image()]
+
+export function repairUpdate(
+  update: Uint8Array,
+  clientID: number,
+  newId: () => string
+): Uint8Array | null {
+  const doc = new Y.Doc()
+  // Before anything is written: the repair writes as this client
+  doc.clientID = clientID
+  Y.applyUpdate(doc, update)
+  const before = Y.encodeStateVector(doc)
+  const changed = repairField(doc.get('body'), { plugins, newId })
+  return changed ? Y.encodeStateAsUpdate(doc, before) : null
+}
+```
+
+- **The whole state.** The update must hold the field's whole state, not only its latest
+  changes: the repair may remove or move anything in it.
+- **A client ID of its own.** Every call writes as a Y.js client, and two writers with the
+  same client ID corrupt a document. Give each call an ID nobody has written to the document
+  with: not in its state vector, and not one of the server's own writers.
+- **Ids.** Give `newId` the generator the document's editors use, so ids look the same
+  whoever made them.
+- **Anchors.** A server that writes comment anchors into a format of its own finds them with
+  `anchorRanges`, in a field rebuilt the same way. See
+  [Comments](./the-editor.md#comments).
+
+Textbit is built and tested for browsers and Node. Running it anywhere else is up to the
+server's own setup.
+
 ## What it is not
 
 The editor's type is the same as in the browser, and includes slate-react's `ReactEditor`, so
