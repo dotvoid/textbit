@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.0-beta.2 (2026-12-07)
+
+No changes: the first release published through npm's trusted publishing.
+
 ## 1.0.0-beta.1 (2026-12-04)
 
 New: a collaboration server on Y.js 14 that judges every change by your rules, keeps a history of who changed what, and runs on SQLite, Postgres or S3, on one node or several.
