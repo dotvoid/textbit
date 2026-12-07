@@ -1,6 +1,6 @@
 {
   "name": "@dotvoid/y-quorum",
-  "version": "1.0.0-beta.1",
+  "version": "1.0.0-beta.2",
   "license": "MIT",
   "description": "A collaboration server for people and agents writing together: typed Y.js 14 documents, permissions the server enforces, a log of who changed what.",
   "author": {

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.0-beta.2 (2026-12-07)
+
+No changes: the first release published through npm's trusted publishing.
+
 ## 1.0.0-beta.1 (2026-12-04)
 
 New: the client of y-quorum, for the browser and Node. One connection carries any number of documents, and a document can be shown in several views of one page.

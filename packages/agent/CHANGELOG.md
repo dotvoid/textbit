@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.0-beta.2 (2026-12-07)
+
+No changes: the first release published through npm's trusted publishing.
+
 ## 1.0.0-beta.1 (2026-12-04)
 
 New: an agent reads and edits a textbit document through four tools, checked like a person's edits.
