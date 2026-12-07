@@ -2,7 +2,7 @@
 
 In December 2026 the project behind the [adopter review](adopter-review.md) looked at moving
 its fork of textbit 2 to textbit 3, with its own server running our repair in a sandbox. This
-is what we take from it, in the order we do it. Nothing here starts until the go-ahead.
+is what we take from it, in the order we do it. Items 1 to 7 are done and merged.
 
 ## Decided
 
@@ -36,7 +36,7 @@ Tests: an augmented interface type-checks on a plugin and is rejected when wrong
 
 **2. `feat/new-id-option`: ids from the host.** `newId?: () => string` on
 `createTextbitEditor`, `Textbit.Root` and `repairField`, kept per editor and read through one
-helper. Every `crypto.randomUUID()` for an element id goes through it: the repair, unique
+helper. Plugins and the agent make theirs with `TextbitEditor.newId(editor)`. Every `crypto.randomUUID()` for an element id goes through it: the repair, unique
 ids, normalizing, Enter, paste, clipboard, block keys, spelling. A lint rule forbids
 `crypto.randomUUID` outside the helper, so new code can't miss it. The comment store gets the
 same option.
@@ -67,7 +67,7 @@ editor resolves; on a plain value the quote is used.
 **6. `feat/plugin-copy-hook`: a plugin shapes what is copied.** An optional `copy(editor,
 range)` on the plugin definition, returning the fragment to put on the clipboard, or nothing
 to leave it to core. Asked of the innermost element whose plugin has one and that holds the
-whole range. Used by copy, cut and drag.
+whole range. Used by copy and cut; a text drag never starts, as each block stops it.
 Tests: a plugin turning a range into an element of its own, for copy, cut and drag; a range
 across two such elements left to core; plain text copy unchanged. Docs: the plugin guide.
 
