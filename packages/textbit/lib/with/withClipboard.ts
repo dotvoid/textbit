@@ -136,7 +136,9 @@ function withFragmentText(data: DataTransfer, fragment: Descendant[]): DataTrans
           if (format === 'text/plain') {
             return target.setData(format, fragmentText(fragment, encoded).text)
           }
-          encoded = value
+          if (format.endsWith('fragment')) {
+            encoded = value
+          }
           return target.setData(format, value)
         }
       }

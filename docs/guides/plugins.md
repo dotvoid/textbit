@@ -302,7 +302,7 @@ handler: ({ consumeFiles }) => {
 
 ### Shaping what is copied
 
-A copy, cut or drag carries the selected text and the elements around it. A plugin can carry
+A copy or cut carries the selected text and the elements around it. A plugin can carry
 something else when the selection is inside its element: `copy` gets the editor and the
 range, and returns the nodes to put on the clipboard. Return `undefined` to leave it to the
 editor.
@@ -314,6 +314,7 @@ was copied, worked out at copy time:
 ```ts
 // segment/definition.ts
 import type { TBPluginDefinition } from '@dotvoid/textbit/headless'
+import { TextbitEditor } from '@dotvoid/textbit/headless'
 import { Editor, Element, Range } from 'slate'
 
 export const Segment = (): TBPluginDefinition => ({
@@ -335,7 +336,7 @@ export const Segment = (): TBPluginDefinition => ({
     const text = Editor.string(editor, range)
 
     return [{
-      id: crypto.randomUUID(),
+      id: TextbitEditor.newId(editor),
       class: 'text',
       type: 'acme/quote',
       properties: { source: segment.id, start, end: start + text.length },

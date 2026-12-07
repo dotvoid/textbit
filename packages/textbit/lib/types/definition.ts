@@ -272,7 +272,7 @@ export type ConsumesFunction = ({ input }: { input: Resource }) => [boolean, (st
 export type ConsumeFunction = ({ editor, input }: { editor: Editor, input: Resource | Resource[] }) => Promise<Resource | undefined>
 
 /**
- * What a copy, cut or drag of `range` puts on the clipboard: the nodes to
+ * What a copy or cut of `range` puts on the clipboard: the nodes to
  * paste, as a fragment of a document. Return undefined to leave it to the
  * editor, which then copies the selection as always.
  *
