@@ -37,7 +37,8 @@ export type {
   Action as TBAction,
   ConsumeFunction as TBConsumeFunction,
   ConsumesFunction as TBConsumesFunction,
-  Options as TBPluginOptions
+  Options as TBPluginOptions,
+  TBPluginHost
 } from './types'
 
 export type { PluginRegistryAction as TBPluginRegistryAction } from './contexts/PluginRegistry/lib/types'

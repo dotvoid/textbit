@@ -9,6 +9,12 @@ export default defineConfig({
     environment: 'jsdom',
     setupFiles: './tests/_vitest.setup.ts',
     css: true,
+    // Type tests, checked by tsc and never run
+    typecheck: {
+      enabled: true,
+      include: ['tests/**/*.test-d.ts'],
+      tsconfig: './tsconfig.typecheck.json'
+    }
   },
   resolve: {
     alias: {

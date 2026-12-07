@@ -348,6 +348,50 @@ an element as an object whose plugin is missing. Children have no aliases of the
 An alias names nothing else: registering a plugin whose alias is a registered type, the name
 of another plugin or another plugin's alias throws.
 
+### Host data
+
+A plugin can carry data of your own in `host`, such as a codec for your own format. Textbit
+never reads it, and the registered plugin has it as given, the same object.
+
+Type it once by adding fields to `TBPluginHost`. Do it in any file your project compiles,
+and augment `@dotvoid/textbit`: it types `host` on plugins from both entries,
+`@dotvoid/textbit/headless` too.
+
+```ts
+// textbit.d.ts
+import type { Descendant } from 'slate'
+
+declare module '@dotvoid/textbit' {
+  interface TBPluginHost {
+    /** An element in your own format and back */
+    codec: {
+      write: (element: Descendant) => string
+      read: (stored: string) => Descendant
+    }
+  }
+}
+```
+
+```ts
+// factbox/withCodec.ts
+import type { Descendant } from 'slate'
+import type { TBPluginDefinition } from '@dotvoid/textbit/headless'
+
+export const Factbox = (): TBPluginDefinition => ({
+  class: 'block',
+  name: 'acme/factbox',
+  host: {
+    codec: {
+      write: (element) => JSON.stringify(element),
+      read: (stored) => JSON.parse(stored) as Descendant
+    }
+  }
+})
+```
+
+A host without a codec is then an error, and so is a field you did not declare. Read it back
+from the plugin, e.g. from the plugins you gave the editor.
+
 ## Using plugins without React
 
 `@dotvoid/textbit-plugins/definitions` has every ready-made plugin with the same name and

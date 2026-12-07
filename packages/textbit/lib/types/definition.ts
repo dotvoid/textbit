@@ -286,6 +286,24 @@ export type LeafStyle = Record<string, string | number>
  */
 export type GetLeafStyle = () => LeafStyle | string
 
+/**
+ * The host's own data on a plugin. Empty in textbit: a host adds its fields by
+ * declaration merging, and every plugin's `host` then has them, typed.
+ *
+ * ```ts
+ * declare module '@dotvoid/textbit' {
+ *   interface TBPluginHost {
+ *     codec: MyCodec
+ *   }
+ * }
+ * ```
+ *
+ * Declared under its public name, the name hosts augment. Both entries export
+ * this one interface, so the augmentation types plugins from either.
+ */
+// eslint-disable-next-line @typescript-eslint/no-empty-object-type -- filled in by hosts
+export interface TBPluginHost {}
+
 interface BaseDefinition {
   /**
    * Class of the plugin, inherited by its element. 'leaf' is a mark on text,
@@ -311,6 +329,12 @@ interface BaseDefinition {
 
   /** The plugin's element and its children */
   element?: ElementSpec
+
+  /**
+   * The host's own data, typed by {@link TBPluginHost}. Textbit never reads it
+   * and keeps it as given.
+   */
+  host?: TBPluginHost
 }
 
 /** A plugin with an element of its own, or none (`generic`) */
