@@ -50,7 +50,9 @@ export const Audio = (options: AudioOptions = {}): TBPluginDefinition => {
     accept: (mime) => accept.includes(mime),
     maxSize: options.maxSize,
     upload: options.upload,
-    build: (uploaded, file) => audioNode({ ...uploaded, title: uploaded.title ?? file.name })
+    build: (uploaded, file, newId) => audioNode(
+      { ...uploaded, title: uploaded.title ?? file.name }, '', newId
+    )
   })
 
   return {

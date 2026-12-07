@@ -8,16 +8,23 @@ export type AudioUpload = {
   title?: string
 }
 
-/** A complete audio block, e.g. to insert audio the host already stores */
-export function audioNode({ src, title }: AudioUpload, caption = ''): Element {
+/**
+ * A complete audio block, e.g. to insert audio the host already stores. Its ids
+ * come from `newId`; in an editor, give `() => TextbitEditor.newId(editor)`.
+ */
+export function audioNode(
+  { src, title }: AudioUpload,
+  caption = '',
+  newId: () => string = () => crypto.randomUUID()
+): Element {
   return {
-    id: crypto.randomUUID(),
+    id: newId(),
     class: 'block',
     type: 'base/audio',
     properties: { src, title: title ?? '' },
     children: [
-      { id: crypto.randomUUID(), class: 'void', type: 'base/audio/content', children: [{ text: '' }] },
-      { id: crypto.randomUUID(), class: 'text', type: 'base/audio/caption', children: [{ text: caption }] }
+      { id: newId(), class: 'void', type: 'base/audio/content', children: [{ text: '' }] },
+      { id: newId(), class: 'text', type: 'base/audio/caption', children: [{ text: caption }] }
     ]
   }
 }

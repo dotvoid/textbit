@@ -1,5 +1,5 @@
 import { Editor, Element, Node, Path, Text, Transforms, type Point } from 'slate'
-import { createTextbitEditor, validate, type TBPluginDefinition, type TBValidationIssue as ValidationIssue } from '@dotvoid/textbit/headless'
+import { createTextbitEditor, TextbitEditor, validate, type TBPluginDefinition, type TBValidationIssue as ValidationIssue } from '@dotvoid/textbit/headless'
 import type { AgentContext } from './context'
 import { parseElements, FormatError, type ParsedElement } from './format'
 
@@ -174,7 +174,7 @@ export function planEdit(context: AgentContext, editor: Editor, operations: Edit
     }
     // An element without an id gets one, so the rest of the batch can find it
     const assigned = assignIds.find((entry) => Path.equals(entry.path, match.path))
-    const id = assigned?.id ?? crypto.randomUUID()
+    const id = assigned?.id ?? TextbitEditor.newId(editor)
     if (!assigned) {
       assignIds.push({ path: match.path, id })
     }
@@ -186,7 +186,9 @@ export function planEdit(context: AgentContext, editor: Editor, operations: Edit
       throw new StepError({ code: 'invalid-operation', operation, message: 'content must be lines of the document format' })
     }
     try {
-      const parsed = parseElements(context.schema, context.names, content, parent)
+      const parsed = parseElements(
+        context.schema, context.names, content, () => TextbitEditor.newId(editor), parent
+      )
       inserted.push(...parsed.map((p) => p.element.id).filter((id): id is string => typeof id === 'string'))
       return parsed
     } catch (error) {
@@ -403,7 +405,9 @@ export function runEdit(
     })
   }
 
-  const copy = createTextbitEditor({ plugins, value: structuredClone(editor.children) })
+  const copy = createTextbitEditor({
+    plugins, value: structuredClone(editor.children), newId: () => TextbitEditor.newId(editor)
+  })
   try {
     run(copy)
   } catch (error) {

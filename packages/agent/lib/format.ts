@@ -118,9 +118,15 @@ export class FormatError extends Error {
  * Elements from lines of the format. Top-level lines are elements that may
  * stand where they are placed: `parent` is the full type they are children
  * of, or undefined at the top level. Lines indented under a line are its
- * children, read in its context.
+ * children, read in its context. New elements get their ids from `newId`.
  */
-export function parseElements(schema: DocumentSchema, names: Names, source: string, parent?: string): ParsedElement[] {
+export function parseElements(
+  schema: DocumentSchema,
+  names: Names,
+  source: string,
+  newId: () => string,
+  parent?: string
+): ParsedElement[] {
   const lines = source.split('\n')
     .map((text, index) => ({ text, number: index + 1 }))
     .filter((line) => line.text.trim() !== '')
@@ -144,7 +150,9 @@ export function parseElements(schema: DocumentSchema, names: Names, source: stri
       position++
       // Spaces at the end are the text's own
       const text = line.text.trimStart().replace(/\r$/, '')
-      parsed.push(parseOne(schema, names, text, line.number, parentType, (type) => level(depth + 1, type)))
+      parsed.push(parseOne(
+        schema, names, text, line.number, parentType, (type) => level(depth + 1, type), newId
+      ))
     }
     return parsed
   }
@@ -162,7 +170,8 @@ function parseOne(
   text: string,
   number: number,
   parent: string | undefined,
-  parseChildren: (type: string) => ParsedElement[]
+  parseChildren: (type: string) => ParsedElement[],
+  newId: () => string
 ): ParsedElement {
   if (!text.startsWith('[')) {
     throw new FormatError('a line starts with its header, such as [text] or [#a1b2c3 caption]', number)
@@ -197,7 +206,7 @@ function parseOne(
   const children = parseChildren(type)
 
   const element = {
-    id: crypto.randomUUID(),
+    id: newId(),
     type,
     class: known.class,
     properties,
@@ -213,7 +222,7 @@ function parseOne(
     if (children.length) {
       throw new FormatError(`${name} holds text, not elements`, number)
     }
-    element.children = parseInline(schema, names, rest, number)
+    element.children = parseInline(schema, names, rest, number, newId)
   } else {
     if (rest.trim()) {
       throw new FormatError(`${name} holds elements on the lines under it, not text`, number)
@@ -226,7 +235,13 @@ function parseOne(
 }
 
 /** Parse inline content: text, [text]{marks} and [content]{inline-type props} */
-export function parseInline(schema: DocumentSchema, names: Names, source: string, line: number): Descendant[] {
+export function parseInline(
+  schema: DocumentSchema,
+  names: Names,
+  source: string,
+  line: number,
+  newId: () => string
+): Descendant[] {
   let position = 0
 
   const parseRun = (closing: boolean): Descendant[] => {
@@ -271,7 +286,7 @@ export function parseInline(schema: DocumentSchema, names: Names, source: string
         }
         const tokens = tokenize(source.slice(position + 1, close), line)
         position = close + 1
-        nodes.push(...applyBraces(schema, names, inner, tokens, line))
+        nodes.push(...applyBraces(schema, names, inner, tokens, line, newId))
       } else {
         text += char
         position++
@@ -289,7 +304,14 @@ export function parseInline(schema: DocumentSchema, names: Names, source: string
   return nodes.length ? nodes : [{ text: '' }]
 }
 
-function applyBraces(schema: DocumentSchema, names: Names, inner: Descendant[], tokens: string[], line: number): Descendant[] {
+function applyBraces(
+  schema: DocumentSchema,
+  names: Names,
+  inner: Descendant[],
+  tokens: string[],
+  line: number,
+  newId: () => string
+): Descendant[] {
   const first = tokens[0]
   const inlineType = first ? names.type(first) : undefined
 
@@ -299,7 +321,7 @@ function applyBraces(schema: DocumentSchema, names: Names, inner: Descendant[], 
       throw new FormatError('an inline element whose plugin is missing cannot be written', line)
     }
     return [{
-      id: crypto.randomUUID(),
+      id: newId(),
       type: inlineType,
       class: 'inline',
       properties: parseProperties(rest, line),

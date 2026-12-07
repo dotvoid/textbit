@@ -75,7 +75,8 @@ Every plugin is a named export, and bundlers keep only the ones you import.
   ```
 
   Only `http`, `https`, `blob` and image or audio `data` addresses are rendered.
-  `imageNode()` and `audioNode()` build a complete block, to insert media you already store.
+  `imageNode()` and `audioNode()` build a complete block, to insert media you already store;
+  in an editor, give them `() => TextbitEditor.newId(editor)` for the ids.
 - **`Blockquote({ labels, hotkey })`**: leave the source empty when there is none.
 
 Every visible and announced text is English by default and can be replaced through the
@@ -106,6 +107,7 @@ Keep the definition in a file of its own that imports nothing from React, and im
 ```ts
 // factbox/definition.ts
 import type { TBPluginDefinition } from '@dotvoid/textbit/headless'
+import { TextbitEditor } from '@dotvoid/textbit/headless'
 import { Transforms } from 'slate'
 
 export type FactboxOptions = { title?: string }
@@ -134,14 +136,16 @@ export const Factbox = (options: FactboxOptions = {}): TBPluginDefinition => ({
     name: 'insert',
     title: options.title ?? 'Factbox',
     handler: ({ editor }) => {
+      // Ids from the editor's newId, as the ids textbit makes
+      const id = () => TextbitEditor.newId(editor)
       Transforms.insertNodes(editor, {
-        id: crypto.randomUUID(),
+        id: id(),
         class: 'block',
         type: 'acme/factbox',
         properties: { tone: 'neutral' },
         children: [
-          { id: crypto.randomUUID(), class: 'text', type: 'acme/factbox/heading', children: [{ text: '' }] },
-          { id: crypto.randomUUID(), class: 'text', type: 'acme/factbox/body', children: [{ text: '' }] }
+          { id: id(), class: 'text', type: 'acme/factbox/heading', children: [{ text: '' }] },
+          { id: id(), class: 'text', type: 'acme/factbox/body', children: [{ text: '' }] }
         ]
       })
     }

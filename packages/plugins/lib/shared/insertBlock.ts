@@ -9,6 +9,6 @@ export function insertBlockAfterCaret(editor: Editor, block: Element): void {
   Transforms.select(editor, Editor.start(editor, at))
 }
 
-export function textNode(type: string): Element {
-  return { id: crypto.randomUUID(), class: 'text', type, children: [{ text: '' }] }
+export function textNode(editor: Editor, type: string): Element {
+  return { id: TextbitEditor.newId(editor), class: 'text', type, children: [{ text: '' }] }
 }
