@@ -326,21 +326,33 @@ and augment `@dotvoid/textbit`: it types `host` on plugins from both entries,
 
 ```ts
 // textbit.d.ts
-import type { MyCodec } from './codec'
+import type { Descendant } from 'slate'
 
 declare module '@dotvoid/textbit' {
   interface TBPluginHost {
-    codec: MyCodec
+    /** An element in your own format and back */
+    codec: {
+      write: (element: Descendant) => string
+      read: (stored: string) => Descendant
+    }
   }
 }
 ```
 
 ```ts
-// factbox/definition.ts
+// factbox/withCodec.ts
+import type { Descendant } from 'slate'
+import type { TBPluginDefinition } from '@dotvoid/textbit/headless'
+
 export const Factbox = (): TBPluginDefinition => ({
   class: 'block',
   name: 'acme/factbox',
-  host: { codec: factboxCodec }
+  host: {
+    codec: {
+      write: (element) => JSON.stringify(element),
+      read: (stored) => JSON.parse(stored) as Descendant
+    }
+  }
 })
 ```
 
