@@ -268,6 +268,7 @@ export {
   fieldToValue,
   seedField,
   repairField,
+  repairValue,
   SUGGESTED_MARK,
   BY_MARK,
   AT_MARK,
@@ -282,6 +283,8 @@ export {
   type TBBindOptions,
   type TBSharedField,
   type TBRepairOptions,
+  type TBRepairValueOptions,
+  type TBRepairedValue,
   type TBRenderer,
   type TBCursorOptions,
   type TBRemoteCursor

@@ -142,6 +142,18 @@ calls it for you.
 The ids it gives come from `newId`, as in the editor; give it the same generator the field's
 editors have. Default: `crypto.randomUUID()`.
 
+A document kept as a value, not in a shared field, is repaired the same way with `repairValue`.
+It takes the same `plugins` and `newId`, repairs a copy and leaves the value given as it was:
+
+```ts
+import { repairValue } from '@dotvoid/textbit/headless'
+
+const { value, changed } = repairValue(document, { plugins: [Text(), Bold(), Image()] })
+if (changed) {
+  save(value)
+}
+```
+
 Y.js 14 takes the same view: a node's content cannot be kept valid as it changes, since any
 remote update may break it again, so the value is checked after the fact.
 
