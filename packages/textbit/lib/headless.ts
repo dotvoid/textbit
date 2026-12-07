@@ -95,6 +95,7 @@ export type {
   Resource as TBResource,
   ConsumeFunction as TBConsumeFunction,
   ConsumesFunction as TBConsumesFunction,
+  CopyFunction as TBCopyFunction,
   GetLeafStyle as TBGetLeafStyle,
   LeafStyle as TBLeafStyle,
   Options as TBPluginOptions,

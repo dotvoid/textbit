@@ -37,6 +37,7 @@ export type {
   Action as TBAction,
   ConsumeFunction as TBConsumeFunction,
   ConsumesFunction as TBConsumesFunction,
+  CopyFunction as TBCopyFunction,
   Options as TBPluginOptions,
   TBPluginHost
 } from './types'

@@ -305,6 +305,61 @@ handler: ({ consumeFiles }) => {
 }
 ```
 
+### Shaping what is copied
+
+A copy or cut carries the selected text and the elements around it. A plugin can carry
+something else when the selection is inside its element: `copy` gets the editor and the
+range, and returns the nodes to put on the clipboard. Return `undefined` to leave it to the
+editor.
+
+Say a segment of a transcript keeps its start time in its properties, at a second a
+character. Copying part of it can give a quote, with the segment's id and the times of what
+was copied, worked out at copy time:
+
+```ts
+// segment/definition.ts
+import type { TBPluginDefinition } from '@dotvoid/textbit/headless'
+import { TextbitEditor } from '@dotvoid/textbit/headless'
+import { Editor, Element, Range } from 'slate'
+
+export const Segment = (): TBPluginDefinition => ({
+  class: 'text',
+  name: 'acme/segment',
+  element: { class: 'text' },
+
+  copy: (editor, range) => {
+    const entry = Editor.above<Element>(editor, {
+      at: range,
+      match: (n) => Element.isElement(n) && n.type === 'acme/segment'
+    })
+    if (!entry) {
+      return undefined
+    }
+    const [segment, path] = entry
+    const before = { anchor: Editor.start(editor, path), focus: Range.start(range) }
+    const start = Number(segment.properties?.start ?? 0) + Editor.string(editor, before).length
+    const text = Editor.string(editor, range)
+
+    return [{
+      id: TextbitEditor.newId(editor),
+      class: 'text',
+      type: 'acme/quote',
+      properties: { source: segment.id, start, end: start + text.length },
+      children: [{ text }]
+    }]
+  }
+})
+```
+
+The editor asks the innermost element that holds the whole range and whose plugin has `copy`,
+the plugin's own element or one of its children. A range reaching outside it, or a collapsed
+one, is the editor's. A cut still removes the range itself, whatever `copy` returned.
+
+The nodes go on the clipboard as the editor's own would, and paste into any textbit editor.
+Other applications get their text, a line per text field. The pasting editor gives new ids to
+elements whose ids are taken. Pasted inside a paragraph, a lone text element like this quote
+gives the paragraph its text, as a copied paragraph does.
+
 ### Names
 
 Give your plugins a namespace of your own, such as `acme/`. `base/` belongs to the standard
