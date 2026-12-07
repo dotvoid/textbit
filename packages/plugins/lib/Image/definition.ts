@@ -65,7 +65,7 @@ export const Image = (options: ImageOptions = {}): TBPluginDefinition => {
     accept: (mime) => accept.includes(mime),
     maxSize: options.maxSize,
     upload: options.upload,
-    build: (uploaded) => imageNode(uploaded)
+    build: (uploaded, _, newId) => imageNode(uploaded, '', newId)
   })
 
   return {

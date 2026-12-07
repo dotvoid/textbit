@@ -1,3 +1,4 @@
+import { randomId, type NewId } from '../editor/newId'
 import type { Comment, CommentAnchor, CommentAuthor, CommentRights, CommentThread, Comments } from './types'
 
 /** What `createCommentStore` takes */
@@ -10,6 +11,8 @@ export interface CommentStoreOptions {
   rights?: CommentRights
   /** The threads after every change, to save them */
   onChange?: (threads: CommentThread[]) => void
+  /** Makes the id of every thread and comment. Default: `crypto.randomUUID()`. */
+  newId?: NewId
 }
 
 /**
@@ -20,6 +23,7 @@ export interface CommentStoreOptions {
 export function createCommentStore(options: CommentStoreOptions): Comments {
   const { author } = options
   const rights = options.rights ?? 'all'
+  const newId = options.newId ?? randomId
   let threads: CommentThread[] = structuredClone(options.threads ?? [])
   const listeners = new Set<(threads: CommentThread[]) => void>()
 
@@ -69,14 +73,15 @@ export function createCommentStore(options: CommentStoreOptions): Comments {
     create(anchor: CommentAnchor, body: string) {
       allowed(author)
       const at = Date.now()
-      const id = crypto.randomUUID()
-      change([...threads, { id, author, at, anchor, comments: [{ id: crypto.randomUUID(), author, at, body }] }])
+      const id = newId()
+      const comment = { id: newId(), author, at, body }
+      change([...threads, { id, author, at, anchor, comments: [comment] }])
       return id
     },
     reply(threadId, body) {
       allowed(author)
       const found = thread(threadId)
-      const id = crypto.randomUUID()
+      const id = newId()
       change(threads.map((t) => t !== found ? t : { ...t, comments: [...t.comments, { id, author, at: Date.now(), body }] }))
       return id
     },

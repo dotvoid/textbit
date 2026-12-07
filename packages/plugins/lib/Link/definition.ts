@@ -1,5 +1,5 @@
 import type { TBPluginDefinition, TBActionHandlerArgs } from '@dotvoid/textbit/headless'
-import { TextbitElement } from '@dotvoid/textbit/headless'
+import { TextbitEditor, TextbitElement } from '@dotvoid/textbit/headless'
 import { Editor, Element, Range, Transforms } from 'slate'
 import { hotkeyOption } from '../shared/hotkey'
 
@@ -92,7 +92,7 @@ function editLink({ editor, type, event }: TBActionHandlerArgs): void {
   }
 
   event?.preventDefault()
-  const id = crypto.randomUUID()
+  const id = TextbitEditor.newId(editor)
   Editor.withoutNormalizing(editor, () => {
     Transforms.wrapNodes(editor, {
       class: 'inline',

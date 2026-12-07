@@ -1,5 +1,5 @@
 import type { TBPluginDefinition } from '@dotvoid/textbit/headless'
-import { TextbitElement } from '@dotvoid/textbit/headless'
+import { TextbitEditor, TextbitElement } from '@dotvoid/textbit/headless'
 import { Editor, Element, Path, Range, Transforms, type NodeEntry } from 'slate'
 import { hotkeyOption } from '../shared/hotkey'
 
@@ -129,7 +129,7 @@ function enterOnLastItem(editor: Editor, type: string): void {
     const at = list.children.length === 1 ? listPath : Path.next(listPath)
     Transforms.removeNodes(editor, { at: list.children.length === 1 ? listPath : itemPath })
     Transforms.insertNodes(editor, {
-      id: crypto.randomUUID(),
+      id: TextbitEditor.newId(editor),
       class: 'text',
       type: 'base/text',
       children: [{ text: '' }]
@@ -186,7 +186,7 @@ function toggleList(editor: Editor, type: string): void {
       match: (n) => !Editor.isEditor(n) && TextbitElement.isElement(n) && n.class === 'text'
     })
     Transforms.wrapNodes(editor, {
-      id: crypto.randomUUID(),
+      id: TextbitEditor.newId(editor),
       class: 'text',
       type,
       children: []

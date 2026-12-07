@@ -15,6 +15,7 @@ import { SlateContainer } from './SlateContainer'
 import { GutterProvider } from './GutterProvider/GutterProvider'
 import type { TextbitLabels } from '../contexts/TextbitContext'
 import type { Comments } from '../comments/types'
+import type { NewId } from '../editor/newId'
 
 /** What every kind of `Textbit.Root` takes */
 export interface TextbitRootBaseProps {
@@ -73,6 +74,11 @@ export interface TextbitRootBaseProps {
    * The editor highlights each thread's text; `useComments` gives the rest.
    */
   comments?: Comments
+  /**
+   * Makes the id of every element the editor makes: on Enter, paste and
+   * more. Read when the editor mounts. Default: `crypto.randomUUID()`.
+   */
+  newId?: NewId
 }
 
 /** A root editing plain text: the value is a string, a paragraph per line */

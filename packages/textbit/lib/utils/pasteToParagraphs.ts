@@ -5,6 +5,7 @@ import { normalizeWhitespace } from './normalizeWhitespace'
 import type { PluginRegistryComponent } from '../contexts/PluginRegistry/lib/types'
 import type { JsonValue } from '../types/slate'
 import { TEXT_TYPE } from './textType'
+import { newIdFor } from '../editor/newId'
 
 
 export function pasteToParagraphs(
@@ -63,7 +64,7 @@ export function pasteToParagraphs(
 
   const nodes: Node[] = paragraphs.map((s) => {
     return {
-      id: crypto.randomUUID(),
+      id: newIdFor(editor),
       type: nodeType,
       class: 'text',
       children: [

@@ -97,7 +97,9 @@ describe('the format', () => {
     const editor = createTextbitEditor({ plugins, value: structuredClone(value) })
     const view = createDocumentAgent(editor, { plugins }).read().view
     const context = createContext({ plugins })
-    const parsed = parseElements(context.schema, context.names, view.replace(/#\S+ /g, ''))
+    const parsed = parseElements(
+      context.schema, context.names, view.replace(/#\S+ /g, ''), () => crypto.randomUUID()
+    )
 
     const strip = (nodes: Descendant[]): unknown => nodes.map((node) => 'text' in node
       ? node

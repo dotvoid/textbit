@@ -1,6 +1,7 @@
 import { Editor, Element, type Point, Transforms } from 'slate'
 import type { AdjacentBlockState } from '../../../types/adjacentBlock'
 import { TEXT_TYPE } from '../../../utils/textType'
+import { newIdFor } from '../../../editor/newId'
 
 // ---------------------------------------------------------------------------
 // Child-index helpers
@@ -66,7 +67,7 @@ export function insertParagraphBeside(editor: Editor, adjacentBlock: AdjacentBlo
 
   const insertIndex = adjacentBlock.direction === 'before' ? targetIndex : targetIndex + 1
   Transforms.insertNodes(editor, {
-    id: crypto.randomUUID(),
+    id: newIdFor(editor),
     class: 'text',
     type: TEXT_TYPE,
     children: [{ text: '' }]

@@ -136,6 +136,15 @@ describe('editing', () => {
     expect((editor.children[1] as { properties: object }).properties).toEqual({ role: 'preamble' })
   })
 
+  test('inserted elements get their ids from the editor\'s newId', () => {
+    let n = 0
+    const editor = createTextbitEditor({ plugins: PLUGINS, value: document(), newId: () => `n${++n}` })
+    const agent = createDocumentAgent(editor, { plugins: PLUGINS })
+    ok(agent.edit({ operations: [{ op: 'insert', content: '[text] See [more]{link href="https://x.y"}' }] }))
+    const inserted = editor.children[5] as { id: string, children: { id?: string }[] }
+    expect([inserted.id, inserted.children[1].id]).toEqual(['n1', 'n2'])
+  })
+
   test('the editor adds required children content leaves out', () => {
     const { editor, agent } = setup()
     const result = agent.edit({ operations: [{ op: 'insert', content: '[image src="https://x.y/b.png"]\n  [caption] A caption' }] })

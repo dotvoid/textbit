@@ -26,4 +26,16 @@ export default [
       ],
     },
   },
+  {
+    // New ids come from the editor's generator, through one helper
+    files: ['lib/**/*.{ts,tsx}'],
+    ignores: ['lib/editor/newId.ts'],
+    rules: {
+      'no-restricted-properties': ['error', {
+        object: 'crypto',
+        property: 'randomUUID',
+        message: 'Use newIdFor(editor) or the newId option, from lib/editor/newId.ts.'
+      }],
+    },
+  },
 ]

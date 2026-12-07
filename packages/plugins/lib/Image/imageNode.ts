@@ -12,17 +12,24 @@ export type ImageUpload = {
   alt?: string
 }
 
-/** A complete image block, e.g. to insert an image the host already stores */
-export function imageNode({ src, width, height, alt }: ImageUpload, caption = ''): Element {
+/**
+ * A complete image block, e.g. to insert an image the host already stores. Its
+ * ids come from `newId`; in an editor, give `() => TextbitEditor.newId(editor)`.
+ */
+export function imageNode(
+  { src, width, height, alt }: ImageUpload,
+  caption = '',
+  newId: () => string = () => crypto.randomUUID()
+): Element {
   return {
-    id: crypto.randomUUID(),
+    id: newId(),
     class: 'block',
     type: 'base/image',
     properties: { src, ...(width ? { width } : {}), ...(height ? { height } : {}) },
     children: [
-      { id: crypto.randomUUID(), class: 'void', type: 'base/image/content', children: [{ text: '' }] },
-      { id: crypto.randomUUID(), class: 'text', type: 'base/image/alt', children: [{ text: alt ?? '' }] },
-      { id: crypto.randomUUID(), class: 'text', type: 'base/image/caption', children: [{ text: caption }] }
+      { id: newId(), class: 'void', type: 'base/image/content', children: [{ text: '' }] },
+      { id: newId(), class: 'text', type: 'base/image/alt', children: [{ text: alt ?? '' }] },
+      { id: newId(), class: 'text', type: 'base/image/caption', children: [{ text: caption }] }
     ]
   }
 }

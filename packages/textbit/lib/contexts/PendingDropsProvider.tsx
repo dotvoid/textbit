@@ -5,6 +5,7 @@ import { useSlate } from 'slate-react'
 import * as Y from '@y/y'
 import { pointToRelativePosition, relativePositionToPoint } from '../yjs/positions'
 import { setPresenceField } from '../yjs/presence'
+import { randomId } from '../editor/newId'
 import { useSharedAwareness } from './SharedAwarenessContext'
 import { PendingDropsContext, type PendingDrop, type PendingDropsContextValue } from './PendingDropsContext'
 
@@ -74,7 +75,8 @@ export function PendingDropsProvider({ editor: editorProp, children }: {
   entriesRef.current = entries
 
   const start = useCallback((opts: { pathRef: PathRef, kind?: string }) => {
-    const id = crypto.randomUUID()
+    // Only shown, never in the document: not one of the host's ids
+    const id = randomId()
     setEntries((prev) => {
       const next = new Map(prev)
       next.set(id, { pathRef: opts.pathRef, kind: opts.kind })

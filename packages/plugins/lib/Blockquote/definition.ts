@@ -1,4 +1,5 @@
 import type { TBPluginDefinition } from '@dotvoid/textbit/headless'
+import { TextbitEditor } from '@dotvoid/textbit/headless'
 import { hotkeyOption } from '../shared/hotkey'
 import { insertBlockAfterCaret, textNode } from '../shared/insertBlock'
 
@@ -43,10 +44,10 @@ export const Blockquote = (options: BlockquoteOptions = {}): TBPluginDefinition 
       visibility: (element) => [true, true, element.type === TYPE],
       handler: ({ editor }) => {
         insertBlockAfterCaret(editor, {
-          id: crypto.randomUUID(),
+          id: TextbitEditor.newId(editor),
           class: 'block',
           type: TYPE,
-          children: [textNode(`${TYPE}/body`), textNode(`${TYPE}/citation`)]
+          children: [textNode(editor, `${TYPE}/body`), textNode(editor, `${TYPE}/citation`)]
         })
       }
     }],

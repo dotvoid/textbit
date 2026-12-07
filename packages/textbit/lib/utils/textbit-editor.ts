@@ -13,6 +13,7 @@ import {
 } from 'slate'
 import { TextbitElement } from './textbit-element'
 import { TEXT_TYPE } from './textType'
+import { newIdFor } from '../editor/newId'
 
 /** Slate's `Editor` functions, and textbit's; see `TextbitEditor` */
 export interface TextbitEditorInterface extends EditorInterface {
@@ -45,6 +46,11 @@ export interface TextbitEditorInterface extends EditorInterface {
    * start. Objects are left as they are. `nodes` is not used.
    */
   convertToTextNode: (editor: Editor, type: string, role?: string, nodes?: NodeEntry<Node>[]) => void
+  /**
+   * A new id for an element to put in the editor's document, from the editor's
+   * `newId`, as the ids textbit makes itself. Default: `crypto.randomUUID()`.
+   */
+  newId: (editor: Editor) => string
 }
 
 /**
@@ -308,5 +314,7 @@ export const TextbitEditor: TextbitEditorInterface = {
         }
       }
     })
-  }
+  },
+
+  newId: (editor) => newIdFor(editor)
 }

@@ -7,6 +7,7 @@ import {
   decodeTextbitTypes
 } from '../utils/clipboard'
 import { withoutEditorUi } from '../utils/clipboardText'
+import { newIdFor } from '../editor/newId'
 
 /** The source editor's types for the paste in progress; null outside a paste */
 const PASTE_SOURCE_TYPES = new WeakMap<Editor, Set<string> | null>()
@@ -52,7 +53,9 @@ export function withClipboard(editor: Editor, components: Map<string, PluginRegi
 
   editor.insertFragment = (fragment, options) => {
     const sourceTypes = PASTE_SOURCE_TYPES.get(editor) ?? null
-    const nodes = convertUnregistered(fragment as Descendant[], new Set(components.keys()), sourceTypes)
+    const nodes = convertUnregistered(
+      fragment as Descendant[], new Set(components.keys()), sourceTypes, () => newIdFor(editor)
+    )
     if (nodes.length) {
       insertFragment(nodes, options)
     }

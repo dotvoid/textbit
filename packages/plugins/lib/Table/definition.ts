@@ -1,5 +1,5 @@
 import type { TBPluginDefinition } from '@dotvoid/textbit/headless'
-import { TextbitElement } from '@dotvoid/textbit/headless'
+import { TextbitEditor, TextbitElement } from '@dotvoid/textbit/headless'
 import { Editor, Element, Node, Transforms, type NodeEntry } from 'slate'
 import { insertBlockAfterCaret } from '../shared/insertBlock'
 
@@ -57,18 +57,18 @@ export const Table = (options: TableOptions = {}): TBPluginDefinition => {
         handler: ({ editor }) => {
           const columns = Math.max(1, options.columns ?? 2)
           insertBlockAfterCaret(editor, {
-            id: crypto.randomUUID(),
+            id: TextbitEditor.newId(editor),
             class: 'block',
             type: TYPE,
-            children: Array.from({ length: Math.max(1, options.rows ?? 2) }, () => emptyRow(columns))
+            children: Array.from({ length: Math.max(1, options.rows ?? 2) }, () => emptyRow(editor, columns))
           })
         }
       },
       tableAction('row-above', title('row-above'), inTable(), (editor, cell) => {
-        Transforms.insertNodes(editor, emptyRow(cell.columns), { at: [...cell.tablePath, cell.row] })
+        Transforms.insertNodes(editor, emptyRow(editor, cell.columns), { at: [...cell.tablePath, cell.row] })
       }),
       tableAction('row-below', title('row-below'), inTable(), (editor, cell) => {
-        Transforms.insertNodes(editor, emptyRow(cell.columns), { at: [...cell.tablePath, cell.row + 1] })
+        Transforms.insertNodes(editor, emptyRow(editor, cell.columns), { at: [...cell.tablePath, cell.row + 1] })
       }),
       tableAction('delete-row', title('delete-row'), inTable('row'), (editor, cell) => {
         if (cell.rows > 1) {
@@ -226,7 +226,7 @@ function moveCell(editor: Editor, step: 1 | -1): void {
   }
   if (row >= cell.rows) {
     // Tab in the last cell adds a row
-    Transforms.insertNodes(editor, emptyRow(cell.columns), { at: [...cell.tablePath, row] })
+    Transforms.insertNodes(editor, emptyRow(editor, cell.columns), { at: [...cell.tablePath, row] })
   }
   Transforms.select(editor, Editor.start(editor, [...cell.tablePath, row, column]))
 }
@@ -234,22 +234,22 @@ function moveCell(editor: Editor, step: 1 | -1): void {
 function insertColumn(editor: Editor, cell: Cell, at: number): void {
   Editor.withoutNormalizing(editor, () => {
     for (let row = 0; row < cell.rows; row++) {
-      Transforms.insertNodes(editor, emptyCell(), { at: [...cell.tablePath, row, at] })
+      Transforms.insertNodes(editor, emptyCell(editor), { at: [...cell.tablePath, row, at] })
     }
   })
 }
 
-function emptyRow(columns: number): Element {
+function emptyRow(editor: Editor, columns: number): Element {
   return {
-    id: crypto.randomUUID(),
+    id: TextbitEditor.newId(editor),
     class: 'block',
     type: ROW,
-    children: Array.from({ length: columns }, emptyCell)
+    children: Array.from({ length: columns }, () => emptyCell(editor))
   }
 }
 
-function emptyCell(): Element {
-  return { id: crypto.randomUUID(), class: 'text', type: CELL, children: [{ text: '' }] }
+function emptyCell(editor: Editor): Element {
+  return { id: TextbitEditor.newId(editor), class: 'text', type: CELL, children: [{ text: '' }] }
 }
 
 /** No table without rows, no row without cells, and every row as wide as the widest */

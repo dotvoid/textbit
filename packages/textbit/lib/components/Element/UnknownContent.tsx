@@ -4,6 +4,7 @@ import { ReactEditor, useSlateStatic } from 'slate-react'
 import { usePluginRegistry } from '../../hooks/usePluginRegistry'
 import { useTextbit } from '../../hooks/useTextbit'
 import { convertUnregistered, isTextContent } from '../../utils/clipboard'
+import { newIdFor } from '../../editor/newId'
 import type { ComponentProps } from '../../types'
 
 /**
@@ -22,8 +23,10 @@ export function UnknownContent({ element, children }: ComponentProps) {
   // What converting gives, and so whether to offer it: text in a void, for
   // one, is dropped
   const paragraphs = useMemo(
-    () => convertUnregistered([element], new Set(components.keys()), null),
-    [element, components]
+    () => convertUnregistered(
+      [element], new Set(components.keys()), null, () => newIdFor(editor)
+    ),
+    [element, components, editor]
   )
 
   const replace = (convert: boolean) => {

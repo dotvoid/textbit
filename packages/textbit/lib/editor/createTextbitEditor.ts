@@ -10,6 +10,7 @@ import type { PluginRegistryComponent } from '../contexts/PluginRegistry/lib/typ
 import { createRegistry } from '../contexts/PluginRegistry/lib/createRegistry'
 import { editorPlugins } from './editorPlugins'
 import { rememberPlugins } from './pluginsOf'
+import { rememberNewId, type NewId } from './newId'
 import { withLang } from '../with/withLang'
 import { withSpeling, type OnSpellcheckCallback } from '../with/withSpeling'
 import { withTextbitElements } from '../with/withTextbitElements'
@@ -60,6 +61,11 @@ export interface TextbitEditorOptions {
   spellcheckDebounce?: number
   /** The editor to build on, such as one made with slate-react's withReact */
   editor?: Editor
+  /**
+   * Makes the id of every element the editor makes: on Enter, paste, a repair.
+   * Default: `crypto.randomUUID()`.
+   */
+  newId?: NewId
 }
 
 /**
@@ -95,6 +101,7 @@ export function withTextbit(
   const { plugins, components } = options
   let editor = base
   rememberPlugins(base, plugins)
+  rememberNewId(base, options.newId)
 
   if (!options.shared) {
     editor = withHistory(editor)

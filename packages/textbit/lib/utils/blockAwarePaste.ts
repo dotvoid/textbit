@@ -4,6 +4,7 @@ import type { BlockSelectionState } from '../contexts/BlockSelectionContext'
 import { TEXT_TYPE } from './textType'
 import { convertUnregistered, decodeTextbitTypes } from './clipboard'
 import { placeCaretAfter } from './blockCaret'
+import { newIdFor } from '../editor/newId'
 
 /**
  * Result describing how the paste should proceed after block-aware
@@ -65,7 +66,9 @@ export function prepareBlockAwarePaste(
   const { targetIndex, removeRange } = target
   const decoded = decodeSlateFragment(data)
   // Elements this editor cannot render become text, as in insertFragment
-  const slateFragment = decoded && convertUnregistered(decoded, registeredTypes, decodeTextbitTypes(data))
+  const slateFragment = decoded && convertUnregistered(
+    decoded, registeredTypes, decodeTextbitTypes(data), () => newIdFor(editor)
+  )
   if (decoded && decoded.length > 0 && !slateFragment?.length) {
     return 'empty'
   }
@@ -102,7 +105,7 @@ export function prepareBlockAwarePaste(
       }
     }
     const placeholder: Descendant = {
-      id: crypto.randomUUID(),
+      id: newIdFor(editor),
       type: TEXT_TYPE,
       class: 'text',
       properties: {},

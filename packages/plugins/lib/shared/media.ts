@@ -1,4 +1,5 @@
 import type { TBActionHandlerArgs, TBConsumeFunction, TBConsumesFunction } from '@dotvoid/textbit/headless'
+import { TextbitEditor } from '@dotvoid/textbit/headless'
 import type { Element } from 'slate'
 
 /**
@@ -11,7 +12,8 @@ export function uploadConsumer<T>(options: {
   accept: (mime: string) => boolean
   maxSize?: number
   upload?: (file: File) => Promise<T | undefined>
-  build: (uploaded: T, file: File) => Element
+  /** The block for an upload, its ids from `newId`: the editor's */
+  build: (uploaded: T, file: File, newId: () => string) => Element
 }): { consumes: TBConsumesFunction, consume: TBConsumeFunction } | undefined {
   const { upload } = options
   if (!upload) {
@@ -27,7 +29,7 @@ export function uploadConsumer<T>(options: {
       const fits = options.maxSize === undefined || input.data.size <= options.maxSize
       return [options.accept(mime) && fits, options.type, false]
     },
-    consume: async ({ input }) => {
+    consume: async ({ editor, input }) => {
       const resource = Array.isArray(input) ? input[0] : input
       if (!(resource?.data instanceof File)) {
         return undefined
@@ -37,7 +39,9 @@ export function uploadConsumer<T>(options: {
       if (uploaded === undefined) {
         return undefined
       }
-      return { source: resource.source, type: options.type, data: options.build(uploaded, resource.data) }
+      return { source: resource.source, type: options.type, data: options.build(
+        uploaded, resource.data, () => TextbitEditor.newId(editor)
+      ) }
     }
   }
 }

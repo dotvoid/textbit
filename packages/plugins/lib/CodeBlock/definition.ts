@@ -1,4 +1,5 @@
 import type { TBPluginDefinition } from '@dotvoid/textbit/headless'
+import { TextbitEditor } from '@dotvoid/textbit/headless'
 import { Editor, Element, Range } from 'slate'
 import { hotkeyOption } from '../shared/hotkey'
 import { insertBlockAfterCaret, textNode } from '../shared/insertBlock'
@@ -29,10 +30,10 @@ export const CodeBlock = (options: CodeBlockOptions = {}): TBPluginDefinition =>
       visibility: (element) => [true, true, element.type === TYPE],
       handler: ({ editor }) => {
         insertBlockAfterCaret(editor, {
-          id: crypto.randomUUID(),
+          id: TextbitEditor.newId(editor),
           class: 'block',
           type: TYPE,
-          children: [textNode(`${TYPE}/body`)]
+          children: [textNode(editor, `${TYPE}/body`)]
         })
       }
     },

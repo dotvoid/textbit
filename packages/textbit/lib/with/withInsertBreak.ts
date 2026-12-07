@@ -10,6 +10,7 @@ import {
 import { type PluginRegistryComponent } from '../contexts/PluginRegistry/lib/types'
 import { TextbitElement } from '../utils/textbit-element'
 import { TEXT_TYPE } from '../utils/textType'
+import { newIdFor } from '../editor/newId'
 
 export function withInsertBreak(editor: Editor, components: Map<string, PluginRegistryComponent>) {
   const { insertBreak } = editor
@@ -47,7 +48,7 @@ export function withInsertBreak(editor: Editor, components: Map<string, PluginRe
       }
 
       Transforms.insertNodes(editor, {
-        id: crypto.randomUUID(),
+        id: newIdFor(editor),
         class: 'text',
         type: TEXT_TYPE,
         children: [{ text: '' }]

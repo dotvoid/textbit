@@ -12,6 +12,7 @@ import * as Y from '@y/y'
 import { Editor, Node, Transforms } from 'slate'
 import type { PluginDefinition } from '../types/textbit'
 import { createTextbitEditor } from '../editor/createTextbitEditor'
+import { newIdFor, type NewId } from '../editor/newId'
 import { hashNode } from '../utils/hashNode'
 import { sharedOf } from './binding'
 
@@ -21,6 +22,11 @@ export interface TBRepairOptions {
   plugins?: PluginDefinition[]
   /** The origin of the repair's changes in Y.js transactions */
   origin?: object
+  /**
+   * Makes the ids the repair gives, as the field's editors make theirs.
+   * Default: `crypto.randomUUID()`.
+   */
+  newId?: NewId
 }
 
 /** How many rounds a repair may take before it gives up: rules that never settle */
@@ -39,7 +45,8 @@ export function repairField(field: Y.Node, options: TBRepairOptions = {}): boole
   const editor = createTextbitEditor({
     shared: field,
     ...(options.plugins ? { plugins: options.plugins } : {}),
-    ...(options.origin ? { origin: options.origin } : {})
+    ...(options.origin ? { origin: options.origin } : {}),
+    ...(options.newId ? { newId: options.newId } : {})
   })
   let operations = 0
   const { apply } = editor
@@ -75,7 +82,7 @@ export function repairField(field: Y.Node, options: TBRepairOptions = {}): boole
 function giveIds(editor: Editor) {
   const missing = [...Node.elements(editor)].filter(([node]) => typeof node.id !== 'string')
   for (const [, path] of missing) {
-    Transforms.setNodes(editor, { id: crypto.randomUUID() }, { at: path })
+    Transforms.setNodes(editor, { id: newIdFor(editor) }, { at: path })
   }
 }
 
@@ -96,7 +103,7 @@ function makeIdsUnique(editor: Editor): boolean {
       // What held only the copy is then empty, and its own rules remove it
       Transforms.removeNodes(editor, { at: path })
     } else {
-      Transforms.setNodes(editor, { id: crypto.randomUUID() }, { at: path })
+      Transforms.setNodes(editor, { id: newIdFor(editor) }, { at: path })
     }
     return true
   }
